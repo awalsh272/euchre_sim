@@ -3,7 +3,7 @@
 Usage::
 
     uv run --with tabulate --with scikit-learn python scripts/call_rule.py RUN[+RUN...] \\
-        [--results DIR] [--folds K] [--suit strength|linear] [--pass-shift 0,0.052]
+        [--results DIR] [--folds K] [--suit strength|linear] [--pass-shift 0,0.052] [--count-unit 3]
 
 The non-dealer first picks a suit (``--suit``: the current ``suit_strength`` heuristic,
 or the fitted linear rule from ``suit_choice.py``), then calls it or passes. Each deal
@@ -19,8 +19,9 @@ deals. All fitted rules are scored out of fold (K-fold by seed). Rules:
 - ``logistic``: logistic regression of "calling is better", weighted by how much it
   matters (|gain|), so it minimizes EV lost rather than mistakes.
 - ``tree d2`` / ``tree d3``: shallow decision trees with the same weights (printed).
-- ``point count (integers)``: the points rule on fewer features, rounded so one trump is 2
-  points, with the threshold that maximizes EV in the training folds.
+- ``point count (integers)``: the points rule on fewer features, rounded so one trump is
+  ``--count-unit`` points (default 3: at 2 the rounding loses about 0.006 per deal on 10k
+  deals), with the threshold that maximizes EV in the training folds.
 - ``oracle``: call exactly when the solver says calling is better (a ceiling).
 
 ``--pass-shift`` subtracts a constant from the pass EV, for sensitivity to the dealer
@@ -28,7 +29,8 @@ model: the heuristic dealer overstates passing by about 0.052 relative to the ne
 dealer (see docs/findings/pilot_2k_w200.md, section g). Each shift is a separate table.
 
 For the first shift the script also prints player guides (see docs/prior_work.md): the
-integer point count with the gain of calling at each total, a trump-count x bower chart
+integer point count with the gain of calling at each total and at thresholds one
+below and above the fitted one (aggressive and cautious versions), a trump-count x bower chart
 labelled call / pass / close (the solver prefers calling at least 2 times in 3, at most
 1 in 3, or in between), and EV against tree size, to pick the simplest tree worth using.
 """
@@ -59,6 +61,7 @@ ap.add_argument("--results", default="results")
 ap.add_argument("--folds", type=int, default=5)
 ap.add_argument("--suit", choices=["strength", "linear"], default="strength")
 ap.add_argument("--pass-shift", default="0,0.052", help="comma-separated pass EV shifts")
+ap.add_argument("--count-unit", type=int, default=3, help="points per trump in the count")
 args = ap.parse_args()
 
 df = load_pooled(args.runs, args.results)
@@ -110,12 +113,12 @@ COUNT_COLS = ["trumps", "right", "left", "off_aces", "voids", "opp_trumps"]
 
 
 def count_rule(frame: pd.DataFrame) -> tuple[np.ndarray, int]:
-    """Integer point count from a linear fit of the gain (one trump = 2 points).
+    """Integer point count from a linear fit of the gain (one trump = ``--count-unit``).
 
     The threshold is the integer total that maximizes EV on ``frame``.
     """
     coef = fit_linear(frame, COUNT_COLS, "gain")
-    weights = np.round(coef[1:] / (coef[1] / 2)).astype(int)
+    weights = np.round(coef[1:] / (coef[1] / args.count_unit)).astype(int)
     total = frame[COUNT_COLS].to_numpy(float) @ weights
     gain = frame["gain"].to_numpy()
     cands = np.arange(int(total.min()), int(total.max()) + 2)
@@ -157,6 +160,15 @@ def player_guides(gain: np.ndarray, base: np.ndarray) -> None:
         rows.append({"points": int(v), "n": n, "P(call best)": f"{p:.0%}",
                      "gain of calling": fmt(gm, gse) if n > 1 else "",
                      "verdict": verdict(p, n)})  # fmt: skip
+    print(pd.DataFrame(rows).to_markdown(index=False))
+    print()
+
+    print("Cautious / aggressive: the same weights, threshold moved by one.\n")
+    rows = []
+    for v in (t - 1, t, t + 1):
+        call = total >= v
+        dm, dse, _ = mean_se(np.where(call, ev_call, ev_pass) - base)
+        rows.append({"call at": v, "call rate": f"{call.mean():.1%}", "vs heuristic": fmt(dm, dse)})
     print(pd.DataFrame(rows).to_markdown(index=False))
     print()
 

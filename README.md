@@ -227,31 +227,34 @@ difference therefore has a smaller error than the two standard errors suggest.
 
 ## Findings so far
 
-From the 2,000-deal pilot (`pilot_2k_w200`: 200 worlds per option, house rules, dealer
-modelled by visible-card strength after a pass). The full tables are in
-[docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w200.md). ± is the standard
-error across deals.
+From 10,000 deals (`pilot_2k_w200+ext_8k_w200`: 200 worlds per option, house rules,
+dealer modelled by visible-card strength after a pass). The full tables are in
+[docs/findings/bid_10k_w200.md](docs/findings/bid_10k_w200.md), with the method explained
+in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w200.md).
+± is the standard error across deals.
 
-- **Calls are make-or-euchre.** Marches are under 1%, so a call is worth about +1 or −2
-  and breaks even at P(make) ≈ 2/3. The non-dealer should call on 54% ± 1% of hands.
-  A stuck dealer averages −0.05 ± 0.02 points even with the best suit: roughly break-even.
-- **The line is 3 visible trumps.** With 2 trumps, pass; with 4 or more, call (calling
-  is better by +0.50 on average); with 3 it depends on the bowers. With the right bower,
-  calling is about even; with the left only or no bower, it loses about 0.23.
-- **What else moves it.** Each trump the opponent shows face up costs the caller about
-  0.25–0.4. Off-suit aces favour *passing*, because they defend well against the dealer.
-- **Rules of thumb.** "Call your longest suit with ≥ 4 visible trumps" matches the solver
-  on 71% of call/pass decisions and gives up about 0.16 points a hand against it. The
-  built-in heuristic gives up 0.17.
-- **The heuristic's threshold is right.** `HeuristicAgent.call_threshold = 6.0` is the
-  best value tested, though anything from 5.75 to 6.5 is within noise. Its suit choice
-  matches the solver's best suit on about 75% of hands. When it picks a different suit,
-  it costs about 0.3 points.
-- **The dealer model barely matters.** The pilot's stuck dealer picks trump by visible
-  strength. Rerunning 300 of the deals with a dealer that reasons from its own view
-  (`pass_mode=nested`) values a pass only 0.05 ± 0.01 lower. The call rate rises to 55%
-  and the best threshold stays in 5.5–6.5. A dealer that sees every card (`omniscient`)
-  would cut the value of passing by 0.43, but no real dealer plays like that.
+- **Calls are make-or-euchre.** Marches are about 1%, so a call is worth about +1 or −2
+  and breaks even at P(make) ≈ 2/3. The non-dealer should call on 55% ± 0.5% of hands.
+  A stuck dealer averages −0.04 ± 0.01 points even with the best suit: roughly break-even.
+- **The line is 3 visible trumps.** With 2 trumps, pass; with 5, call. With 3, pass
+  unless you hold the right bower, and then it is close; with 4, call with the right
+  bower, otherwise it is close.
+- **A point count for players.** In the suit you would call: 3 per visible trump, +2 for
+  the right bower, +2 per void, −2 per trump on the opponent's face-up cards. **Call at
+  11 or more.** At 9–11 it is close; at 12 or more calling is best at least 2 times in 3.
+  On deals it was not fitted to, this gains +0.048 ± 0.003 points per deal over the
+  built-in heuristic.
+- **Picking the suit.** The built-in `suit_strength` picks the solver's best suit 76% of
+  the time. A fitted linear rule picks it 83% of the time and gains +0.04 per deal
+  (+0.05 for a stuck dealer). Off-suit aces count heavily for *which* suit to call, but
+  barely for *whether* to call: they help a pass as much as a call.
+- **The heuristic's threshold is right.** `HeuristicAgent.call_threshold = 6.0` is
+  within noise of the best value (6.25; 95% interval 6.0–6.5).
+- **The dealer model barely matters.** Rerunning 300 deals with a dealer that reasons from
+  its own view (`pass_mode=nested`) values a pass only 0.05 ± 0.01 lower, and every rule
+  above keeps its gain when passing is marked down by that much. A dealer that sees every
+  card (`omniscient`) would cut the value of passing by 0.43, but no real dealer plays like
+  that.
 - **Caveat.** All values assume double-dummy play after the bid (strategy fusion).
 
 ## Project layout
