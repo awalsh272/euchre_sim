@@ -27,6 +27,13 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   `scripts/analyse_bid_study.py`, and the live coach suite `pytest -m live` (3 scripted
   conversations against Haiku; it catches the invented-card bug on the old code).
 - Running: `ext_8k_w200` (deals 2000–9999, `--seed 2000`), to pool with `pilot_2k_w200`.
+- `feature/learned-rules`: `scripts/suit_choice.py` and `scripts/call_rule.py` (shared
+  helpers in `scripts/study_common.py`) fit readable suit-choice and call/pass rules and
+  score them out of fold against the current agent. Preliminary, on the 2k pilot only:
+  a linear suit rule gains +0.037 ± 0.004 per deal (non-dealer) and +0.046 ± 0.004
+  (stuck dealer) over `suit_strength`; with a linear "points" call rule the non-dealer
+  gains +0.061 ± 0.007 over `HeuristicAgent`. An off-suit ace is worth about as much as
+  a trump for suit choice. To be rerun on the pooled 10k deals before any write-up.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -42,10 +49,11 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 - Extend the pilot to 10k deals (deals 2000–9999 with `--seed 2000`, then pool with the
   pilot), to firm up the per-cell tables.
-- Better suit choice than `suit_strength` (it picks the best suit about 75% of the time;
-  off-aces and opponent trumps look misweighted).
-- A learned call/pass rule from the features (logistic regression or a small tree) as a
-  stronger `HeuristicAgent`.
+- Rerun `suit_choice.py` / `call_rule.py` on the pooled 10k, write the findings page, and
+  decide whether the fitted rules replace `suit_strength` / `HeuristicAgent` defaults
+  (that also changes the pass value in studies, since the dealer model uses the heuristic).
+- Background research on prior work and on turning solver output into player rules:
+  `docs/prior_work.md` (separate session).
 - Measure strategy fusion with ISMCTS or CFR.
 
 ### Coach

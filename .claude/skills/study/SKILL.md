@@ -42,6 +42,10 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
 - Pooled tables: `uv run --with tabulate python scripts/analyse_bid_study.py RUN_A+RUN_B`
   (runs joined with `+`; duplicate seeds dropped).
 - Pass-mode bracket on shared deals: `uv run python scripts/compare_pass_modes.py RUN ...`.
+- Suit-choice rules: `uv run --with tabulate python scripts/suit_choice.py RUNS`.
+- Call/pass rules: `uv run --with tabulate --with scikit-learn python scripts/call_rule.py
+  RUNS [--suit linear] [--pass-shift 0,0.052]`. Both score fitted rules out of fold
+  (5-fold by seed, `study_common.folds`) and compare to the current agent pairwise.
 - New one-off analysis: write it as a script under `scripts/` that takes run ids as
   arguments, so the numbers in a findings page can be regenerated. Use `uv run --with X`
   for extra packages (e.g. scikit-learn) rather than adding dependencies.
