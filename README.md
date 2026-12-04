@@ -110,6 +110,53 @@ One local app with three pages:
 
 The server runs locally, and any model key stays in the server process.
 
+#### Sharing it with friends
+
+Plain `play-web` is for your own machine: anyone who can reach the port shares one game.
+To put it online for friends, run it with `--public`:
+
+```bash
+uv run cardsim invite alice --url https://your-app.example   # prints alice=<token> and her link
+CARDSIM_INVITES="alice=<token>,bob=<token>" \
+  uv run cardsim play-web --public --host 0.0.0.0 --port 8080
+```
+
+With `--public`:
+
+- **Invite links only.** Each friend opens their own `/join/<token>` link once; it sets a
+  signed, HttpOnly cookie and everything else needs it. Anyone else gets a short
+  "this game is invite-only" page. To revoke a friend, remove or change their token and
+  restart (their cookie is signed with the token, so it stops working too). Invites come
+  from `CARDSIM_INVITES` or `--invites FILE` (`name=token` per line, `#` comments).
+- **One game per browser.** Each visitor gets their own match, coach conversation and
+  undo history. Idle games are dropped after `--idle-minutes` (120) and at most
+  `--max-sessions` (50) are kept.
+- **Capped work.** Request bodies over 16 KB are refused, a hint samples at most
+  `--max-hint-samples` (300) worlds, and at most 2 hints or bot moves run at once (more
+  wait, then get "busy"). POSTs must be JSON, which with `SameSite=Lax` cookies blocks
+  cross-site form posts.
+- **Quiet errors.** The page gets "something went wrong"; details go to the server log.
+- Every page carries a nonce-based Content-Security-Policy, `X-Frame-Options: DENY`,
+  `nosniff` and `Referrer-Policy: no-referrer` (so an invite link never leaks in a
+  referrer). Cookies are `Secure` except on `localhost`, so serve it behind HTTPS.
+- `/healthz` answers `ok` without an invite, for a host's health check.
+
+- **Capped coach.** A daily dollar budget for everyone (`--coach-daily-budget`, $0.30),
+  `--coach-per-friend` questions per friend per day (30) and 4 a minute, questions up
+  to `--coach-max-chars` (1000), `--coach-max-tokens` per model call (2000), the last
+  `--coach-history` questions kept in the conversation (6), at most 6 model calls per
+  question, and effort fixed at `--effort` (the page's selector is hidden). Costs come
+  from each response's token counts and the prices in
+  `cardsim.assistant.backends.PRICES`; the day's spending and counts persist in
+  `--state-dir` (default `$CARDSIM_STATE_DIR` or `.cardsim-state`), so a restart does
+  not reset them. `COACH_ENABLED=false` turns the coach off. The page shows
+  "N questions left today". The hard cap is still the spend limit on the API key's
+  workspace in the Anthropic Console: set it to at least 31 times the daily budget
+  ($10 for the default), so the app's friendlier limit always runs out first.
+
+To put it online, see [docs/deploy.md](docs/deploy.md) (Fly.io, with the repository's
+`Dockerfile` and `fly.toml`).
+
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).
 
@@ -289,7 +336,8 @@ src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solv
 src/cardsim/solvers/     generic minimax and PIMC
 src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
 src/cardsim/assistant/   LLM coach: tools, chat backends, agent loop
-src/cardsim/web/         browser game: server.py (WebGame + JSON API), static/index.html
+src/cardsim/web/         browser game: server.py (WebGame + JSON API), hosting.py (invites,
+                         per-browser sessions, limits for --public), static/index.html
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```

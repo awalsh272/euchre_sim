@@ -1,0 +1,10 @@
+# Only pyproject.toml, uv.lock, README.md, src/ and configs/ go into the image.
+*
+!pyproject.toml
+!uv.lock
+!README.md
+!src/
+!configs/
+!deploy/entrypoint.sh
+**/__pycache__
+**/*.py[cod]

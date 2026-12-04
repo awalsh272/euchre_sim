@@ -69,6 +69,7 @@
   tr.top td { font-weight: 700; background: #f0fff4; }
   .bar { display: inline-block; height: 7px; background: var(--good); border-radius: 3px; vertical-align: middle; }
   .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .quota { color: var(--muted); font-size: 12px; font-weight: 400; }
   .chatlog { height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
              font-size: 13px; margin-bottom: 8px; }
   .msg { padding: 6px 9px; border-radius: 9px; max-width: 92%; white-space: pre-wrap; }
@@ -143,7 +144,8 @@
     <div class="panel">
       <h2>Coach <select id="effort" title="How hard the coach thinks: higher is slower and costs more">
         <option value="low">low effort</option><option value="medium">medium effort</option>
-        <option value="high">high effort</option><option value="max">max effort</option></select></h2>
+        <option value="high">high effort</option><option value="max">max effort</option></select>
+        <span id="quota" class="quota"></span></h2>
       <div class="chatlog" id="chatlog"></div>
       <form class="chatform" id="chatform">
         <input id="chatin" placeholder="Ask the coach, e.g. why hearts?" autocomplete="off">
@@ -183,8 +185,13 @@ async function api(path, body) {
   const opts = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"},
                                           body: JSON.stringify(body)};
   const r = await fetch(path, opts);
+  if (r.status === 401) { location.reload(); throw new Error("signed out"); }  // shows the invite page
   const data = await r.json();
-  if (!r.ok) throw new Error(data.error || r.statusText);
+  if (!r.ok) {
+    const err = new Error(data.error || r.statusText);
+    err.status = r.status; err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -308,6 +315,9 @@ function render() {
   $("chatbtn").disabled = busy || !s.coach;
   $("chatin").disabled = !s.coach;
   $("effort").disabled = !s.coach;
+  $("effort").hidden = !!s.coach_effort_locked;  // a shared server fixes the effort
+  const q = s.coach_quota;
+  $("quota").textContent = q && q.enabled ? `${q.left_today} question${q.left_today === 1 ? "" : "s"} left today` : "";
   const bs = $("botsel");
   if (bs.options.length !== Object.keys(s.bots || {}).length) {
     bs.innerHTML = Object.entries(s.bots).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
@@ -316,7 +326,8 @@ function render() {
   if (!$("effort").dataset.set && s.coach_effort) {  // start from the server's --effort
     $("effort").value = s.coach_effort; $("effort").dataset.set = "1";
   }
-  $("chatin").placeholder = s.coach ? "Ask the coach, e.g. why hearts?" : "Coach off: start play-web with --backend";
+  $("chatin").placeholder = s.coach ? "Ask the coach, e.g. why hearts?"
+    : s.coach_quota ? "The coach is resting until tomorrow" : "Coach off: start play-web with --backend";
 }
 
 function setErr(msg) { $("err").textContent = msg || ""; }
@@ -461,7 +472,10 @@ async function hint() {
     const close = a.margin_in_se !== null && a.margin_in_se < 2;
     h += `<div class="note">Best: <b>${a.best}</b>${close ? " (close call)" : ""} · ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}.</div>`;
     $("hint").innerHTML = h;
-  } catch (e) { $("hint").innerHTML = `<div class="err">${e.message}</div>`; }
+  } catch (e) {
+    const d = document.createElement("div"); d.className = "err"; d.textContent = e.message;
+    $("hint").replaceChildren(d);
+  }
   busy = false; render();
 }
 
@@ -496,7 +510,12 @@ async function chat(ev) {
     wait.remove();
     if (r.tools.length) addMsg("sys", "used: " + r.tools.map(t => t.name).join(", "));
     addMsg("coach", r.reply);
-  } catch (e) { wait.remove(); addMsg("sys", "coach error: " + e.message); }
+    if (r.coach_quota) S.coach_quota = r.coach_quota;
+  } catch (e) {
+    wait.remove();
+    if (e.data && e.data.coach_quota) S.coach_quota = e.data.coach_quota;
+    addMsg("sys", e.status === 429 ? e.message : "coach error: " + e.message);
+  }
   busy = false; render();
 }
 

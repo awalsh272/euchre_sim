@@ -69,6 +69,16 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
   with `--bot` or the Opponent menu; the header wraps on narrow screens.
 
+- `feature/hosting`: `play-web --public` for sharing with friends: invite links
+  (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
+  expiry and a cap, request-size and hint limits, at most 2 concurrent analyses,
+  generic errors, a nonce CSP and other security headers, `/healthz`. Coach caps:
+  daily dollar budget from response token counts (persisted), per-friend daily and
+  per-minute limits, length cap, smaller `max_tokens`, trimmed history, fixed effort,
+  `COACH_ENABLED` switch, "N questions left today" in the page. `Dockerfile` +
+  `fly.toml` + [docs/deploy.md](deploy.md); the image has not been built yet (no Docker
+  on the dev machine). Plain `play-web` is unchanged for local development.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -105,6 +115,20 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 - A stronger bidder for the bots: the point count and linear suit rule (both bots still
   bid with `HeuristicAgent`).
 - An auto-hint toggle, match history, saved practice setups.
+
+### Sharing the web app
+
+The owner wants a link friends can open, safe for the owner, with AI spending capped.
+Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
+config, deploy guide. Left:
+
+- **The owner's one-time setup** in [docs/deploy.md](deploy.md). Done 2026-12-04: the
+  `euchre-sim` Anthropic workspace with a $10 monthly spend limit and its API key (the
+  app's default coach budget is $0.30 a day, about $9.30 a month at most). Left: Fly account, `fly launch`, volume, secrets, deploy.
+  The first `fly deploy` is also the first build of the image.
+- **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
+  hide the page in public mode.
+- Optional: a GitHub Action that deploys on pushes to `main`.
 
 ### Later phases
 
