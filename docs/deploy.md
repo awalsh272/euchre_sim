@@ -3,43 +3,66 @@
 `cardsim play-web --public` (README, "Sharing it with friends") is the app with invite
 links, one game per browser and capped coach spending. This page gets it onto the
 internet on [Fly.io](https://fly.io) with the repository's `Dockerfile` and `fly.toml`.
-It costs roughly $5–10 a month for the machine, plus the coach's model use (capped below).
+Where this deployment currently stands is in [STATUS.md](STATUS.md) ("Sharing the web
+app").
 
-## One-time setup (you)
+## How deployment is handled
 
-1. **Coach key with a hard cap.** In the Anthropic Console, create a workspace for the app,
-   set a monthly spend limit of **$10** on it, and create an API key in that workspace.
-   Even a bug in the app cannot spend past that limit. The app's own daily budget
-   ($0.30, at most about $9.30 a month) runs out first, so friends normally see "the
-   coach is resting until tomorrow" rather than errors. If you raise the daily budget,
-   raise the Console limit to at least 31 times it. To start without the
-   coach, skip this and set `COACH_ENABLED=false` below.
+- **Fly.io, one small machine** (`shared-cpu-1x`, 1 GB) in `iad`, app `cardsim-euchre`
+  at `https://cardsim-euchre.fly.dev`. Exactly one machine, always: games live in its
+  memory, so a second machine would split a friend's requests between two servers.
+  Hence `fly deploy --ha=false`.
+- **A 1 GB volume** (`cardsim_data`, mounted at `/data`) keeps the coach's daily
+  spending and counts across restarts.
+- **Releases are what get deployed.** Work happens on `develop` and feature branches;
+  a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) is deployed from a clean
+  checkout of `main`. `fly deploy` uploads the folder it runs in, uncommitted changes
+  included, so never deploy from a checkout with local edits. Nothing deploys on its
+  own: there is no CI or GitHub Action.
+- **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY` and
+  `CARDSIM_INVITES`, optionally `COACH_ENABLED`. Never in the repo, the image or a chat.
+  The owner sets them.
+- **Spending has two caps.** The `euchre-sim` workspace in the Anthropic Console has a
+  $10 monthly spend limit, which no bug can pass. The app's own coach budget, $0.30 a
+  day (about $9.30 a month at most), runs out first so friends see "the coach is resting
+  until tomorrow" instead of errors. If you raise the daily budget, raise the Console
+  limit to at least 31 times it.
+- **Cost:** while the machine runs, a few dollars a month at most; it stops when nobody
+  is playing (`auto_stop_machines`) and starts on the next visit. A stopped machine and
+  the volume cost cents a month. An app with no machines and no volume costs nothing.
+
+## First deployment
+
+Run every `fly` command from a checkout of `main` that has `fly.toml` (for example the
+`hosting` worktree, `.claude/worktrees/hosting`, switched to `main`), not from a
+checkout of another branch.
+
+1. **Coach key with a hard cap.** In the Anthropic Console, create a workspace for the
+   app with a monthly spend limit of **$10**, and an API key in that workspace. To start
+   without the coach, skip this and set `COACH_ENABLED=false` in step 5.
 2. **Fly account and CLI.** Sign up at fly.io (it needs a card), install `flyctl`
-   (`brew install flyctl`) and run `fly auth login`.
-3. **Create the app** from the repository root:
-
-   ```bash
-   fly launch --no-deploy --copy-config
-   ```
-
-   Pick your own app name (it becomes `https://<name>.fly.dev`) and a region near you;
-   say no to databases. Then make the volume that keeps the coach's daily spending:
+   (`brew install flyctl`, or the installer, which puts it in `~/.fly/bin`) and run
+   `fly auth login`.
+3. **The app.** `fly.toml` already names `cardsim-euchre`, which exists. For a new app
+   (another name or account), run `fly launch --no-deploy --copy-config`, pick the name
+   (it becomes `https://<name>.fly.dev`) and region, decline the databases, and commit
+   the `fly.toml` it writes.
+4. **The volume.** Answer **y** to the warning about a single volume (one machine is the
+   design):
 
    ```bash
    fly volumes create cardsim_data --size 1
    ```
 
-4. **Invites.** Make one per friend (use your app's address):
+5. **Invites and secrets.** Make one invite per friend, and one for yourself to test:
 
    ```bash
-   uv run cardsim invite alice --url https://<name>.fly.dev
+   uv run cardsim invite alice --url https://cardsim-euchre.fly.dev
    ```
 
-   It prints `alice=<token>` and her link. Collect the `name=token` entries.
-
-5. **Secrets** (never in the repo or the image). `fly secrets import` reads
-   `NAME=value` lines you paste (end with Ctrl-D), which keeps the key out of your shell
-   history:
+   Each prints `alice=<token>` and her link. Then set the secrets with
+   `fly secrets import`, which reads the lines you paste (finish with Ctrl-D) and keeps
+   the key out of your shell history:
 
    ```bash
    fly secrets import
@@ -47,35 +70,57 @@ It costs roughly $5–10 a month for the machine, plus the coach's model use (ca
 
    ```text
    ANTHROPIC_API_KEY=sk-ant-...
-   CARDSIM_INVITES=alice=<token>,bob=<token>
+   CARDSIM_INVITES="alice=<token>,bob=<token>,me=<token>"
    ```
 
-6. **Deploy** and check it:
+6. **Deploy** (the first deploy also builds the image for the first time) and check it:
 
    ```bash
-   fly deploy --ha=false   # one machine: games live in its memory
+   fly deploy --ha=false
    fly logs        # "warming up the solvers...", then the invite and coach summary
    ```
 
-   Open `https://<name>.fly.dev`: without an invite you should see the invite-only page.
-   Then send each friend their link.
+   Open `https://cardsim-euchre.fly.dev`: without an invite you should see the
+   invite-only page. Open your own link to check you get in, then send each friend
+   theirs.
 
 ## Day to day
 
-- **Your own work is unaffected.** The site only changes when you run `fly deploy`. Deploy
-  from `main` after a release; working on `develop` or feature branches touches nothing.
-- **A deploy (or a restart) ends games in progress**, and the machine sleeps when nobody
-  is playing, which also ends games. Coach spending and counts survive both.
-- **Add or remove a friend:** change `CARDSIM_INVITES` with `fly secrets set` (this
-  restarts the app). A removed or changed token stops working at once, cookie included.
+- **Ship a new version:** cut a release into `main`, then from a clean checkout of
+  `main` run `fly deploy --ha=false`. Your own work on `develop` or feature branches
+  never touches the site.
+- **Undo a bad deploy:** check out the previous release tag (`git switch --detach
+  v0.3.0`, say) and run `fly deploy --ha=false` from it.
+- **A deploy or restart ends games in progress**, and so does the machine stopping when
+  nobody is playing. Coach spending and counts survive both.
+- **Add or remove a friend:** set `CARDSIM_INVITES` again with the full list (it replaces
+  the old value; `fly secrets import` as above). The app restarts; a removed or changed
+  token stops working at once, cookie included.
 - **Turn the coach off:** `fly secrets set COACH_ENABLED=false` (back on with `true`).
-- **Change limits:** edit the start command in `fly.toml` (`[processes]`, or the
-  `Dockerfile` `CMD`) with the `--coach-*` and `--max-*` options of `play-web`, then
-  `fly deploy`. Defaults: $0.30 a day for the coach across everyone, 30 questions per friend
-  per day and 4 a minute, 1000-character questions, 2000 output tokens per model call,
-  the last 6 questions kept in the conversation, effort fixed at `low`.
+- **Change limits:** edit the `CMD` in the `Dockerfile`, adding `play-web` options such
+  as `--coach-daily-budget`, `--coach-per-friend` or `--max-hint-samples`, then release
+  and deploy. Defaults: $0.30 a day for the coach across everyone, 30 questions per
+  friend per day and 4 a minute, 1000-character questions, 2000 output tokens per model
+  call, the last 6 questions kept in the conversation, effort fixed at `low`.
 - **Watch spending:** each coach answer logs one line (`fly logs`) with the friend, its
   cost and the day's total; the Console shows the workspace's spend.
+- **Check what exists (and could bill):** `fly status`, `fly machines list` and
+  `fly volumes list`.
+
+## Pausing so nothing bills
+
+Delete the machine and the volume; the app itself (and its name) costs nothing:
+
+```bash
+fly machines list          # note the machine id
+fly machines destroy <id> --force
+fly volumes list           # note the volume id
+fly volumes destroy <id> --yes
+```
+
+The volume holds only the coach's counts for the current day. To resume, recreate the
+volume (step 4) and deploy (step 6); the secrets stay set. To stop the coach spending
+without taking the game down, use `COACH_ENABLED=false` instead.
 
 ## What the image contains
 

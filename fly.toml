@@ -2,6 +2,9 @@
 #
 # See https://docs.fly.io/reference/configuration for information about how to use this file.
 #
+# One machine only (games live in its memory): deploy with `fly deploy --ha=false` from a
+# clean checkout of main. How deploys are handled: docs/deploy.md.
+#
 
 app = 'cardsim-euchre'
 primary_region = 'iad'

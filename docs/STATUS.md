@@ -12,6 +12,12 @@ that changes it. For commands, the architecture map and conventions see
   `uv run ruff check .` and `uv run ruff format --check .` pass on it.
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
+- Deploying the web app ([docs/deploy.md](deploy.md)): only releases, from a clean
+  checkout of `main`, with `fly deploy --ha=false` (one machine). Secrets are the
+  owner's (`fly secrets import`; never in chat or the repo). Ask before any `fly`
+  command that creates, changes or deletes Fly resources; read-only ones
+  (`fly status`, `fly machines list`, `fly volumes list`) are fine. Keep the deployment
+  notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
 ## Current state (2026-12-04)
@@ -123,9 +129,10 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide. Left:
 
-- **Deployment, paused 2026-12-04 partway through [docs/deploy.md](deploy.md).** Run
-  every `fly` command from a checkout that has `fly.toml` (the `hosting` worktree,
-  `.claude/worktrees/hosting`), not the main checkout.
+- **Deployment, paused 2026-12-04 partway through [docs/deploy.md](deploy.md)** (the
+  guide's "First deployment"; how deploys work from then on is at its top). Run every
+  `fly` command from a clean checkout of `main` with `fly.toml` (the `hosting` worktree,
+  `.claude/worktrees/hosting`, switched to `main`).
   - Done: the `euchre-sim` Anthropic workspace with a $10 monthly spend limit and its
     API key (not stored anywhere yet; the app's coach budget is $0.30 a day, about
     $9.30 a month at most). Fly account and `flyctl` (`~/.fly/bin`). `fly launch` created
