@@ -69,6 +69,16 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
   with `--bot` or the Opponent menu; the header wraps on narrow screens.
 
+- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
+  tested against a brute force) is an expectiminimax solver that keeps both hands known
+  but draws face-down cards at random when they are revealed. Measured in
+  [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
+  bid's uncertainty is the face-down layout, so stratifying over the 495 opponent hands
+  gains only about 1.25× (dropped). With 6–8 tricks left, today's double-dummy PIMC picks a
+  different card in 4–8% of decisions, costing about 0.003–0.006 points each, with no
+  bias in reported values. The exact solve costs 6–8× more per extra trick, out of reach
+  at the bid.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -89,6 +99,13 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
   against the current agent, so strategy fusion is out of the comparison.
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
+
+### Chance flips (face-down cards as chance, not known)
+
+- **Decision for the owner:** what to do after Phase 0 (see the findings page): port
+  `ChanceSolver` to numba and test `PIMCAgent` with it late in the hand in
+  `cardsim simulate`; build a sampled version to measure the early hand and the bid; or
+  record the face-down model as a known bias and stop.
 
 ### Coach
 

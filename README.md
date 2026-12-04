@@ -235,6 +235,10 @@ difference therefore has a smaller error than the two standard errors suggest.
   after the decision. Play EVs are therefore optimistic, most of all early in the hand.
   Bid values assume double-dummy play by both sides.
 - **Pass approximation.** See `pass_mode` above.
+- **Known face-down cards.** Each world fixes what lies under every face-up card, so
+  both players play as if they knew it. Measured late in the hand, this picks a different
+  card in 4–8% of decisions at about 0.005 points each and does not bias the values
+  ([chance_flips_phase0.md](docs/findings/chance_flips_phase0.md)).
 - **No inference from actions.** Worlds are uniform apart from shown-out suits. PIMC does
   not reason that, for example, an opponent who passed is probably weak.
 - **Per-hand objective.** Values are expected points for one hand. They do not account
