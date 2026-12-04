@@ -13,9 +13,12 @@
   * { box-sizing: border-box; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
          color: var(--ink); background: var(--bg); }
-  header { display: flex; align-items: center; gap: 24px; padding: 10px 20px;
+  header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 10px 20px;
            background: var(--panel); border-bottom: 1px solid var(--line); }
-  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; white-space: nowrap; }
+  header > * { flex-shrink: 0; }
+  header .meta#meta { flex-shrink: 1; min-width: 200px; }
+  header label, header .score { white-space: nowrap; }
   .score { font-variant-numeric: tabular-nums; font-weight: 600; }
   .meta { color: var(--muted); }
   .wrap { display: grid; grid-template-columns: minmax(560px, 1fr) 380px; gap: 16px;
@@ -111,6 +114,7 @@
   <span class="meta" id="meta"></span>
   <span class="practice" id="practice" hidden>practice deal</span>
   <span style="flex:1"></span>
+  <label class="meta">Opponent <select id="botsel" title="PIMC bot: picks each card by sampling the cards it cannot see (stronger, never peeks). Heuristic bot: simple rules (fast). Takes effect from the bot's next move."></select></label>
   <button class="btn" id="undo" title="Take back your last move (Ctrl/⌘+Z)">↶ Undo</button>
   <button class="btn" id="newmatch">New match</button>
 </header>
@@ -304,6 +308,11 @@ function render() {
   $("chatbtn").disabled = busy || !s.coach;
   $("chatin").disabled = !s.coach;
   $("effort").disabled = !s.coach;
+  const bs = $("botsel");
+  if (bs.options.length !== Object.keys(s.bots || {}).length) {
+    bs.innerHTML = Object.entries(s.bots).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
+  }
+  bs.value = s.bot; bs.disabled = busy;
   if (!$("effort").dataset.set && s.coach_effort) {  // start from the server's --effort
     $("effort").value = s.coach_effort; $("effort").dataset.set = "1";
   }
@@ -501,6 +510,12 @@ document.addEventListener("keydown", ev => {
 });
 $("newmatch").onclick = () => { if (confirm("Start a new match? Scores reset.")) newHand(true); };
 $("chatform").onsubmit = chat;
+$("botsel").onchange = async e => {
+  busy = true; setErr("");
+  try { S = (await api("/api/bot", {bot: e.target.value})).state; }
+  catch (err) { setErr(err.message); }
+  busy = false; render();
+};
 refresh().then(route).catch(e => setErr(e.message));
 </script>
 </body>

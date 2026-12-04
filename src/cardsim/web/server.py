@@ -16,6 +16,7 @@ path                  method  body / result
 ``/api/act``          POST    ``{"move": "pass" | "hearts" | "JH" ...}``
 ``/api/undo``         POST    ``{"to": i}`` (optional): take back your moves in
                               this hand, see :meth:`WebGame.undo`
+``/api/bot``          POST    ``{"bot": "pimc" | "heuristic"}``: change the opponent
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
 ``/api/chat``         POST    ``{"message": text, "effort": "low"}`` (effort optional)
                               -> ``{"reply", "tools"}``
@@ -44,7 +45,7 @@ from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import EFFORTS, Backend
 from cardsim.assistant.tools import TableSession
-from cardsim.games.euchre.agents import HeuristicAgent
+from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.tracker import TableTracker, parse_bid, parse_card
 from cardsim.games.euchre.two_handed import (
@@ -66,8 +67,19 @@ def _name(action: int) -> str:
     return EUCHRE_SPEC.name(action)
 
 
+BOTS: dict[str, Callable[[], Any]] = {
+    "pimc": lambda: PIMCAgent(n_worlds=50),
+    "heuristic": HeuristicAgent,
+}
+"""dict: opponent name -> factory. ``pimc`` picks each card by sampling the cards it
+cannot see (:class:`PIMCAgent`, no peeking); ``heuristic`` is the fast rule-based
+:class:`HeuristicAgent`. Both bid with the heuristic."""
+
+BOT_LABELS = {"pimc": "PIMC bot", "heuristic": "Heuristic bot"}
+
+
 class WebGame:
-    """One human against :class:`HeuristicAgent`, hand after hand, to the target score.
+    """One human against a bot (see :data:`BOTS`), hand after hand, to the target score.
 
     Parameters
     ----------
@@ -87,6 +99,8 @@ class WebGame:
     coach_effort : str, default "low"
         Reasoning effort for the coach's model (Anthropic backends only); the page can
         change it per message.
+    bot : str, default "heuristic"
+        Opponent, a key of :data:`BOTS` (``cardsim play-web`` defaults to ``"pimc"``).
     """
 
     def __init__(
@@ -99,12 +113,13 @@ class WebGame:
         backend_factory: Callable[[], Backend] | None = None,
         results_dir: str = "results",
         coach_effort: str = "low",
+        bot: str = "heuristic",
     ) -> None:
         self.game = game or TwoHandedEuchre()
         self.human = human
         self.bot_seat = 1 - human
         self.rng = np.random.default_rng(seed)
-        self.bot = HeuristicAgent()
+        self.set_bot(bot)
         self.samples = samples
         self.lock = threading.Lock()
         self.backend_factory = backend_factory
@@ -188,6 +203,23 @@ class WebGame:
         self.result: dict[str, Any] | None = None
         self.history: list[dict[str, Any]] = []
         self._advance()
+
+    def set_bot(self, name: str) -> None:
+        """Change the opponent from its next move on.
+
+        Parameters
+        ----------
+        name : str
+            A key of :data:`BOTS`.
+
+        Raises
+        ------
+        ValueError
+            If the name is unknown.
+        """
+        if name not in BOTS:
+            raise ValueError(f"unknown bot {name!r}; choose from {', '.join(BOTS)}")
+        self.bot_name, self.bot = name, BOTS[name]()
 
     def _snapshot(self) -> dict[str, Any]:
         return {"state": self.state, "tracker": self.tracker, "log": self.log,
@@ -378,6 +410,8 @@ class WebGame:
             coach=self.backend_factory is not None,
             coach_error=self.assistant_error,
             coach_effort=self.coach_effort,
+            bot=self.bot_name,
+            bots=BOT_LABELS,
             practice=self.practice,
             setup=self.setup,
             undo_points=[{"to": i, "log_index": len(p["log"])} for i, p in enumerate(self.history)],
@@ -433,10 +467,12 @@ class WebGame:
 # --------------------------------------------------------------------- HTTP
 NAV = """<nav class="appnav">
 <style>
-.appnav { display: flex; gap: 4px; align-items: center; padding: 6px 20px; background: #1d232a;
+.appnav { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 6px 20px;
+  background: #1d232a;
   font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
 .appnav b { color: #fff; margin-right: 14px; font-weight: 650; }
-.appnav a { color: #cbd5e0; text-decoration: none; padding: 5px 11px; border-radius: 7px; }
+.appnav a { color: #cbd5e0; text-decoration: none; padding: 5px 11px; border-radius: 7px;
+  white-space: nowrap; }
 .appnav a:hover { color: #fff; background: rgba(255,255,255,.08); }
 .appnav a.active { color: #fff; background: rgba(255,255,255,.16); }
 </style>
@@ -550,6 +586,9 @@ def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> Thr
                     elif self.path == "/api/undo":
                         to = body.get("to")
                         game.undo(None if to is None else int(to))
+                        out = {"state": game.view()}
+                    elif self.path == "/api/bot":
+                        game.set_bot(str(body.get("bot", "")))
                         out = {"state": game.view()}
                     elif self.path == "/api/hint":
                         out = {"advice": game.hint(body.get("samples"))}

@@ -64,6 +64,11 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   default "latest run" could be a playouts run with no `records.csv`; that lookup now only
   uses runs with decision records. A new live test covers the question.
 
+- `feature/playout-rules` merged early (its `PIMCAgent`, ahead of the playout write-up)
+  so the web game can use it. `feature/pimc-opponent`: `play-web` plays against
+  `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
+  with `--bot` or the Opponent menu; the header wraps on narrow screens.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -97,8 +102,8 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Web app
 
-- A stronger opponent: `PIMCAgent` (on `feature/playout-rules`, not yet merged) as a
-  `--bot pimc` option once that branch lands; a bidder using the point count.
+- A stronger bidder for the bots: the point count and linear suit rule (both bots still
+  bid with `HeuristicAgent`).
 - An auto-hint toggle, match history, saved practice setups.
 
 ### Later phases

@@ -245,3 +245,24 @@ def test_coach_effort_setting():
         g.chat("x", effort="extreme")
     with pytest.raises(ValueError):
         WebGame(coach_effort="extreme")
+
+
+def test_pimc_opponent_plays_a_hand():
+    from cardsim.games.euchre.agents import PIMCAgent
+
+    g = WebGame(seed=6, bot="pimc")
+    assert isinstance(g.bot, PIMCAgent) and g.view()["bot"] == "pimc"
+    while g.state.phase != Phase.DONE:
+        g.act(g.view()["legal_moves"][0])
+    assert g.result is not None
+    g.set_bot("heuristic")
+    assert g.view()["bot"] == "heuristic" and set(g.view()["bots"]) == {"pimc", "heuristic"}
+    with pytest.raises(ValueError):
+        g.set_bot("oracle")
+
+
+def test_bot_switch_over_http(server):
+    status, body = call(server + "/api/bot", {"bot": "pimc"})
+    assert status == 200 and json.loads(body)["state"]["bot"] == "pimc"
+    status, body = call(server + "/api/bot", {"bot": "nope"})
+    assert status == 400 and "unknown bot" in json.loads(body)["error"]
