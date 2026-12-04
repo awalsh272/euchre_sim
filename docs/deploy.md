@@ -37,16 +37,23 @@ It costs roughly $5–10 a month for the machine, plus the coach's model use (ca
 
    It prints `alice=<token>` and her link. Collect the `name=token` entries.
 
-5. **Secrets** (never in the repo or the image):
+5. **Secrets** (never in the repo or the image). `fly secrets import` reads
+   `NAME=value` lines you paste (end with Ctrl-D), which keeps the key out of your shell
+   history:
 
    ```bash
-   fly secrets set ANTHROPIC_API_KEY=sk-ant-... CARDSIM_INVITES="alice=<token>,bob=<token>"
+   fly secrets import
+   ```
+
+   ```text
+   ANTHROPIC_API_KEY=sk-ant-...
+   CARDSIM_INVITES=alice=<token>,bob=<token>
    ```
 
 6. **Deploy** and check it:
 
    ```bash
-   fly deploy
+   fly deploy --ha=false   # one machine: games live in its memory
    fly logs        # "warming up the solvers...", then the invite and coach summary
    ```
 
