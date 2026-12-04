@@ -8,10 +8,11 @@ A guide for AI agents (and people) working on or querying `cardsim`. Start with
 ```bash
 uv sync                       # install (Python >= 3.12)
 uv sync --extra agent         # + anthropic/openai SDKs for the LLM assistant
-uv run pytest                 # tests
+uv run pytest                 # tests (live-model tests are skipped)
+uv run pytest -m live         # coach against a real model (needs --extra agent + credentials)
 uv run ruff check .           # lint
 uv run ruff format .          # format
-uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard, table, advise, assistant, play-web)
+uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard, table, advise, assistant, play-web, invite)
 uv run cardsim dashboard      # rebuild results/dashboard.html after any new study
 ```
 
@@ -37,15 +38,23 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/analysis/advice.py` | `advise(tracker)`: bid or play analysis for the tracked player's turn, as a compact JSON-safe dict (`best`, `ranked`, `margin_in_se`, `options`, `notes`); `options_table`. |
 | `src/cardsim/analysis/features.py` | `hand_features` (visible-card features per candidate trump). |
 | `src/cardsim/analysis/study.py` | `run_study` writes `results/<run_id>/manifest.json` + `records.csv`. |
-| `src/cardsim/analysis/dashboard.py` | `dashboard_data(results_dir)` (JSON-safe summaries of every finished run) and the self-contained HTML dashboard written by `cardsim dashboard`. |
-| `src/cardsim/analysis/query.py` | `list_runs`, `load_run`, `load_manifest`, `apply_filters`, `call_success_rate`, `hand_state`, `best_call_for`. |
-| `src/cardsim/assistant/tools.py` | `TableSession` (tracked hand + settings) and the LLM tools: `show_table`, `get_advice`, `start_hand`, `record_bid`, `record_play`, `reveal_card`, `undo`, `current_hand_features`, `lookup_study_stats`, `explain_rules`. `tool_specs(read_only)` gives provider-neutral JSON schemas; `run_tool` returns `{"error": ...}` instead of raising. |
-| `src/cardsim/assistant/backends.py` | `AnthropicBackend` (default `claude-haiku-5-5`, effort low), `OpenAICompatBackend` (Ollama/OpenRouter/any compatible URL), `ScriptedBackend` (tests); `make_backend`. SDKs are optional and imported lazily. |
+| `src/cardsim/analysis/dashboard.py` | `dashboard_data(results_dir)` (JSON-safe summaries of every finished run, plus pools from `pooled_groups` and player guides for runs of `GUIDE_MIN_DEALS`+) and the self-contained HTML dashboard written by `cardsim dashboard`. |
+| `src/cardsim/analysis/guides.py` | Player guides from study records: `suit_features` (visible features per candidate trump), `suit_guide` (linear suit rule), `call_guide` (integer point count, chart, ±1 thresholds), `count_rule`, seed-hashed `folds`. Scored out of fold. The `scripts/` analyses import it via `scripts/study_common.py`. |
+| `src/cardsim/analysis/query.py` | `list_runs`, `load_run`, `load_pooled` (`"a+b"`), `load_manifest`, `apply_filters`, `call_success_rate`, `hand_state`, `best_call_for`. |
+| `src/cardsim/assistant/tools.py` | `TableSession` (tracked hand + settings) and the LLM tools: `show_table`, `get_advice`, `review_bid` (re-analyzes the player's own bid as it stood then), `start_hand`, `record_bid`, `record_play`, `reveal_card`, `undo`, `current_hand_features`, `lookup_study_stats`, `explain_rules`. `tool_specs(read_only)` gives provider-neutral JSON schemas; `run_tool` returns `{"error": ...}` instead of raising. |
+| `src/cardsim/assistant/backends.py` | `AnthropicBackend` (default `claude-haiku-5-5`, effort low), `OpenAICompatBackend` (Ollama/OpenRouter/any compatible URL), `ScriptedBackend` (tests); `make_backend(kind, effort=...)` (`EFFORTS`). SDKs are optional and imported lazily. |
 | `src/cardsim/assistant/agent.py` | `Assistant(session, backend).ask(text)`: the tool-use loop and `SYSTEM_PROMPT`. |
-| `src/cardsim/web/server.py` | `WebGame` (true deal + the human's `TableTracker`, bot moves, match score, log, `hint`, `chat` with a read-only coach) and `make_server`/`serve`: stdlib HTTP, JSON API `/api/state`, `/api/new`, `/api/act`, `/api/hint`, `/api/chat`. The page is `web/static/index.html` (vanilla JS, no build step). |
+| `src/cardsim/web/server.py` | `WebGame` (true deal + the human's `TableTracker`, bot moves (`BOTS`: `pimc` = `PIMCAgent`, `heuristic`; `set_bot`, `/api/bot`), match score, log, `hint`, `chat` with a read-only coach, practice deals via `new_hand(setup=...)` that pause the match hand, `undo(to)` back to any of the human's decisions this hand from per-move snapshots in `history`) and `make_server`/`serve`: stdlib HTTP. Pages `/` (play) and `/setup` (deal setup) share `web/static/index.html` (vanilla JS, client-side routing, no build step); `/dashboard` is `render_html` with the shared `NAV` bar, rebuilt when a manifest changes. JSON API `/api/state`, `/api/new` (`reset` or `setup`), `/api/act`, `/api/undo` (`to`), `/api/hint`, `/api/chat`; `/join/<token>`, `/healthz`. `make_server` takes one `WebGame` (local, open) or a `SessionStore`, plus an optional `HostConfig`. |
+| `src/cardsim/web/hosting.py` | What `play-web --public` adds: `Invites` (name → token; `/join/<token>` sets a cookie HMAC-signed with that token, so changing a token revokes it), `SessionStore` (one `WebGame` per `cardsim_sid` cookie, LRU cap + idle expiry), `HostConfig` (body size, hint-sample cap, a semaphore on concurrent hints/bot moves, error detail, `coach`), `CoachGuard` (daily dollar budget, per-friend daily and per-minute limits, length cap, off switch; persisted to a JSON file in the state dir). Coach cost comes from `Usage` counted by each backend and `PRICES` in `assistant/backends.py`; `trim_history` bounds the resent conversation. Deployment: `Dockerfile`, `deploy/entrypoint.sh`, `fly.toml`, [docs/deploy.md](docs/deploy.md). |
 | `src/cardsim/cli.py` | The `cardsim` command. |
 | `configs/` | TOML rule sets (`two_handed_euchre.toml` = house rules, `two_handed_euchre_chellman.toml` = per-trick scoring). |
 | `docs/results_schema.md` | Every manifest field and records column. |
+
+## Studies
+
+For running, extending, analysing or writing up a study, follow the project skill
+[.claude/skills/study/SKILL.md](.claude/skills/study/SKILL.md) (seeds, cost, pooling,
+statistical rules, findings format).
 
 ## How to answer questions
 
@@ -67,6 +76,34 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 When reporting numbers, include the sample size and standard error, and mention the
 relevant bias: `pass_mode` for pass values, strategy fusion for play and bid values (see
 the README's Methodology section, or the `notes` field in results and manifests).
+
+## Design notes and gotchas
+
+- **Local vs public web app:** plain `play-web` must stay open and single-game for local
+  development (tests rely on it: no cookies, any Content-Type, full error text). Anything
+  that only matters online goes behind `--public` / `HostConfig`. Page scripts run under a
+  nonce CSP: no inline `on...=` attributes, and put server or error text in the DOM with
+  `textContent`, never `innerHTML`.
+- **Shown-out inference:** a player who fails to follow suit has no card of that effective
+  suit in *hand*; their face-down cards still might. `determinize` applies this only to
+  the opponent's hand.
+- **Pending flips:** with `flip_timing = "after_trick"`, a played stack keeps its card in
+  `down[p][i]` until the trick ends; the observation's `hidden_down` marks it unseen. In
+  `TableTracker`, a turned-up card the player has not given yet is a placeholder: never
+  show it (summary prints `??`).
+- **Uniform determinization:** draw the opponent's hand uniformly from the allowed cards,
+  then a uniform permutation of the rest into the down slots.
+- **Minimax sign:** `Minimax` has seat 0 maximize `value_fn`; negate for seat 1 (see
+  `minimax_caller_tricks` in `tests/test_solvers.py`).
+- **numba cache table:** one process-wide transposition table, entries tagged by a
+  per-solver generation; collisions only lose cached work. The first call per process
+  costs ~1 s of compilation (cached in `__pycache__`).
+- **Studies evaluate both roles on every deal**; deal *i* uses `seed + i`, so any row is
+  reproducible and a study can be extended by running more deals from a later seed.
+- **The coach only sees the player's view.** Model-facing code is unit-tested with
+  `ScriptedBackend`; behaviour against a real model is checked by `pytest -m live`
+  (`tests/test_assistant_live.py`), which asserts on the tracked state, not wording.
+  Run it after any change to the system prompt, tool descriptions or tool results.
 
 ## How to add a new game
 

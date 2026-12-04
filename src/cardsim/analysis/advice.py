@@ -74,7 +74,14 @@ def advise(
     if s.to_act != tracker.seat:
         raise ValueError("it is the opponent's turn")
     if tracker.pending_reveals():
-        raise ValueError("give the newly turned face-down card(s) first")
+        pos = ", ".join(
+            f"{'your' if q == tracker.seat else "the opponent's"} stack {i}"
+            for q, i in tracker.pending_reveals()
+        )
+        raise ValueError(
+            f"a face-down card turned up ({pos}); ask the player which card it is, "
+            "record it with reveal_card, then ask again"
+        )
     game = tracker.game
     if s.phase in (Phase.BID_NON_DEALER, Phase.BID_DEALER):
         ev = evaluate_bid(game, s, pass_mode=pass_mode, n_samples=n_samples, seed=seed,

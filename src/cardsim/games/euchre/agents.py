@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from cardsim.analysis.play import recommend_play
 from cardsim.core.cards import iter_bits
 from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
 from cardsim.games.euchre.two_handed import (
@@ -16,7 +17,7 @@ from cardsim.games.euchre.two_handed import (
     TwoHandedState,
 )
 
-__all__ = ["HeuristicAgent", "suit_strength"]
+__all__ = ["HeuristicAgent", "PIMCAgent", "suit_strength"]
 
 _ACE = 5
 
@@ -129,3 +130,68 @@ class HeuristicAgent:
         if aces:
             return aces[0]
         return min(legal, key=key)
+
+
+@dataclass
+class PIMCAgent:
+    """Two-handed euchre player that picks each card by PIMC from its own view.
+
+    At every play decision the agent calls
+    :func:`~cardsim.analysis.play.recommend_play`: it samples ``n_worlds`` deals of the
+    cards it cannot see (consistent with its observation and the suits the opponent has
+    shown out of), solves each double-dummy and plays the card with the highest mean
+    EV. Only the sampled worlds are solved, so it never uses the true hidden cards;
+    strategy fusion remains inside each decision, but neither player peeks.
+
+    Ties on EV go to the card that wins the agent more tricks on average, then to the
+    lowest card id.
+
+    Parameters
+    ----------
+    n_worlds : int, default 50
+        Worlds sampled per decision.
+    max_exhaustive : int, default 2000
+        Enumerate every consistent world instead when there are at most this many.
+    backend : {"numba", "python"}, default "numba"
+        Double-dummy solver backend.
+    bidder : Agent, optional
+        Policy for the bidding phase; defaults to ``HeuristicAgent()``.
+    """
+
+    n_worlds: int = 50
+    max_exhaustive: int = 2000
+    backend: str = "numba"
+    bidder: object | None = None
+
+    def act(self, game: TwoHandedEuchre, state: TwoHandedState, rng: np.random.Generator) -> int:
+        """Choose an action.
+
+        Parameters
+        ----------
+        game : TwoHandedEuchre
+            The game.
+        state : TwoHandedState
+            Current state. Only what the player to act can see is used.
+        rng : numpy.random.Generator
+            Random source for sampling worlds.
+
+        Returns
+        -------
+        int
+            A legal action.
+        """
+        if state.phase != Phase.PLAY:
+            bidder = self.bidder if self.bidder is not None else HeuristicAgent()
+            return bidder.act(game, state, rng)
+        legal = game.legal_actions(state)
+        if len(legal) == 1:
+            return legal[0]
+        rec = recommend_play(game, state, n_samples=self.n_worlds,
+                             max_exhaustive=self.max_exhaustive, backend=self.backend,
+                             rng=rng)  # fmt: skip
+        sign = 1.0 if state.to_act == state.caller else -1.0
+
+        def key(a) -> tuple[float, float, int]:
+            return (a.metrics["ev"].mean, sign * a.metrics["caller_tricks"].mean, -a.action)
+
+        return max(rec.result.actions, key=key).action

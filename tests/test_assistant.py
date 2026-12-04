@@ -18,7 +18,7 @@ def test_tool_specs_are_valid_and_read_only_hides_mutators():
     full = {s["name"] for s in tool_specs()}
     ro = {s["name"] for s in tool_specs(read_only=True)}
     assert {"record_bid", "record_play", "reveal_card", "start_hand", "undo"} <= full - ro
-    assert {"show_table", "get_advice", "lookup_study_stats", "explain_rules"} <= ro
+    assert {"show_table", "get_advice", "review_bid", "lookup_study_stats", "explain_rules"} <= ro
     for s in tool_specs():
         assert set(s) == {"name", "description", "parameters"}
         assert s["parameters"]["type"] == "object"
@@ -54,6 +54,32 @@ def test_tools_track_a_hand(tmp_path):
     assert "error" in run_tool(s, "nope", {})
     assert run_tool(s, "explain_rules", {"topic": "scoring"})["scoring"]
     assert "error" in run_tool(s, "explain_rules", {"topic": "poker"})
+
+
+def test_review_bid_judges_the_players_own_bid_as_it_stood():
+    s = TableSession(samples=8, read_only=True)
+    assert "error" in run_tool(s, "review_bid", {})  # nothing tracked
+    full = TableSession(samples=8)
+    run_tool(full, "start_hand", VIEW)  # player is seat 1, non-dealer
+    assert "error" in run_tool(full, "review_bid", {})  # not bid yet
+    run_tool(full, "record_bid", {"bid": "pass"})
+    run_tool(full, "record_bid", {"bid": "hearts"})
+    run_tool(full, "record_play", {"card": "KH"})
+    run_tool(full, "record_play", {"card": "9H"})
+    run_tool(full, "reveal_card", {"owner": "you", "stack": 0, "card": "QH"})
+    before = full.tracker.summary()
+    r = run_tool(full, "review_bid", {"samples": 8})
+    assert r["decision"] == "bid" and r["your_bid"] == "pass"
+    assert set(r["options"]) >= {"pass", "hearts"}
+    assert r["your_bid_was_best"] == (r["best"] == "pass") and r["ev_lost"] >= 0
+    assert r["seen_at_bid"]["phase"] == "bid_non_dealer"
+    assert r["seen_at_bid"]["your_table"][0] == "KH/??"  # QH, revealed later, is unseen
+    assert full.tracker.summary() == before  # tracked hand unchanged
+    # As dealer, after the opponent called, there is no bid of the player's to review.
+    dealer = TableSession(samples=8)
+    run_tool(dealer, "start_hand", {**VIEW, "dealer": 1})
+    run_tool(dealer, "record_bid", {"bid": "spades"})
+    assert "did not bid" in run_tool(dealer, "review_bid", {})["error"]
 
 
 def test_lookup_study_stats(tmp_path):
@@ -181,6 +207,17 @@ def test_openai_backend_tool_loop_and_bad_json():
     assert msgs[0]["role"] == "system" and msgs[2]["tool_calls"][1]["id"] == "c2"
     assert [m["tool_call_id"] for m in msgs[3:5]] == ["c1", "c2"]
     assert client.requests[0]["tools"][0]["type"] == "function"
+
+
+def test_make_backend_effort(monkeypatch):
+    import sys
+    import types
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=lambda: None))
+    assert make_backend("anthropic").effort == "low"
+    assert make_backend("anthropic", effort="high").effort == "high"
+    with pytest.raises(ValueError):
+        make_backend("anthropic", effort="extreme")
 
 
 def test_make_backend_rejects_unknown():

@@ -10,7 +10,8 @@ from cardsim.analysis.features import OPTION_NAMES, hand_features
 from cardsim.analysis.play import recommend_play
 from cardsim.analysis.study import SCHEMA_VERSION, StudySpec, decision_record, run_study
 from cardsim.cli import main
-from cardsim.games.euchre.agents import HeuristicAgent
+from cardsim.core.simulate import run_many
+from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent
 from cardsim.games.euchre.config import TwoHandedEuchreConfig
 from cardsim.games.euchre.rules import EUCHRE_SPEC as S
 from cardsim.games.euchre.two_handed import CALL_BASE, PASS, Phase, TwoHandedEuchre
@@ -255,3 +256,48 @@ def test_cli_study_summarize_list(capsys, tmp_path):
     assert "[non_dealer]" in capsys.readouterr().out
     runs = run_cli(capsys, "list-runs", "--results-dir", str(tmp_path), "--json")
     assert [r["run_id"] for r in runs] == ["c1"]
+
+
+# --------------------------------------------------------------- PIMC agent
+def _to_play(game, st, rng, plays=0):
+    agent = HeuristicAgent()
+    while st.phase != Phase.PLAY or bin(st.played).count("1") < plays:
+        st = game.apply(st, agent.act(game, st, rng))
+    return st
+
+
+def test_pimc_agent_plays_full_hands():
+    game = TwoHandedEuchre()
+    agents = [PIMCAgent(n_worlds=6), HeuristicAgent()]
+    for r in run_many(game, agents, n=2, seed=11):
+        assert sum(r.returns) == 0 or 0 in r.returns
+        assert len(r.actions) >= 25  # bid + 24 cards
+
+
+def test_pimc_agent_never_uses_hidden_cards():
+    game = TwoHandedEuchre()
+    rng = np.random.default_rng(5)
+    checked = 0
+    for seed in range(6):
+        st = _to_play(game, deal(seed=seed)[1], rng, plays=2 * (seed % 4))
+        p = st.to_act
+        alt = game.determinize(st, p, rng)
+        while alt.hands[1 - p] == st.hands[1 - p]:
+            alt = game.determinize(st, p, rng)
+        # Same view for the player to act, different hidden cards.
+        assert game.observation(alt, p) == game.observation(st, p)
+        agent = PIMCAgent(n_worlds=10)
+        a = agent.act(game, st, np.random.default_rng(seed))
+        b = agent.act(game, alt, np.random.default_rng(seed))
+        assert a == b and a in game.legal_actions(st)
+        checked += 1
+    assert checked == 6
+
+
+def test_pimc_agent_bids_with_bidder_and_takes_forced_card():
+    game, st = deal(seed=2)
+    rng = np.random.default_rng(0)
+    assert PIMCAgent().act(game, st, rng) == HeuristicAgent().act(game, st, rng)
+    assert PIMCAgent(bidder=HeuristicAgent(call_threshold=99)).act(game, st, rng) == PASS
+    st = _to_play(game, st, rng, plays=22)
+    assert PIMCAgent().act(game, st, rng) in game.legal_actions(st)

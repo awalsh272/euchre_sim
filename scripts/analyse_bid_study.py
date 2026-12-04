@@ -2,7 +2,10 @@
 
 Usage::
 
-    uv run --with tabulate python scripts/analyse_bid_study.py <run_id> [results_dir]
+    uv run --with tabulate python scripts/analyse_bid_study.py <run_id>[+<run_id>...] [results_dir]
+
+Join run ids with ``+`` to pool runs that extend one another (e.g. a pilot with seed 0 and
+an extension with ``--seed`` equal to the pilot's deal count). Duplicate seeds are dropped.
 
 Written for ``pilot_2k_w200`` (see docs/findings/pilot_2k_w200.md); works for any
 ``kind = "bid_study"`` run.
@@ -22,7 +25,8 @@ pd.set_option("display.max_columns", 50)
 
 RUN_ID = sys.argv[1] if len(sys.argv) > 1 else "pilot_2k_w200"
 RESULTS = sys.argv[2] if len(sys.argv) > 2 else "results"
-df = load_run(RUN_ID, RESULTS)
+df = pd.concat([load_run(r, RESULTS) for r in RUN_ID.split("+")], ignore_index=True)
+df = df.drop_duplicates(subset=["seed", "decision_role"])
 out = []
 
 

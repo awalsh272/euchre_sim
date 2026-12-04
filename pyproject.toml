@@ -1,6 +1,6 @@
 [project]
 name = "cardsim"
-version = "0.2.0"
+version = "0.3.0"
 description = "General card-game simulator and solver, starting with two-handed euchre."
 readme = "README.md"
 authors = [
@@ -49,4 +49,5 @@ convention = "numpy"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not live'"
+markers = ["live: calls a real LLM (opt in with `pytest -m live`; needs credentials)"]

@@ -30,7 +30,12 @@ uv run cardsim dashboard                   # rebuild results/dashboard.html from
 ```
 
 Rerun `cardsim dashboard` after each `cardsim study`: it rebuilds a self-contained HTML
-dashboard (no server needed) of every finished run in `results/`.
+dashboard (no server needed) of every finished run in `results/`. Runs with the same
+settings and non-overlapping deals are also shown pooled (e.g. `pilot_2k_w200+ext_8k_w200`),
+and runs of 1,000+ deals get **player guides**: the call/pass point count with its gain at
+each total, the trump x bower chart, cautious/aggressive thresholds and the suit-choice
+weights, all fitted on that run and scored out of fold. The same dashboard is a
+page of the web app (`cardsim play-web`, below), which rebuilds it when a run finishes.
 
 ### Advice for a real hand
 
@@ -70,10 +75,12 @@ uv run cardsim assistant --backend openai --base-url https://openrouter.ai/api/v
 In the chat, `/table` shows the hand, `/reset` clears the conversation and `/quit`
 exits. The hand lives in `table.json`, the same file `cardsim table` and `cardsim advise`
 use, so you can switch between them. The tools are listed in
-[AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question.
+[AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question;
+`--effort medium|high|max` makes it think harder (slower, dearer), and the web app's coach
+panel has the same setting.
 Smaller local models work, but they handle multi-step tool calls less reliably.
 
-### Play in the browser
+### The web app: play, practise deals, dashboard
 
 ```bash
 uv run cardsim play-web                    # http://127.0.0.1:8765, coach on Claude Haiku
@@ -81,11 +88,74 @@ uv run cardsim play-web --backend none     # no coach (no key needed)
 uv run cardsim play-web --backend openai --model llama3.1   # coach on a local Ollama model
 ```
 
-You play a match to 10 against the heuristic bot. **Hint** runs the same analysis as
-`cardsim advise` on your view of the table and highlights the best move. The **Coach**
-panel chats with the assistant, which reads the live hand and can run the analysis and
-look up study results; it cannot see hidden cards or change the game. The server runs
-locally, and any model key stays in the server process.
+One local app with three pages:
+
+- **Play:** a match to 10 against a bot. The default opponent (`--bot pimc`) picks each card by
+  sampling the cards it cannot see and solving each sample, so it never peeks; the
+  **Opponent** menu (or `--bot heuristic`) switches to the fast rule-based bot. Both bid
+  with the heuristic. **Hint** runs the same analysis as
+  `cardsim advise` on your view of the table and highlights the best move. The **Coach**
+  panel chats with the assistant, which reads the live hand and can run the analysis and
+  look up study results; it cannot see hidden cards or change the game. **Undo** (or
+  ⌘/Ctrl+Z) takes back your last move and the bot's replies; click any of your moves in
+  the **Log** to go back to just before it, then ask for a hint or try another line.
+  Undo works until the next hand is dealt, so a finished hand's points come off the
+  score; the bot plays deterministically, so replaying the same moves gives the same hand.
+- **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
+  cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
+  face-down card, is dealt at random. The practice hand is played on the Play page with
+  the hint and coach; it is not scored. **Same setup again** redeals it with new random
+  cards, and **Back to the match** resumes the match hand you left.
+- **Dashboard:** the study dashboard for `results/`.
+
+The server runs locally, and any model key stays in the server process.
+
+#### Sharing it with friends
+
+Plain `play-web` is for your own machine: anyone who can reach the port shares one game.
+To put it online for friends, run it with `--public`:
+
+```bash
+uv run cardsim invite alice --url https://your-app.example   # prints alice=<token> and her link
+CARDSIM_INVITES="alice=<token>,bob=<token>" \
+  uv run cardsim play-web --public --host 0.0.0.0 --port 8080
+```
+
+With `--public`:
+
+- **Invite links only.** Each friend opens their own `/join/<token>` link once; it sets a
+  signed, HttpOnly cookie and everything else needs it. Anyone else gets a short
+  "this game is invite-only" page. To revoke a friend, remove or change their token and
+  restart (their cookie is signed with the token, so it stops working too). Invites come
+  from `CARDSIM_INVITES` or `--invites FILE` (`name=token` per line, `#` comments).
+- **One game per browser.** Each visitor gets their own match, coach conversation and
+  undo history. Idle games are dropped after `--idle-minutes` (120) and at most
+  `--max-sessions` (50) are kept.
+- **Capped work.** Request bodies over 16 KB are refused, a hint samples at most
+  `--max-hint-samples` (300) worlds, and at most 2 hints or bot moves run at once (more
+  wait, then get "busy"). POSTs must be JSON, which with `SameSite=Lax` cookies blocks
+  cross-site form posts.
+- **Quiet errors.** The page gets "something went wrong"; details go to the server log.
+- Every page carries a nonce-based Content-Security-Policy, `X-Frame-Options: DENY`,
+  `nosniff` and `Referrer-Policy: no-referrer` (so an invite link never leaks in a
+  referrer). Cookies are `Secure` except on `localhost`, so serve it behind HTTPS.
+- `/healthz` answers `ok` without an invite, for a host's health check.
+
+- **Capped coach.** A daily dollar budget for everyone (`--coach-daily-budget`, $0.30),
+  `--coach-per-friend` questions per friend per day (30) and 4 a minute, questions up
+  to `--coach-max-chars` (1000), `--coach-max-tokens` per model call (2000), the last
+  `--coach-history` questions kept in the conversation (6), at most 6 model calls per
+  question, and effort fixed at `--effort` (the page's selector is hidden). Costs come
+  from each response's token counts and the prices in
+  `cardsim.assistant.backends.PRICES`; the day's spending and counts persist in
+  `--state-dir` (default `$CARDSIM_STATE_DIR` or `.cardsim-state`), so a restart does
+  not reset them. `COACH_ENABLED=false` turns the coach off. The page shows
+  "N questions left today". The hard cap is still the spend limit on the API key's
+  workspace in the Anthropic Console: set it to at least 31 times the daily budget
+  ($10 for the default), so the app's friendlier limit always runs out first.
+
+To put it online, see [docs/deploy.md](docs/deploy.md) (Fly.io, with the repository's
+`Dockerfile` and `fly.toml`).
 
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).
@@ -227,31 +297,34 @@ difference therefore has a smaller error than the two standard errors suggest.
 
 ## Findings so far
 
-From the 2,000-deal pilot (`pilot_2k_w200`: 200 worlds per option, house rules, dealer
-modelled by visible-card strength after a pass). The full tables are in
-[docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w200.md). ± is the standard
-error across deals.
+From 10,000 deals (`pilot_2k_w200+ext_8k_w200`: 200 worlds per option, house rules,
+dealer modelled by visible-card strength after a pass). The full tables are in
+[docs/findings/bid_10k_w200.md](docs/findings/bid_10k_w200.md), with the method explained
+in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w200.md).
+± is the standard error across deals.
 
-- **Calls are make-or-euchre.** Marches are under 1%, so a call is worth about +1 or −2
-  and breaks even at P(make) ≈ 2/3. The non-dealer should call on 54% ± 1% of hands.
-  A stuck dealer averages −0.05 ± 0.02 points even with the best suit: roughly break-even.
-- **The line is 3 visible trumps.** With 2 trumps, pass; with 4 or more, call (calling
-  is better by +0.50 on average); with 3 it depends on the bowers. With the right bower,
-  calling is about even; with the left only or no bower, it loses about 0.23.
-- **What else moves it.** Each trump the opponent shows face up costs the caller about
-  0.25–0.4. Off-suit aces favour *passing*, because they defend well against the dealer.
-- **Rules of thumb.** "Call your longest suit with ≥ 4 visible trumps" matches the solver
-  on 71% of call/pass decisions and gives up about 0.16 points a hand against it. The
-  built-in heuristic gives up 0.17.
-- **The heuristic's threshold is right.** `HeuristicAgent.call_threshold = 6.0` is the
-  best value tested, though anything from 5.75 to 6.5 is within noise. Its suit choice
-  matches the solver's best suit on about 75% of hands. When it picks a different suit,
-  it costs about 0.3 points.
-- **The dealer model barely matters.** The pilot's stuck dealer picks trump by visible
-  strength. Rerunning 300 of the deals with a dealer that reasons from its own view
-  (`pass_mode=nested`) values a pass only 0.05 ± 0.01 lower. The call rate rises to 55%
-  and the best threshold stays in 5.5–6.5. A dealer that sees every card (`omniscient`)
-  would cut the value of passing by 0.43, but no real dealer plays like that.
+- **Calls are make-or-euchre.** Marches are about 1%, so a call is worth about +1 or −2
+  and breaks even at P(make) ≈ 2/3. The non-dealer should call on 55% ± 0.5% of hands.
+  A stuck dealer averages −0.04 ± 0.01 points even with the best suit: roughly break-even.
+- **The line is 3 visible trumps.** With 2 trumps, pass; with 5, call. With 3, pass
+  unless you hold the right bower, and then it is close; with 4, call with the right
+  bower, otherwise it is close.
+- **A point count for players.** In the suit you would call: 3 per visible trump, +2 for
+  the right bower, +2 per void, −2 per trump on the opponent's face-up cards. **Call at
+  11 or more.** At 9–11 it is close; at 12 or more calling is best at least 2 times in 3.
+  On deals it was not fitted to, this gains +0.048 ± 0.003 points per deal over the
+  built-in heuristic.
+- **Picking the suit.** The built-in `suit_strength` picks the solver's best suit 76% of
+  the time. A fitted linear rule picks it 83% of the time and gains +0.04 per deal
+  (+0.05 for a stuck dealer). Off-suit aces count heavily for *which* suit to call, but
+  barely for *whether* to call: they help a pass as much as a call.
+- **The heuristic's threshold is right.** `HeuristicAgent.call_threshold = 6.0` is
+  within noise of the best value (6.25; 95% interval 6.0–6.5).
+- **The dealer model barely matters.** Rerunning 300 deals with a dealer that reasons from
+  its own view (`pass_mode=nested`) values a pass only 0.05 ± 0.01 lower, and every rule
+  above keeps its gain when passing is marked down by that much. A dealer that sees every
+  card (`omniscient`) would cut the value of passing by 0.43, but no real dealer plays like
+  that.
 - **Caveat.** All values assume double-dummy play after the bid (strategy fusion).
 
 ## Project layout
@@ -263,7 +336,8 @@ src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solv
 src/cardsim/solvers/     generic minimax and PIMC
 src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
 src/cardsim/assistant/   LLM coach: tools, chat backends, agent loop
-src/cardsim/web/         browser game: server.py (WebGame + JSON API), static/index.html
+src/cardsim/web/         browser game: server.py (WebGame + JSON API), hosting.py (invites,
+                         per-browser sessions, limits for --public), static/index.html
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```

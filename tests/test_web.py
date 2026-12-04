@@ -8,6 +8,7 @@ import pytest
 from cardsim.assistant import ScriptedBackend
 from cardsim.games.euchre import TwoHandedEuchre
 from cardsim.games.euchre.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.tracker import parse_card
 from cardsim.games.euchre.two_handed import Phase
 from cardsim.web.server import WebGame, make_server
 
@@ -115,3 +116,153 @@ def test_http_api(server):
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(req)
     assert exc.value.code == 400
+
+
+def test_practice_setup_deal():
+    g = WebGame(seed=4)
+    real = g.state
+    d0, scores = g.dealer, list(g.scores)
+    setup = {"hand": ["JH", "JD", "AH"], "up": "KH QH TH 9H", "opp_up": ["AS"], "dealer": "bot"}
+    g.new_hand(setup=setup)
+    v = g.view()
+    assert v["practice"] and v["setup"] == setup
+    assert {"JH", "JD", "AH"} <= set(v["your_hand"]) and len(v["your_hand"]) == 4
+    assert [lab.split("/")[0] for lab in v["your_table"]] == ["KH", "QH", "TH", "9H"]
+    assert v["opp_table"][0].split("/")[0] == "AS"
+    assert g.state.dealer == g.bot_seat and g.state.to_act == g.human
+    while g.state.phase != Phase.DONE:
+        g.act(g.view()["legal_moves"][0])
+    assert g.scores == scores and "not scored" in g.log[0]
+    g.new_hand()  # the paused match hand comes back untouched
+    assert g.state is real and not g.practice and g.dealer == d0
+    assert g.log[-1] == "Back to the match."
+
+
+def test_practice_setup_rejects_bad_cards():
+    g = WebGame(seed=4)
+    for bad in (
+        {"hand": ["JH", "JH"]},
+        {"hand": "9C TC JC QC KC"},
+        {"up": ["ZZ"]},
+        {"dealer": "nobody"},
+    ):
+        with pytest.raises(ValueError):
+            g.new_hand(setup=bad)
+    assert not g.practice  # a rejected setup leaves the match alone
+    g.new_hand(setup={"opp_hand": ["JH", "JD", "AH", "KH"], "dealer": "bot"})
+    assert g.state.hands[g.bot_seat] == sum(1 << parse_card(c) for c in ("JH", "JD", "AH", "KH"))
+    g.new_hand(setup={"dealer": "you"})  # the bot bids first, then it is our turn
+    assert g.state.dealer == g.human and g.state.to_act == g.human
+
+
+def test_pages_share_one_app(tmp_path):
+    srv = make_server(WebGame(seed=1, results_dir=str(tmp_path)), port=0)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        for path in ("/", "/setup"):
+            status, page = call(url + path)
+            assert status == 200 and b'class="appnav"' in page and b'id="setupview"' in page
+        status, page = call(url + "/dashboard")
+        assert status == 200 and b"Bidding studies" in page and b'class="appnav"' in page
+        assert b'href="/dashboard" class="active"' in page
+        status, body = call(url + "/api/new", {"setup": "JH"})
+        assert status == 400 and "object" in json.loads(body)["error"]
+        status, body = call(url + "/api/new", {"setup": {"hand": ["JH", "JH"]}})
+        assert status == 400 and "twice" in json.loads(body)["error"]
+        status, body = call(url + "/api/new", {"setup": {"hand": ["JH"], "dealer": "bot"}})
+        state = json.loads(body)["state"]
+        assert state["practice"] and "JH" in state["your_hand"]
+    finally:
+        srv.shutdown()
+        srv.server_close()
+
+
+def test_undo_rewinds_moves_and_score():
+    g = WebGame(seed=3)
+    with pytest.raises(ValueError, match="nothing to undo"):
+        g.undo()
+    first = g.view()
+    moves = []
+    while g.state.phase != Phase.DONE:
+        v = g.view()
+        assert v["log"][v["undo_points"][-1]["log_index"]].startswith("You") if moves else True
+        moves.append(v)
+        g.act(v["legal_moves"][-1])
+    done = g.view()
+    assert len(done["undo_points"]) == len(moves) and sum(g.scores) > 0
+    g.undo()  # the last move, after the hand ended: its points come off
+    assert g.scores == [0.0, 0.0] and g.result is None
+    assert g.view()["your_hand"] == moves[-1]["your_hand"]
+    g.act(moves[-1]["legal_moves"][-1])  # replaying gives the same hand (the bot is deterministic)
+    assert g.view()["log"] == done["log"] and g.scores == [
+        done["scores"]["you"], done["scores"]["bot"]]  # fmt: skip
+    g.undo(0)  # back to the first decision
+    v = g.view()
+    assert v == {**first, "undo_points": []} and not g.history
+    assert game_matches_tracker(g)
+    with pytest.raises(ValueError, match="nothing to undo"):
+        g.undo()
+    g.act(v["legal_moves"][0])
+    with pytest.raises(ValueError, match="out of range"):
+        g.undo(5)
+    g.new_hand()
+    assert g.view()["undo_points"] == []  # a new deal starts a fresh history
+
+
+def game_matches_tracker(g):
+    return g.game.observation(g.tracker.state, g.human) == g.game.observation(g.state, g.human)
+
+
+def test_undo_survives_a_practice_detour(server):
+    status, body = call(server + "/api/undo", {})
+    assert status == 400 and "nothing to undo" in json.loads(body)["error"]
+    state = json.loads(call(server + "/api/state")[1])
+    state = json.loads(call(server + "/api/act", {"move": state["legal_moves"][0]})[1])["state"]
+    marks = state["undo_points"]
+    assert len(marks) == 1
+    practice = json.loads(call(server + "/api/new", {"setup": {"dealer": "bot"}})[1])["state"]
+    assert practice["undo_points"] == []
+    back = json.loads(call(server + "/api/new", {})[1])["state"]
+    assert back["undo_points"] == marks
+    status, body = call(server + "/api/undo", {"to": 0})
+    assert status == 200 and json.loads(body)["state"]["undo_points"] == []
+
+
+def test_coach_effort_setting():
+    class Fake(ScriptedBackend):
+        effort = "low"
+
+    script = Fake(["one", "two"])
+    g = WebGame(seed=2, samples=10, backend_factory=lambda: script, coach_effort="medium")
+    assert g.view()["coach_effort"] == "medium"
+    g.chat("hi")
+    assert script.effort == "medium"
+    g.chat("again", effort="high")
+    assert script.effort == "high" and g.view()["coach_effort"] == "high"
+    with pytest.raises(ValueError):
+        g.chat("x", effort="extreme")
+    with pytest.raises(ValueError):
+        WebGame(coach_effort="extreme")
+
+
+def test_pimc_opponent_plays_a_hand():
+    from cardsim.games.euchre.agents import PIMCAgent
+
+    g = WebGame(seed=6, bot="pimc")
+    assert isinstance(g.bot, PIMCAgent) and g.view()["bot"] == "pimc"
+    while g.state.phase != Phase.DONE:
+        g.act(g.view()["legal_moves"][0])
+    assert g.result is not None
+    g.set_bot("heuristic")
+    assert g.view()["bot"] == "heuristic" and set(g.view()["bots"]) == {"pimc", "heuristic"}
+    with pytest.raises(ValueError):
+        g.set_bot("oracle")
+
+
+def test_bot_switch_over_http(server):
+    status, body = call(server + "/api/bot", {"bot": "pimc"})
+    assert status == 200 and json.loads(body)["state"]["bot"] == "pimc"
+    status, body = call(server + "/api/bot", {"bot": "nope"})
+    assert status == 400 and "unknown bot" in json.loads(body)["error"]

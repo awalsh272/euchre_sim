@@ -130,6 +130,10 @@ def test_pending_reveal_blocks_play_and_rejects_seen_card():
         advise(t)
     with pytest.raises(ValueError):
         t.reveal(1, 0, "AS")  # visible on the opponent's table
+    # Ungiven cards must not leak the tracker's placeholder identities.
+    s = t.summary()
+    assert s["your_table"][0] == "??" and s["opp_table"][2] == "??"
+    assert s["legal_moves"] == []
     t.reveal(1, 0, "QH")
     t.reveal(0, 2, "9D")
     assert not t.pending_reveals()

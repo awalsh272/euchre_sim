@@ -1,0 +1,18 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "play-web",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "cardsim", "play-web", "--no-browser", "--seed", "3", "--port", "8765"],
+      "port": 8765
+    },
+    {
+      "name": "play-web-public",
+      "runtimeExecutable": "env",
+      "runtimeArgs": ["CARDSIM_INVITES=dev=local-dev-invite-token", "uv", "run", "cardsim", "play-web",
+                      "--public", "--backend", "none", "--seed", "3", "--port", "8766"],
+      "port": 8766
+    }
+  ]
+}

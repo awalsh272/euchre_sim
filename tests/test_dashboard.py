@@ -92,7 +92,11 @@ def test_default_out_and_refresh(tmp_path):
               workers=1)  # fmt: skip
     main(["dashboard", "--results-dir", str(tmp_path)])
     _, data = embedded(tmp_path / "dashboard.html")
-    assert {r["run_id"] for r in data["runs"]} == {"one", "two"}
+    # Same settings, disjoint seeds (0-1 and 9-10): pooled, and the pool comes first.
+    assert data["runs"][0]["run_id"] == "one+two"
+    assert {r["run_id"] for r in data["runs"]} == {"one+two", "one", "two"}
+    pool = data["runs"][0]["manifest"]
+    assert pool["n_deals"] == 4 and pool["pooled_from"] == ["one", "two"]
 
 
 def test_empty_and_broken_runs(tmp_path):
@@ -105,3 +109,12 @@ def test_empty_and_broken_runs(tmp_path):
     )
     data = dashboard.dashboard_data(tmp_path)
     assert data["runs"] == [] and data["skipped"][0]["run_id"] == "broken"
+
+
+def test_manifest_without_run_id_is_skipped_by_folder_name(tmp_path):
+    run = tmp_path / "scripted_run"
+    run.mkdir()
+    (run / "manifest.json").write_text(json.dumps({"kind": "playout_rules"}))
+    data = dashboard.dashboard_data(tmp_path)
+    assert data["skipped"] == [{"run_id": "scripted_run", "reason": "kind is 'playout_rules'"}]
+    dashboard.render_html(data)  # JSON-safe: no NaN run ids

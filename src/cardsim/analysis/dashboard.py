@@ -22,6 +22,7 @@ suit (``best_call``, known only after simulation).
 from __future__ import annotations
 
 import html
+import itertools
 import json
 import math
 from collections.abc import Sequence
@@ -32,12 +33,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from cardsim.analysis import query
+from cardsim.analysis import guides, query
 from cardsim.analysis.features import OPTION_NAMES
 
 __all__ = [
     "DEFAULT_THRESHOLDS",
+    "GUIDE_MIN_DEALS",
     "dashboard_data",
+    "pooled_groups",
     "render_html",
     "role_summary",
     "run_summary",
@@ -47,6 +50,9 @@ __all__ = [
 
 DEFAULT_THRESHOLDS: tuple[float, ...] = tuple(float(t) for t in np.arange(3.0, 10.01, 0.5))
 """tuple of float: ``call_threshold`` values scanned by :func:`threshold_curve`."""
+
+GUIDE_MIN_DEALS = 1000
+"""int: fewest deals for which a run gets player guides (fitted rules need data)."""
 
 ROLES = ("non_dealer", "dealer_stuck")
 _SUITS = OPTION_NAMES[:4]
@@ -289,36 +295,107 @@ def run_summary(
     run_id: str,
     results_dir: str | Path = query.DEFAULT_RESULTS,
     thresholds: Sequence[float] = DEFAULT_THRESHOLDS,
+    with_guides: bool = True,
 ) -> dict[str, Any]:
-    """Summarize one stored study run per decision role.
+    """Summarize one stored study run (or a pool of runs) per decision role.
 
     Parameters
     ----------
     run_id : str
-        Run folder name.
+        Run folder name, or several joined with ``+`` to pool them (see
+        :func:`pooled_groups`).
     results_dir : str or Path, default "results"
         Directory holding run folders.
     thresholds : Sequence of float, default DEFAULT_THRESHOLDS
         Thresholds for the calibration curve.
+    with_guides : bool, default True
+        Add player guides (see :mod:`cardsim.analysis.guides`) when the run has at
+        least :data:`GUIDE_MIN_DEALS` deals and its pass values are not omniscient.
 
     Returns
     -------
     dict
-        ``run_id``, ``manifest`` (the reproducibility fields of the manifest) and
-        ``roles`` mapping each decision role to :func:`role_summary`.
+        ``run_id``, ``manifest`` (the reproducibility fields of the manifest; for a
+        pool, summed counts and ``pooled_from``), ``roles`` mapping each decision role
+        to :func:`role_summary`, and ``guides`` (``None`` or a dict with ``suit``
+        per role and ``call`` for the non-dealer).
     """
-    man = query.load_manifest(run_id, results_dir)
-    df = query.load_run(run_id, results_dir)
+    ids = run_id.split("+")
+    mans = [query.load_manifest(r, results_dir) for r in ids]
+    df = query.load_pooled(run_id, results_dir)
+    man = {k: mans[0].get(k) for k in _MANIFEST_KEYS}
+    if len(ids) > 1:
+        man.update(
+            run_id=run_id,
+            created_at=max(m.get("created_at") or "" for m in mans),
+            n_deals=int(df["seed"].nunique()),
+            n_records=len(df),
+            seed=min(m.get("seed", 0) for m in mans),
+            elapsed_seconds=round(sum(m.get("elapsed_seconds") or 0 for m in mans), 2),
+            git_sha=", ".join(str(m.get("git_sha") or "?")[:7] for m in mans),
+            git_dirty=any(m.get("git_dirty") for m in mans),
+            pooled_from=ids,
+        )
     roles = {}
     for role in ROLES:
         sub = query.apply_filters(df, decision_role=role)
         if len(sub):
             roles[role] = role_summary(sub, thresholds)
-    return {
-        "run_id": run_id,
-        "manifest": {k: man.get(k) for k in _MANIFEST_KEYS},
-        "roles": roles,
-    }
+    out = {"run_id": run_id, "manifest": man, "roles": roles, "guides": None}
+    if with_guides and man.get("pass_mode") != "omniscient":
+        n = int(df["seed"].nunique())
+        if n >= GUIDE_MIN_DEALS:
+            out["guides"] = _guides(df)
+    return out
+
+
+def _guides(df: pd.DataFrame) -> dict[str, Any]:
+    g: dict[str, Any] = {"suit": {}, "call": None}
+    for role in ROLES:
+        sub = df[df["decision_role"] == role].reset_index(drop=True)
+        if not len(sub):
+            continue
+        long = guides.suit_features(sub)
+        g["suit"][role] = guides.suit_guide(sub, long=long)
+        if role == "non_dealer" and sub["ev_pass"].notna().any():
+            g["call"] = guides.call_guide(sub, long=long)
+    return g
+
+
+def pooled_groups(listing: pd.DataFrame, results_dir: str | Path) -> list[str]:
+    """Bid-study runs that can be pooled: same rules and settings, disjoint deals.
+
+    Parameters
+    ----------
+    listing : pandas.DataFrame
+        :func:`~cardsim.analysis.query.list_runs` output.
+    results_dir : str or Path
+        Directory holding run folders.
+
+    Returns
+    -------
+    list of str
+        One ``"a+b[+...]"`` spec per group of two or more runs (ordered by seed) whose
+        game, rules config, worlds, world mode and pass mode match and whose seed ranges
+        ``[seed, seed + n_deals)`` do not overlap.
+    """
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for rid in listing.loc[listing["kind"] == "bid_study", "run_id"]:
+        m = query.load_manifest(rid, results_dir)
+        key = json.dumps([m.get("game"), m.get("config"), m.get("n_samples"), m.get("mode"),
+                          m.get("pass_mode"),
+                          m.get("nested_samples") if m.get("pass_mode") == "nested" else None],
+                         sort_keys=True, default=str)  # fmt: skip
+        groups.setdefault(key, []).append(m)
+    specs = []
+    for ms in groups.values():
+        if len(ms) < 2:
+            continue
+        ms = sorted(ms, key=lambda m: m.get("seed", 0))
+        spans = [(m.get("seed", 0), m.get("seed", 0) + m.get("n_deals", 0)) for m in ms]
+        if all(a[1] <= b[0] for a, b in itertools.pairwise(spans)):
+            specs.append("+".join(m["run_id"] for m in ms))
+    return specs
 
 
 def _comparison(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -373,8 +450,9 @@ def dashboard_data(
     Returns
     -------
     dict
-        ``generated_at``, ``results_dir``, ``thresholds``, ``runs`` (newest first,
-        each a :func:`run_summary`), ``comparison`` (one row per run and role) and
+        ``generated_at``, ``results_dir``, ``thresholds``, ``runs`` (pools of runs
+        from :func:`pooled_groups` first, then single runs newest first, each a
+        :func:`run_summary`), ``comparison`` (one row per run and role) and
         ``skipped`` (``run_id`` and ``reason`` for runs left out). Contains only
         JSON types; missing values are None.
     """
@@ -389,6 +467,12 @@ def dashboard_data(
             runs.append(run_summary(rid, results_dir, thresholds))
         except (OSError, KeyError, ValueError, pd.errors.ParserError) as exc:
             skipped.append({"run_id": rid, "reason": f"{type(exc).__name__}: {exc}"})
+    loaded = {r["run_id"] for r in runs}
+    pools = []
+    for spec in pooled_groups(listing, results_dir) if len(listing) else []:
+        if set(spec.split("+")) <= loaded:
+            pools.append(run_summary(spec, results_dir, thresholds))
+    runs = pools + runs  # pooled first: the largest sample is the default view
     return {
         "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
         "results_dir": str(Path(results_dir).resolve()),
@@ -400,13 +484,15 @@ def dashboard_data(
 
 
 # --------------------------------------------------------------------- HTML
-def render_html(data: dict[str, Any]) -> str:
+def render_html(data: dict[str, Any], nav: str = "") -> str:
     """Render dashboard data as one self-contained HTML document.
 
     Parameters
     ----------
     data : dict
         Output of :func:`dashboard_data`.
+    nav : str, default ""
+        HTML inserted at the top of the body (the web app's navigation bar).
 
     Returns
     -------
@@ -420,6 +506,7 @@ def render_html(data: dict[str, Any]) -> str:
         .replace("__CSS__", _CSS)
         .replace("__JS__", _JS)
         .replace("__DATA__", payload)
+        .replace("__NAV__", nav)
     )
 
 
@@ -460,6 +547,7 @@ _TEMPLATE = """<!DOCTYPE html>
 <style>__CSS__</style>
 </head>
 <body>
+__NAV__
 <header>
   <h1>Bidding studies</h1>
   <p class="sub" id="generated"></p>
@@ -535,6 +623,14 @@ th:first-child, td:first-child { text-align: left; }
 th { color: var(--text-2); font-weight: 500; font-size: 12.5px; }
 td .se { color: var(--text-2); font-size: 12px; }
 tr.hl td { background: var(--accent-bg); }
+.guide-rule { font-size: 15px; line-height: 1.5; padding: 10px 12px;
+  border-left: 3px solid var(--series-1); background: var(--accent-bg);
+  border-radius: 6px; margin: 6px 0 10px; }
+td.v-call { background: rgba(47,133,90,0.18); }
+td.v-pass { background: rgba(197,48,48,0.14); }
+td.v-close { background: rgba(214,158,46,0.16); }
+.chart td { text-align: center; }
+.chart td small { display: block; color: var(--text-2); font-size: 11px; }
 .barcell { display: inline-block; height: 8px; border-radius: 0 4px 4px 0;
   background: var(--series-1); vertical-align: middle; margin-right: 6px; }
 dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; }
@@ -708,7 +804,8 @@ _JS = r"""
   function metadata(run) {
     const m = run.manifest;
     const rows = [
-      ["run_id", m.run_id], ["created_at", m.created_at], ["deals", m.n_deals],
+      ["run_id", m.run_id], ...(m.pooled_from ? [["pooled from", m.pooled_from.join(", ")]] : []),
+      ["created_at", m.created_at], ["deals", m.n_deals],
       ["worlds per decision", `${m.n_samples} (mode ${m.mode})`],
       ["pass_mode", m.pass_mode + (m.pass_mode === "nested" ?
         ` (${m.nested_samples} inner)` : "")],
@@ -820,6 +917,80 @@ _JS = r"""
     return s;
   }
 
+  // Player guides: rules a person can use at the table, fitted on this run's deals.
+  function pts(v) { return (v > 0 ? "+" : "") + v; }
+  function guideView(g, role) {
+    if (!g) return "";
+    const sg = g.suit[role];
+    let s = `<h2>Player guides</h2>`;
+    if (role === "non_dealer" && g.call) {
+      const c = g.call;
+      const terms = c.weights.map(w => `${pts(w.points)} ${esc(w.label)}`).join(", ");
+      s += `<div class="card"><h3>Call or pass: point count</h3>` +
+        `<div class="guide-rule">In the suit you would call (the strongest visible suit), ` +
+        `count ${terms}. <b>Call at ${c.threshold} or more.</b></div>` +
+        `<div class="tiles">` +
+        tile("gain over the current agent", pm(c.oof_vs_heuristic.mean, c.oof_vs_heuristic.se),
+             `points per deal, out of fold, n ${c.oof_vs_heuristic.n}`) +
+        tile("call rate", pct(c.oof_call_rate), `current agent ${pct(c.heuristic_call_rate)}`) +
+        `</div>` +
+        `<div class="grid" style="margin-top:12px"><div>` +
+        table([
+          { label: "points", fmt: r => r.points },
+          { label: "n", fmt: r => r.n },
+          { label: "P(call best)", fmt: r => pct(r.p_call_best) },
+          { label: "gain of calling", fmt: r => r.n > 1 ? pm(r.gain.mean, r.gain.se) : "&ndash;" },
+          { label: "verdict", fmt: r => esc(r.verdict) },
+        ], c.by_total, { hl: r => r.points === c.threshold }) +
+        `<p class="note">Verdict: call when calling is best at least 2 times in 3, pass at ` +
+        `most 1 in 3, otherwise close; &ldquo;too few&rdquo; below n = 30. Highlighted: the ` +
+        `threshold.</p></div><div>` +
+        `<h3>Cautious and aggressive</h3>` +
+        table([
+          { label: "call at", fmt: r => r.t + (r.t < c.threshold ? " (aggressive)" :
+              r.t > c.threshold ? " (cautious)" : "") },
+          { label: "call rate", fmt: r => pct(r.call_rate) },
+          { label: "vs current agent", fmt: r => pm(r.vs_heuristic.mean, r.vs_heuristic.se) },
+        ], c.thresholds, { hl: r => r.t === c.threshold }) +
+        `<p class="note">Same weights, threshold moved by one; fitted and scored on all ` +
+        `deals (in sample). The out-of-fold gain above is the honest estimate.</p>` +
+        `<h3 style="margin-top:12px">Chart: visible trumps &times; bowers</h3>` +
+        `<div class="scroll"><table class="chart"><thead><tr><th>trumps</th>` +
+        ["none", "left", "right", "both"].map(b => `<th>${b === "none" ? "no bower" :
+          b === "both" ? "both" : b + " only"}</th>`).join("") + `</tr></thead><tbody>` +
+        c.chart.map(row => `<tr><td>${esc(row.trumps)}</td>` +
+          ["none", "left", "right", "both"].map(b => {
+            const x = row.cells[b];
+            if (!x) return "<td></td>";
+            return `<td class="v-${x.verdict === "too few" ? "" : x.verdict}">` +
+              `${esc(x.verdict)}<small>${pct(x.p_call_best)} · ${num(x.gain)} · ` +
+              `n ${x.n}</small></td>`;
+          }).join("") + `</tr>`).join("") +
+        `</tbody></table></div>` +
+        `<p class="note">Each cell: verdict, P(calling is best), mean gain of calling, n.</p>` +
+        `</div></div></div>`;
+    }
+    if (sg) {
+      s += `<div class="card"><h3>Which suit: value of each suit as trump</h3>` +
+        `<div class="guide-rule">Add up each suit's points below and pick the highest.</div>` +
+        `<div class="grid"><div>` +
+        table([
+          { label: "in that suit as trump", fmt: w => esc(w.label) },
+          { label: "points of EV", fmt: w => (w.points > 0 ? "+" : "") + num(w.points) },
+        ], sg.weights) + `</div><div class="tiles">` +
+        tile("gain over suit_strength", pm(sg.vs_strength.mean, sg.vs_strength.se),
+             `points per deal, out of fold, n ${sg.vs_strength.n}`) +
+        tile("picks the solver's best suit", pct(sg.picks_best),
+             `suit_strength: ${pct(sg.strength_picks_best)}`) +
+        `</div></div>` +
+        `<p class="note">Linear model of each suit's EV on its visible features, fitted on ` +
+        `all deals. Weights for a Q, 10 or 9 of trump are on top of the trump count. The gain ` +
+        `is scored out of fold (5 folds by seed).</p></div>`;
+    }
+    return s + `<p class="note">Values assume double-dummy play after the bid, and pass ` +
+      `values depend on pass_mode; see the bias notes above.</p>`;
+  }
+
   function render() {
     if (!D.runs.length) {
       app.innerHTML = `<p class="empty">No finished bidding studies under ` +
@@ -840,6 +1011,7 @@ _JS = r"""
         `<button data-role="${k}" aria-pressed="${state.role === k}">` +
         `${ROLE_LABEL[k] || k}</button>`).join("") + `</div></div>`;
     s += metadata(run);
+    s += guideView(run.guides, state.role);
     s += roleView(run.roles[state.role], state.role);
     s += skippedNote();
     app.innerHTML = s;

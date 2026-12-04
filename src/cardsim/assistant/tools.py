@@ -19,7 +19,7 @@ from cardsim.analysis.advice import advise
 from cardsim.analysis.features import hand_features
 from cardsim.analysis.query import DEFAULT_RESULTS, call_success_rate, list_runs, load_manifest
 from cardsim.games.euchre.tracker import TableTracker
-from cardsim.games.euchre.two_handed import TwoHandedEuchre
+from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
 
 __all__ = ["RULES_TEXT", "TOOL_SPECS", "TableSession", "ToolError", "run_tool", "tool_specs"]
 
@@ -156,6 +156,42 @@ def get_advice(session: TableSession, samples: int | None = None) -> dict[str, A
     return a
 
 
+def review_bid(session: TableSession, samples: int | None = None) -> dict[str, Any]:
+    """Re-run the bid analysis for the player's own bid, as the hand stood then.
+
+    The tracked hand is replayed up to just before the player's bid, so the analysis
+    sees only what was visible at that moment (no cards turned up later). The tracked
+    hand itself is not changed.
+    """
+    t = session.need_tracker()
+    data = t.to_dict()
+    events = data["events"]
+    cut = None
+    for i, e in enumerate(events):
+        if e["type"] != "bid":
+            break
+        before = TableTracker.from_dict({**data, "events": events[:i]})
+        if before.state.to_act == t.seat:
+            cut, your_bid = i, e["bid"]
+            break
+    if cut is None:
+        s = t.state
+        if s.phase in (Phase.BID_NON_DEALER, Phase.BID_DEALER):
+            raise ToolError("you have not bid yet; use get_advice for the current decision")
+        raise ToolError("you did not bid this hand: the opponent called before your turn")
+    n = int(samples) if samples else session.samples
+    n = max(10, min(n, 2000))
+    a = advise(before, n_samples=n, pass_mode=session.pass_mode)
+    opts = a["options"]
+    a["your_bid"] = your_bid
+    a["your_bid_was_best"] = your_bid == a["best"]
+    a["ev_lost"] = round(opts[a["best"]]["ev"] - opts[your_bid]["ev"], 3)
+    margin = a["margin_in_se"]
+    a["close_call"] = margin is not None and margin < 2
+    a["seen_at_bid"] = before.summary()
+    return a
+
+
 def current_hand_features(session: TableSession) -> dict[str, Any]:
     """Return the study-record features of the tracked hand's visible cards."""
     t = session.need_tracker()
@@ -182,10 +218,18 @@ def lookup_study_stats(
 ) -> dict[str, Any]:
     """Summarize stored study results for decisions matching ``filters``."""
     runs = list_runs(session.results_dir)
+    if not runs.empty:
+        # Only study runs hold decision records; playout runs (playouts.csv) do not.
+        has_records = runs["run_id"].map(
+            lambda r: (Path(session.results_dir) / str(r) / "records.csv").is_file()
+        )
+        runs = runs[has_records]
     if runs.empty:
         raise ToolError("no study results found; run `cardsim study` first")
     if run_id is None:
-        run_id = str(runs.sort_values("created_at").iloc[-1]["run_id"])
+        run_id = str(runs.sort_values("created_at", na_position="first").iloc[-1]["run_id"])
+    elif run_id not in set(runs["run_id"]):
+        raise ToolError(f"no study run {run_id!r}; available: {sorted(runs['run_id'])}")
     try:
         stats = call_success_rate(
             run_id,
@@ -282,6 +326,25 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "mutates": False,
     },
     {
+        "name": "review_bid",
+        "description": "Look back at the player's own bid this hand (e.g. 'did I call the "
+        "right suit?', 'should I have passed?'). Re-analyzes the bid using only what was "
+        "visible when they bid, and returns every option's expected points, best first, "
+        "plus your_bid, your_bid_was_best and ev_lost (expected points given up vs the "
+        "best option). Works any time after the player has bid. Takes a few seconds.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "samples": {
+                    "type": "integer",
+                    "description": "Worlds to sample (default from settings).",
+                }
+            },
+            "additionalProperties": False,
+        },
+        "mutates": False,
+    },
+    {
         "name": "start_hand",
         "description": "Start tracking a new hand from the player's seat. Replaces any "
         "current hand. " + _CARDS,
@@ -334,8 +397,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "reveal_card",
-        "description": "Record the face-down card that turned up under a played face-up card. "
-        "show_table lists pending reveals by seat and stack.",
+        "description": "Record the face-down card that turned up under a played face-up card, "
+        "exactly as the player reported it. Never guess the card: if the player has not "
+        "said it, ask them. show_table lists pending reveals by seat and stack.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -410,6 +474,7 @@ TOOL_SPECS: list[dict[str, Any]] = [
 _FUNCS: dict[str, Callable[..., dict[str, Any]]] = {
     "show_table": show_table,
     "get_advice": get_advice,
+    "review_bid": review_bid,
     "start_hand": start_hand,
     "record_bid": record_bid,
     "record_play": record_play,
