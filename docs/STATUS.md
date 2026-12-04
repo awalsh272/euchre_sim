@@ -130,14 +130,16 @@ config, deploy guide. Left:
     API key (not stored anywhere yet; the app's coach budget is $0.30 a day, about
     $9.30 a month at most). Fly account and `flyctl` (`~/.fly/bin`). `fly launch` created
     app `cardsim-euchre` in the personal org, region `iad`, address
-    `https://cardsim-euchre.fly.dev`. Volume `cardsim_data` (1 GB, `iad`) created.
-  - Next: one invite per friend and one for the owner
+    `https://cardsim-euchre.fly.dev`. (A volume was created, then deleted so nothing
+    bills while paused.)
+  - Next: recreate the volume (`fly volumes create cardsim_data --size 1`, answer y to
+    the single-volume warning); one invite per friend and one for the owner
     (`uv run cardsim invite NAME --url https://cardsim-euchre.fly.dev`); set
     `ANTHROPIC_API_KEY` and `CARDSIM_INVITES` (`fly secrets import`, so the key stays
     out of shell history); `fly deploy --ha=false` (the first build of the image); check
     `fly logs` and that the site shows the invite-only page without an invite.
-  - What bills while paused: only the empty volume (Fly charges provisioned volume
-    storage). No machines, IPs or secrets exist, and the API key is unused.
+  - What bills while paused: nothing. The app has no machines, volumes, IPs or secrets,
+    and the API key is unused.
 - **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
   hide the page in public mode.
 - Optional: a GitHub Action that deploys on pushes to `main`.
