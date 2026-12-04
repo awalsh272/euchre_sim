@@ -16,7 +16,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-04)
 
-Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
+Released **0.3.0** (tag `v0.3.0`): the web app, ready to host for friends
+([docs/deploy.md](deploy.md)). Everything below went into it since 0.2.0:
 
 - `feature/coach-live-fixes`: the first run of the coach against a live model
   (`claude-haiku-5-5`) found it recording invented face-down cards. `TableTracker.summary`
