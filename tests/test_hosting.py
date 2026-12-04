@@ -20,7 +20,7 @@ def test_invites_parse_and_check():
     assert inv.check_token("x" * 22) is None
     cookie = inv.cookie_for("alice")
     assert inv.check_cookie(cookie) == "alice"
-    assert inv.check_cookie(cookie[:-1] + "0") is None
+    assert inv.check_cookie(cookie[:-1] + ("1" if cookie[-1] == "0" else "0")) is None
     assert inv.check_cookie("bob." + cookie.split(".")[1]) is None
     assert inv.check_cookie(None) is None and inv.check_cookie("garbage") is None
 
