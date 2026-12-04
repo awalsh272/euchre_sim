@@ -1,0 +1,327 @@
+"""Command-line interface: ``uv run cardsim <command> ...``.
+
+Commands
+--------
+simulate      Play hands between agents and summarize the outcomes.
+analyze-deal  Value every bid option for one deal or one holding.
+study         Run a batch bidding study and write results/<run_id>/.
+summarize     Summarize a stored study run.
+list-runs     List stored study runs.
+
+Every command accepts ``--json`` for machine-readable output.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from collections.abc import Sequence
+from typing import Any
+
+import numpy as np
+
+from cardsim.analysis import query
+from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
+from cardsim.analysis.study import StudySpec, run_study
+from cardsim.core.agents import RandomAgent
+from cardsim.core.config import load_game
+from cardsim.core.simulate import run_many
+from cardsim.games.euchre.agents import HeuristicAgent
+from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre
+
+__all__ = ["build_parser", "main"]
+
+_AGENTS = {"heuristic": HeuristicAgent, "random": RandomAgent}
+
+
+def _game(path: str | None) -> TwoHandedEuchre:
+    return load_game(path) if path else TwoHandedEuchre()
+
+
+def _emit(data: Any, as_json: bool, text: str) -> None:
+    if as_json:
+        json.dump(data, sys.stdout, indent=2, default=_json_default)
+        sys.stdout.write("\n")
+    else:
+        print(text)
+
+
+def _json_default(obj: Any) -> Any:
+    if isinstance(obj, np.integer | np.floating):
+        return obj.item()
+    if isinstance(obj, np.bool_):
+        return bool(obj)
+    raise TypeError(f"not JSON serializable: {type(obj).__name__}")
+
+
+# --------------------------------------------------------------------- simulate
+def cmd_simulate(args: argparse.Namespace) -> None:
+    """Run ``simulate``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    game = _game(args.config)
+    names = args.agents.split(",")
+    if len(names) == 1:
+        names = names * 2
+    agents = [_AGENTS[n]() for n in names]
+    results = [r.to_dict() for r in run_many(game, agents, n=args.n, seed=args.seed)]
+    called = [r for r in results if r["caller"] >= 0]
+    make = [r["caller_tricks"] >= game.config.tricks_to_make for r in called]
+    summary = {
+        "hands": len(results),
+        "agents": names,
+        "mean_points": [float(np.mean([r[f"points_p{i}"] for r in results])) for i in (0, 1)],
+        "stuck_rate": float(np.mean([r["stuck"] for r in called])) if called else None,
+        "make_rate": float(np.mean(make)) if called else None,
+        "mean_caller_tricks": float(np.mean([r["caller_tricks"] for r in called]))
+        if called
+        else None,
+    }
+    text = "\n".join(f"{k:>20}: {v}" for k, v in summary.items())
+    _emit({"summary": summary, "hands": results} if args.hands else summary, args.json, text)
+
+
+# ----------------------------------------------------------------- analyze-deal
+def _bid_table(ev: BidEvaluation) -> str:
+    lines = [
+        f"{'option':<10}{'EV':>8}{'±SE':>7}{'P(make)':>9}{'P(march)':>10}"
+        f"{'P(euchred)':>12}{'tricks':>8}"
+    ]
+    for name, a in ev.options.items():
+        m = a.metrics
+        lines.append(
+            f"{name:<10}{m['ev'].mean:>8.3f}{m['ev'].std_err:>7.3f}{m['make'].mean:>9.3f}"
+            f"{m['march'].mean:>10.3f}{m['euchred'].mean:>12.3f}{m['caller_tricks'].mean:>8.2f}"
+        )
+    lines.append(f"best: {ev.best()}   ({ev.result.n_worlds} worlds, {ev.result.mode})")
+    if ev.role == "non_dealer":
+        lines.append("pass: make/march/euchred/tricks describe the dealer as caller")
+    lines += [f"note: {n}" for n in ev.notes]
+    return "\n".join(lines)
+
+
+def cmd_analyze_deal(args: argparse.Namespace) -> None:
+    """Run ``analyze-deal``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    game = _game(args.config)
+    if args.hand:
+        if not (args.up and args.opp_up):
+            raise SystemExit("--hand needs --up and --opp-up")
+        spec = {"hand": args.hand, "up": args.up, "opp_up": args.opp_up, "role": args.role}
+        state = query.hand_state(spec, seed=args.seed)
+    else:
+        rng = np.random.default_rng(args.seed)
+        state = game.new_state(rng, dealer=args.dealer)
+        if args.role == "dealer_stuck":
+            state = game.apply(state, PASS)
+    ev = evaluate_bid(game, state, pass_mode=args.pass_mode, mode=args.mode,
+                      n_samples=args.samples, seed=args.seed)  # fmt: skip
+    obs = game.observation(state, state.to_act)
+    data = {"seed": args.seed, "view": str(obs), **ev.to_dict()}
+    _emit(data, args.json, f"{obs}\n\n{_bid_table(ev)}")
+
+
+# ------------------------------------------------------------------------ study
+def cmd_study(args: argparse.Namespace) -> None:
+    """Run ``study``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    game = _game(args.config)
+    spec = StudySpec(
+        n_deals=args.n,
+        seed=args.seed,
+        n_samples=args.samples,
+        mode=args.mode,
+        pass_mode=args.pass_mode,
+        nested_samples=args.nested_samples,
+    )
+    run_dir = run_study(game, spec, args.out, run_id=args.run_id, workers=args.workers,
+                        config_path=args.config, progress=not args.json)  # fmt: skip
+    manifest = query.load_manifest(run_dir.name, run_dir.parent)
+    _emit(
+        manifest,
+        args.json,
+        f"wrote {run_dir} ({manifest['n_records']} records, {manifest['elapsed_seconds']}s)",
+    )
+
+
+# -------------------------------------------------------------------- summarize
+def summarize_run(run_id: str, results_dir: str) -> dict[str, Any]:
+    """Summarize a stored bidding study per decision role.
+
+    Parameters
+    ----------
+    run_id : str
+        Run folder name.
+    results_dir : str
+        Directory holding run folders.
+
+    Returns
+    -------
+    dict
+        Manifest highlights and, per role, decision counts, best-option
+        frequencies, call rate, value of the best call, and how often the heuristic
+        agent's choice matches the best option.
+    """
+    df = query.load_run(run_id, results_dir)
+    man = query.load_manifest(run_id, results_dir)
+    out: dict[str, Any] = {
+        "run_id": run_id,
+        "n_deals": man["n_deals"],
+        "n_samples": man["n_samples"],
+        "pass_mode": man["pass_mode"],
+        "roles": {},
+    }
+    for role, sub in df.groupby("decision_role"):
+        best = query.call_success_rate(sub, "best_call")
+        out["roles"][role] = {
+            "n": len(sub),
+            "best_action_counts": sub["best_action"].value_counts().to_dict(),
+            "call_rate": best["call_rate"],
+            "mean_best_ev": float(sub["best_ev"].mean()),
+            "best_call": {k: best[k] for k in ("ev", "ev_se", "p_make", "p_march", "p_euchred")},
+            "heuristic_matches_best": float((sub["heuristic_action"] == sub["best_action"]).mean()),
+            "heuristic_ev_loss": float(
+                (
+                    sub["best_ev"]
+                    - [sub.at[i, f"ev_{a}"] for i, a in sub["heuristic_action"].items()]
+                ).mean()
+            ),
+        }
+    return out
+
+
+def _summary_text(s: dict[str, Any]) -> str:
+    lines = [f"run {s['run_id']}: {s['n_deals']} deals x {s['n_samples']} worlds, "
+             f"pass_mode={s['pass_mode']}"]  # fmt: skip
+    for role, r in s["roles"].items():
+        b = r["best_call"]
+        counts = ", ".join(f"{k}={v}" for k, v in r["best_action_counts"].items())
+        lines += [
+            f"\n[{role}] n={r['n']}",
+            f"  best action counts : {counts}",
+            f"  call rate          : {r['call_rate']:.3f}",
+            f"  mean best EV       : {r['mean_best_ev']:.3f}",
+            f"  best call          : EV {b['ev']:.3f} ± {b['ev_se']:.3f}, "
+            f"P(make) {b['p_make']:.3f}, P(march) {b['p_march']:.3f}, "
+            f"P(euchred) {b['p_euchred']:.3f}",
+            f"  heuristic = best   : {r['heuristic_matches_best']:.3f} "
+            f"(mean EV lost {r['heuristic_ev_loss']:.3f})",
+        ]
+    return "\n".join(lines)
+
+
+def cmd_summarize(args: argparse.Namespace) -> None:
+    """Run ``summarize``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    s = summarize_run(args.run_id, args.results_dir)
+    _emit(s, args.json, _summary_text(s))
+
+
+def cmd_list_runs(args: argparse.Namespace) -> None:
+    """Run ``list-runs``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    df = query.list_runs(args.results_dir)
+    _emit(df.to_dict(orient="records"), args.json, df.to_string() if len(df) else "no runs")
+
+
+# ----------------------------------------------------------------------- parser
+def build_parser() -> argparse.ArgumentParser:
+    """Build the argument parser.
+
+    Returns
+    -------
+    argparse.ArgumentParser
+        Parser with one subcommand per command.
+    """
+    p = argparse.ArgumentParser(prog="cardsim", description=__doc__.split("\n")[0])
+    sub = p.add_subparsers(dest="command", required=True)
+
+    def common(sp: argparse.ArgumentParser, config: bool = True) -> None:
+        if config:
+            sp.add_argument("--config", help="TOML rules file (default: standard rules)")
+        sp.add_argument("--json", action="store_true", help="print JSON")
+
+    sp = sub.add_parser("simulate", help="play hands between agents")
+    common(sp)
+    sp.add_argument("--n", type=int, default=1000, help="hands to play")
+    sp.add_argument("--seed", type=int, default=0)
+    sp.add_argument("--agents", default="heuristic,heuristic",
+                    help="comma-separated agents per seat: heuristic, random")  # fmt: skip
+    sp.add_argument("--hands", action="store_true", help="include every hand in --json output")
+    sp.set_defaults(func=cmd_simulate)
+
+    def bid_options(sp: argparse.ArgumentParser, samples: int) -> None:
+        sp.add_argument("--samples", type=int, default=samples, help="worlds per decision")
+        sp.add_argument("--mode", choices=("auto", "sample", "exhaustive"), default="auto")
+        sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
+
+    sp = sub.add_parser("analyze-deal", help="value every bid option for one deal")
+    common(sp)
+    sp.add_argument("--seed", type=int, default=0, help="deal seed (and evaluation seed)")
+    sp.add_argument("--dealer", type=int, choices=(0, 1), help="dealer seat (default random)")
+    sp.add_argument("--role", choices=("non_dealer", "dealer_stuck"), default="non_dealer")
+    sp.add_argument("--hand", help='analyze a holding instead, e.g. "JH JD AH 9C"')
+    sp.add_argument("--up", help="bidder's face-up cards (with --hand)")
+    sp.add_argument("--opp-up", help="opponent's face-up cards (with --hand)")
+    bid_options(sp, 400)
+    sp.set_defaults(func=cmd_analyze_deal)
+
+    sp = sub.add_parser("study", help="batch bidding study over random deals")
+    common(sp)
+    sp.add_argument("--n", type=int, default=1000, help="deals")
+    sp.add_argument("--seed", type=int, default=0)
+    sp.add_argument("--out", default="results", help="parent directory for the run")
+    sp.add_argument("--run-id", help="run folder name (default: timestamped)")
+    sp.add_argument("--workers", type=int, help="processes (default: CPU count)")
+    sp.add_argument("--nested-samples", type=int, default=30)
+    bid_options(sp, 200)
+    sp.set_defaults(func=cmd_study)
+
+    sp = sub.add_parser("summarize", help="summarize a stored study")
+    common(sp, config=False)
+    sp.add_argument("run_id")
+    sp.add_argument("--results-dir", default="results")
+    sp.set_defaults(func=cmd_summarize)
+
+    sp = sub.add_parser("list-runs", help="list stored studies")
+    common(sp, config=False)
+    sp.add_argument("--results-dir", default="results")
+    sp.set_defaults(func=cmd_list_runs)
+    return p
+
+
+def main(argv: Sequence[str] | None = None) -> None:
+    """Entry point for the ``cardsim`` script.
+
+    Parameters
+    ----------
+    argv : Sequence of str, optional
+        Arguments (default: ``sys.argv[1:]``).
+    """
+    args = build_parser().parse_args(argv)
+    args.func(args)

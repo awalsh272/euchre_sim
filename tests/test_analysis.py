@@ -1,0 +1,257 @@
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from cardsim.analysis import query
+from cardsim.analysis.bidding import evaluate_bid
+from cardsim.analysis.features import OPTION_NAMES, hand_features
+from cardsim.analysis.play import recommend_play
+from cardsim.analysis.study import SCHEMA_VERSION, StudySpec, decision_record, run_study
+from cardsim.cli import main
+from cardsim.games.euchre.agents import HeuristicAgent
+from cardsim.games.euchre.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.rules import EUCHRE_SPEC as S
+from cardsim.games.euchre.two_handed import CALL_BASE, PASS, Phase, TwoHandedEuchre
+
+SPEC = {"hand": "JH JD AH 9C", "up": "KH TS QD 9S", "opp_up": "AS KC 9H TD"}
+
+
+def deal(seed=7, dealer=0, game=None):
+    game = game or TwoHandedEuchre()
+    return game, game.new_state(np.random.default_rng(seed), dealer=dealer)
+
+
+# ----------------------------------------------------------------- features
+def test_hand_features():
+    st = query.hand_state(SPEC)
+    f = hand_features(st, st.to_act)
+    assert f["hand"] == "9C JD JH AH"
+    assert f["trumps_hearts"] == 4  # JH, JD (left), AH, KH
+    assert (f["right_hearts"], f["left_hearts"]) == (1, 1)
+    assert f["off_aces_hearts"] == 0
+    assert f["opp_trumps_hearts"] == 1  # 9H
+    assert f["right_diamonds"] == 1 and f["left_diamonds"] == 1
+    assert f["best_strength_suit"] == "hearts"
+
+
+# ------------------------------------------------------------------ bidding
+def test_evaluate_bid_options_and_metrics():
+    game, st = deal()
+    ev = evaluate_bid(game, st, n_samples=20, seed=0)
+    assert ev.role == "non_dealer" and ev.player == 1
+    assert list(ev.options) == list(OPTION_NAMES)
+    for a in ev.options.values():
+        m = a.metrics
+        assert m["make"].mean + m["euchred"].mean == pytest.approx(1.0)
+        assert m["ev"].n == 20
+    d = ev.to_dict()
+    assert d["best"] in OPTION_NAMES and d["notes"]
+    json.dumps(d)
+
+
+def test_evaluate_bid_stuck_dealer_has_no_pass():
+    game, st = deal()
+    ev = evaluate_bid(game, game.apply(st, PASS), n_samples=10, seed=0)
+    assert ev.role == "dealer_stuck" and ev.player == 0
+    assert list(ev.options) == list(OPTION_NAMES[:4])
+
+
+def test_omniscient_dealer_makes_passing_worse():
+    # Same seed -> same worlds; an omniscient dealer is never worse for the dealer.
+    game, st = deal(seed=11)
+    heur = evaluate_bid(game, st, pass_mode="heuristic", n_samples=30, seed=3)
+    omni = evaluate_bid(game, st, pass_mode="omniscient", n_samples=30, seed=3)
+    for name in OPTION_NAMES[:4]:
+        assert heur.options[name].metrics["ev"].mean == omni.options[name].metrics["ev"].mean
+    assert omni.options["pass"].metrics["ev"].mean <= heur.options["pass"].metrics["ev"].mean
+
+
+def test_nested_pass_mode_runs():
+    game, st = deal()
+    ev = evaluate_bid(game, st, pass_mode="nested", n_samples=4, nested_samples=4, seed=0)
+    assert ev.options["pass"].metrics["ev"].n == 4
+    assert "inner PIMC" in ev.notes[0]
+
+
+def test_backends_agree_on_bid():
+    game, st = deal(seed=2)
+    a = evaluate_bid(game, st, n_samples=6, seed=5, backend="numba").to_dict()
+    b = evaluate_bid(game, st, n_samples=6, seed=5, backend="python").to_dict()
+    assert a["options"] == b["options"]
+
+
+def test_no_stick_the_dealer_dealer_may_pass():
+    game = TwoHandedEuchre(TwoHandedEuchreConfig(stick_the_dealer=False))
+    _, st = deal(game=game)
+    ev = evaluate_bid(game, game.apply(st, PASS), n_samples=5, seed=0)
+    assert ev.options["pass"].metrics["ev"].mean == 0.0
+
+
+def test_evaluate_bid_errors():
+    game, st = deal()
+    with pytest.raises(ValueError):
+        evaluate_bid(game, st, player=st.dealer)
+    with pytest.raises(ValueError):
+        evaluate_bid(game, st, pass_mode="psychic")
+    played = game.apply(st, CALL_BASE + 2)
+    with pytest.raises(ValueError):
+        evaluate_bid(game, played)
+
+
+# --------------------------------------------------------------------- play
+def test_recommend_play_late_hand():
+    game, st = deal(seed=3)
+    agent, rng = HeuristicAgent(), np.random.default_rng(0)
+    while st.phase != Phase.PLAY or sum(st.tricks_won) < 8:
+        st = game.apply(st, agent.act(game, st, rng))
+    rec = recommend_play(game, st)
+    assert rec.result.mode == "exhaustive"
+    assert {S.parse(n) for n in rec.cards} == set(game.legal_actions(st))
+    assert rec.best() in rec.cards
+    json.dumps(rec.to_dict())
+    with pytest.raises(ValueError):
+        recommend_play(game, deal()[1])
+
+
+# -------------------------------------------------------------------- study
+@pytest.fixture(scope="module")
+def study_run(tmp_path_factory):
+    out = tmp_path_factory.mktemp("results")
+    game = TwoHandedEuchre()
+    spec = StudySpec(n_deals=3, seed=40, n_samples=8)
+    run_dir = run_study(game, spec, out, run_id="r1", workers=1)
+    return game, spec, out, run_dir
+
+
+def test_study_outputs(study_run):
+    game, spec, out, run_dir = study_run
+    man = json.loads((run_dir / "manifest.json").read_text())
+    assert man["schema_version"] == SCHEMA_VERSION
+    assert man["n_records"] == 6 and man["n_deals"] == 3 and man["seed"] == 40
+    assert man["config"]["tricks_to_make"] == 7
+    for key in ("git_sha", "cardsim_version", "numba_version", "notes", "pass_mode"):
+        assert key in man
+    df = pd.read_csv(run_dir / "records.csv")
+    assert list(df.columns) == man["columns"]
+    assert sorted(df["decision_role"].value_counts().to_dict().items()) == [
+        ("dealer_stuck", 3),
+        ("non_dealer", 3),
+    ]
+    stuck = df[df["decision_role"] == "dealer_stuck"]
+    assert stuck["ev_pass"].isna().all()
+    assert (stuck["best_action"] != "pass").all()
+    with pytest.raises(FileExistsError):
+        run_study(game, spec, out, run_id="r1", workers=1)
+
+
+def test_study_record_is_reproducible(study_run):
+    game, spec, out, _ = study_run
+    df = query.load_run("r1", out)
+    row = df[(df["deal_index"] == 1) & (df["decision_role"] == "non_dealer")].iloc[0]
+    st = game.new_state(np.random.default_rng(41))
+    rec = decision_record(game, st, spec, 1, 41)
+    assert rec["ev_hearts"] == pytest.approx(row["ev_hearts"])
+    assert rec["best_action"] == row["best_action"]
+
+
+def test_study_parallel_matches_serial(tmp_path):
+    game = TwoHandedEuchre()
+    spec = StudySpec(n_deals=2, seed=9, n_samples=5)
+    a = pd.read_csv(run_study(game, spec, tmp_path, run_id="a", workers=1) / "records.csv")
+    b = pd.read_csv(run_study(game, spec, tmp_path, run_id="b", workers=2) / "records.csv")
+    pd.testing.assert_frame_equal(a, b)
+
+
+# -------------------------------------------------------------------- query
+def test_list_and_filters(study_run):
+    _, _, out, _ = study_run
+    runs = query.list_runs(out)
+    assert list(runs["run_id"]) == ["r1"]
+    df = query.load_run("r1", out)
+    nd = query.apply_filters(df, decision_role="non_dealer")
+    assert len(nd) == 3
+    assert len(query.apply_filters(df, deal_index=(1, None))) == 4
+    assert len(query.apply_filters(df, deal_index=[0, 2])) == 4
+    assert len(query.apply_filters(df, deal_index=lambda s: s == 0)) == 2
+    with pytest.raises(KeyError):
+        query.apply_filters(df, nope=1)
+
+
+def test_call_success_rate(study_run):
+    _, _, out, _ = study_run
+    res = query.call_success_rate("r1", results_dir=out, decision_role="dealer_stuck")
+    assert res["n"] == 3 and res["call_rate"] == 1.0
+    assert 0.0 <= res["p_make"] <= 1.0
+    assert sum(res["chosen"].values()) == 3
+    hearts = query.call_success_rate("r1", "hearts", results_dir=out)
+    assert hearts["chosen"] == {"hearts": 6}
+    assert query.call_success_rate("r1", results_dir=out, deal_index=99) == {
+        "n": 0,
+        "option": "best_call",
+    }
+    with pytest.raises(ValueError):
+        query.call_success_rate("r1", "bogus", results_dir=out)
+
+
+def test_hand_state_roles_and_validation():
+    st = query.hand_state(SPEC)
+    assert st.phase == Phase.BID_NON_DEALER and st.to_act == 1
+    assert st.hands[1] == sum(1 << S.parse(n) for n in SPEC["hand"].split())
+    stuck = query.hand_state({**SPEC, "role": "dealer_stuck"})
+    assert stuck.phase == Phase.BID_DEALER and stuck.to_act == 0
+    with pytest.raises(ValueError):
+        query.hand_state({**SPEC, "up": "JH TS QD 9S"})
+    with pytest.raises(ValueError):
+        query.hand_state({**SPEC, "role": "kibitzer"})
+
+
+def test_best_call_for_stored_and_fresh(study_run, tmp_path):
+    _, _, out, _ = study_run
+    row = query.load_run("r1", out).iloc[0]
+    spec = {k: row[k] for k in ("hand", "up", "opp_up")}
+    spec["role"] = row["decision_role"]
+    stored = query.best_call_for(spec, results_dir=out)
+    assert stored["source"] == "stored" and stored["run_id"] == "r1"
+    assert stored["best"] == row["best_action"]
+    fresh = query.best_call_for(SPEC, results_dir=tmp_path, n_samples=6)
+    assert fresh["source"] == "fresh"
+    assert set(fresh["options"]) == set(OPTION_NAMES)
+
+
+# ---------------------------------------------------------------------- cli
+def run_cli(capsys, *argv):
+    main(list(argv))
+    return json.loads(capsys.readouterr().out)
+
+
+def test_cli_simulate(capsys):
+    out = run_cli(capsys, "simulate", "--n", "20", "--json")
+    assert out["hands"] == 20 and len(out["mean_points"]) == 2
+    out = run_cli(capsys, "simulate", "--n", "3", "--agents", "random", "--hands", "--json")
+    assert len(out["hands"]) == 3
+
+
+def test_cli_analyze_deal(capsys):
+    out = run_cli(capsys, "analyze-deal", "--seed", "3", "--samples", "5", "--json")
+    assert out["role"] == "non_dealer" and set(out["options"]) == set(OPTION_NAMES)
+    out = run_cli(capsys, "analyze-deal", "--hand", SPEC["hand"], "--up", SPEC["up"],
+                  "--opp-up", SPEC["opp_up"], "--role", "dealer_stuck", "--samples", "5",
+                  "--json")  # fmt: skip
+    assert out["role"] == "dealer_stuck" and "pass" not in out["options"]
+    main(["analyze-deal", "--seed", "3", "--samples", "5"])
+    assert "P(make)" in capsys.readouterr().out
+
+
+def test_cli_study_summarize_list(capsys, tmp_path):
+    out = run_cli(capsys, "study", "--n", "2", "--samples", "5", "--workers", "1", "--out",
+                  str(tmp_path), "--run-id", "c1", "--json")  # fmt: skip
+    assert out["run_id"] == "c1" and out["n_records"] == 4
+    s = run_cli(capsys, "summarize", "c1", "--results-dir", str(tmp_path), "--json")
+    assert set(s["roles"]) == {"non_dealer", "dealer_stuck"}
+    assert 0.0 <= s["roles"]["non_dealer"]["heuristic_matches_best"] <= 1.0
+    main(["summarize", "c1", "--results-dir", str(tmp_path)])
+    assert "[non_dealer]" in capsys.readouterr().out
+    runs = run_cli(capsys, "list-runs", "--results-dir", str(tmp_path), "--json")
+    assert [r["run_id"] for r in runs] == ["c1"]
