@@ -1,0 +1,11 @@
+# Two-handed euchre as described at chellman.org/euchreForTwo.html:
+# each player scores 1 point per trick; a euchred caller gives the defender all 12. Game to 31.
+game = "two_handed_euchre"
+
+[rules]
+first_lead = "non_dealer"
+flip_timing = "after_trick"
+stick_the_dealer = true
+tricks_to_make = 7
+scoring = "per_trick"
+target_score = 31
