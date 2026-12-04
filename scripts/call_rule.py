@@ -19,11 +19,18 @@ deals. All fitted rules are scored out of fold (K-fold by seed). Rules:
 - ``logistic``: logistic regression of "calling is better", weighted by how much it
   matters (|gain|), so it minimizes EV lost rather than mistakes.
 - ``tree d2`` / ``tree d3``: shallow decision trees with the same weights (printed).
+- ``point count (integers)``: the points rule on fewer features, rounded so one trump is 2
+  points, with the threshold that maximizes EV in the training folds.
 - ``oracle``: call exactly when the solver says calling is better (a ceiling).
 
 ``--pass-shift`` subtracts a constant from the pass EV, for sensitivity to the dealer
 model: the heuristic dealer overstates passing by about 0.052 relative to the nested
 dealer (see docs/findings/pilot_2k_w200.md, section g). Each shift is a separate table.
+
+For the first shift the script also prints player guides (see docs/prior_work.md): the
+integer point count with the gain of calling at each total, a trump-count x bower chart
+labelled call / pass / close (the solver prefers calling at least 2 times in 3, at most
+1 in 3, or in between), and EV against tree size, to pick the simplest tree worth using.
 """
 
 import argparse
@@ -99,6 +106,87 @@ def oof_points(gain: np.ndarray) -> np.ndarray:
     return out
 
 
+COUNT_COLS = ["trumps", "right", "left", "off_aces", "voids", "opp_trumps"]
+
+
+def count_rule(frame: pd.DataFrame) -> tuple[np.ndarray, int]:
+    """Integer point count from a linear fit of the gain (one trump = 2 points).
+
+    The threshold is the integer total that maximizes EV on ``frame``.
+    """
+    coef = fit_linear(frame, COUNT_COLS, "gain")
+    weights = np.round(coef[1:] / (coef[1] / 2)).astype(int)
+    total = frame[COUNT_COLS].to_numpy(float) @ weights
+    gain = frame["gain"].to_numpy()
+    cands = np.arange(int(total.min()), int(total.max()) + 2)
+    best = max(cands, key=lambda t: gain[total >= t].sum())
+    return weights, int(best)
+
+
+def oof_count(gain: np.ndarray) -> np.ndarray:
+    """Out-of-fold "count >= threshold" for each deal."""
+    frame = X.assign(gain=gain)
+    out = np.zeros(len(nd), dtype=bool)
+    for f in range(args.folds):
+        tr, te = fold != f, fold == f
+        weights, t = count_rule(frame[tr])
+        out[te] = frame.loc[te, COUNT_COLS].to_numpy(float) @ weights >= t
+    return out
+
+
+def verdict(p: float, n: int) -> str:
+    """Chart label: call/pass when the solver agrees at least 2 times in 3."""
+    if n < 30:
+        return "too few"
+    return "call" if p >= 2 / 3 else "pass" if p <= 1 / 3 else "close"
+
+
+def player_guides(gain: np.ndarray, base: np.ndarray) -> None:
+    """Print the integer count, its EV by total, the trump x bower chart, tree curve."""
+    frame = X.assign(gain=gain)
+    weights, t = count_rule(frame)
+    print("### Point count for players (fitted on all deals)\n")
+    print(pd.Series(weights, index=COUNT_COLS).to_markdown())
+    print(f"\nCall the chosen suit at **{t} points or more**.\n")
+    total = frame[COUNT_COLS].to_numpy(float) @ weights
+    rows = []
+    for v in np.unique(total):
+        m = total == v
+        gm, gse, n = mean_se(gain[m])
+        p = (gain[m] > 0).mean()
+        rows.append({"points": int(v), "n": n, "P(call best)": f"{p:.0%}",
+                     "gain of calling": fmt(gm, gse) if n > 1 else "",
+                     "verdict": verdict(p, n)})  # fmt: skip
+    print(pd.DataFrame(rows).to_markdown(index=False))
+    print()
+
+    print("### Chart: visible trumps x bowers in the chosen suit\n")
+    print("Each cell: verdict, P(calling is best), mean gain of calling, n.\n")
+    bowers = np.select([X["right"].eq(1) & X["left"].eq(1), X["right"].eq(1),
+                        X["left"].eq(1)], ["both", "right", "left"], "none")  # fmt: skip
+    trumps = X["trumps"].clip(upper=6).astype(int).astype(str).replace("6", "6+")
+    cells = pd.DataFrame({"trumps": trumps, "bowers": bowers, "gain": gain})
+    grid = {}
+    for (tr, bw), g in cells.groupby(["trumps", "bowers"]):
+        p = (g["gain"] > 0).mean()
+        grid.setdefault(tr, {})[bw] = (f"{verdict(p, len(g))} {p:.0%} "
+                                       f"{g['gain'].mean():+.2f} (n={len(g)})")  # fmt: skip
+    chart = pd.DataFrame(grid).T.reindex(columns=["none", "left", "right", "both"]).fillna("")
+    print(chart.sort_index().to_markdown())
+    print()
+
+    print("### Tree size vs EV (out of fold)\n")
+    better, w = gain > 0, np.abs(gain)
+    rows = []
+    for d in range(1, 6):
+        call = oof(tree(d), COLS, better, w)
+        dm, dse, _ = mean_se(np.where(call, ev_call, ev_pass) - base)
+        leaves = tree(d)().fit(X[COLS], better, sample_weight=w).get_n_leaves()
+        rows.append({"depth": d, "leaves": leaves, "vs heuristic": fmt(dm, dse)})
+    print(pd.DataFrame(rows).to_markdown(index=False))
+    print()
+
+
 def logistic():
     return make_pipeline(StandardScaler(), LogisticRegression(max_iter=1000))
 
@@ -115,7 +203,7 @@ if args.suit == "strength":
     same = (nd.loc[heur_call, "heuristic_action"] == nd.loc[heur_call, "suit"]).mean()
     print(f"Check: when the heuristic calls, it calls the chosen suit {same:.1%} of the time.\n")
 
-for shift in [float(s) for s in args.pass_shift.split(",")]:
+for i_shift, shift in enumerate(float(s) for s in args.pass_shift.split(",")):
     ev_pass = nd["ev_pass"].to_numpy() - shift
     gain = ev_call - ev_pass
     better = gain > 0
@@ -125,6 +213,7 @@ for shift in [float(s) for s in args.pass_shift.split(",")]:
         "trumps >= 3": X["trumps"].to_numpy() >= 3,
         "trumps >= 4": X["trumps"].to_numpy() >= 4,
         "points (linear)": oof_points(gain),
+        "point count (integers)": oof_count(gain),
         "logistic": oof(logistic, COLS, better, w),
         "tree d2": oof(tree(2), COLS, better, w),
         "tree d3": oof(tree(3), COLS, better, w),
@@ -150,6 +239,8 @@ for shift in [float(s) for s in args.pass_shift.split(",")]:
     t = tree(2)().fit(X[COLS], better, sample_weight=w)
     print("Depth-2 tree (fitted on all deals; class True = call):\n")
     print("```\n" + export_text(t, feature_names=COLS) + "```\n")
+    if i_shift == 0:
+        player_guides(gain, base)
 
 print(
     "Notes: rule EVs use the solver's per-deal EVs (200 worlds each), so the oracle row is "
