@@ -66,7 +66,10 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
   - Pass values depend on `pass_mode`: heuristic overstates passing by about 0.05,
     omniscient understates it by about 0.4, nested lies between them.
   - Play after the bid is double-dummy per world (strategy fusion), which flatters both
-    sides' play and makes early-hand values optimistic.
+    sides' play and makes early-hand values optimistic. Measured against own-view PIMC
+    play in `docs/findings/playouts_6k_w100.md`: the gain of calling is overstated by
+    about 0.06 per deal, 0.15–0.3 on marginal hands (count 9–13). To check a rule in
+    own-view play, use `scripts/playout_rules.py`.
   - PIMC ignores what bids signal about hidden cards.
 
 ## 4. Writing it up

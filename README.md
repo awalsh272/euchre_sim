@@ -329,7 +329,13 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   above keeps its gain when passing is marked down by that much. A dealer that sees every
   card (`omniscient`) would cut the value of passing by 0.43, but no real dealer plays like
   that.
-- **Caveat.** All values assume double-dummy play after the bid (strategy fusion).
+- **Checked in own-view play.** The study plays each sampled world out double-dummy
+  (strategy fusion). Playing 6,000 true deals out with PIMC players who see only their
+  own cards ([docs/findings/playouts_6k_w100.md](docs/findings/playouts_6k_w100.md)):
+  the count still beats the heuristic (+0.053 ± 0.011 at 11, +0.069 ± 0.013 at 12).
+  Double-dummy play overstates the gain of calling by 0.064 ± 0.017 per deal, mostly at
+  counts 9–13, so the break-even point moves from about 10.5 to 11.5. Call at 11 or 12,
+  not 10. PIMC play is still not equilibrium play.
 
 ## Project layout
 

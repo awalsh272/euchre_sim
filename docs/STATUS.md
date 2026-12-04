@@ -69,6 +69,14 @@ Released **0.3.0** (tag `v0.3.0`): the web app, ready to host for friends
   so the web game can use it. `feature/pimc-opponent`: `play-web` plays against
   `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
   with `--bot` or the Opponent menu; the header wraps on narrow screens.
+- `feature/playout-rules` write-up: `scripts/playout_rules.py` played seeds 0–5999 of the
+  10k study out twice (call / pass) with `PIMCAgent` on both seats, 100 worlds per card
+  (`results/playouts_6k_w100`, 8,350 s on 10 cores), written up in
+  [docs/findings/playouts_6k_w100.md](findings/playouts_6k_w100.md). Under own-view play
+  the point count still beats `HeuristicAgent` (+0.053 ± 0.011 at 11, +0.069 ± 0.013 at
+  12; 12 vs 11 +0.016 ± 0.009). Double-dummy play overstates the gain of calling by
+  0.064 ± 0.017 per deal, concentrated at counts 9–13. Recommended threshold: 11 or 12
+  (not 10).
 
 - `feature/hosting`: `play-web --public` for sharing with friends: invite links
   (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
@@ -101,17 +109,18 @@ table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
 
 Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 `pilot_2k_w200_omni` (omniscient dealer), `pilot_300_w200_nested` (nested dealer),
-`ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`).
+`ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`),
+`playouts_6k_w100` (own-view playouts of seeds 0–5999; `playouts.csv`, not a bid study).
 
 ## Remaining work
 
 ### Studies
 
-- **Decision for the owner:** whether the fitted suit rule and point count replace the
-  `suit_strength` / `HeuristicAgent` defaults. That also changes the stuck dealer's pick
+- **Decision for the owner:** whether the fitted suit rule and point count (at 11 or 12,
+  see the playouts write-up) replace the `suit_strength` / `HeuristicAgent` defaults. That also changes the stuck dealer's pick
   and so the pass value in every later study.
-- Validate the point count in real play (`cardsim simulate`) at thresholds 10, 11 and 12
-  against the current agent, so strategy fusion is out of the comparison.
+- Check the linear suit rule under own-view play (`playout_rules.py` only varies call/pass,
+  always in the `suit_strength` suit), and the stuck dealer's suit choice likewise.
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
 
@@ -176,5 +185,8 @@ config, deploy guide. Left:
 - Bid evaluation: ~17 ms per world for the non-dealer (5 solves).
 - Studies at 200 worlds on 10 cores: ~1.2 s wall per deal for heuristic or omniscient
   pass mode (2k deals ≈ 40 min, 10k ≈ 3.3 h); nested with 20 inner worlds ≈ 9.7 s per deal.
+- Own-view playouts (`playout_rules.py`, `PIMCAgent` on both seats, two hands per deal):
+  ~7 s per deal on one core at 100 worlds per card, ~14 s at 200; ~1 s wall per deal on
+  10 cores at 100 worlds (6k deals ≈ 2.3 h on a shared machine).
 - Bid-time worlds: C(12,4) × 8! = 19,958,400, so bids are always sampled; enumeration
   (`max_exhaustive`, default 2000) only happens late in a hand.

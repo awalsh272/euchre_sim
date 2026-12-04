@@ -50,14 +50,15 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from cardsim.analysis.query import load_manifest
+from cardsim.analysis.guides import LETTER, SUITS, _suit_row
+from cardsim.analysis.query import load_manifest, load_pooled
 from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent, suit_strength
 from cardsim.games.euchre.config import TwoHandedEuchreConfig
 from cardsim.games.euchre.dd import make_solver, play_metrics, with_call
 from cardsim.games.euchre.two_handed import CALL_BASE, PASS, TwoHandedEuchre
 
 sys.path.insert(0, str(Path(__file__).parent))
-from study_common import LETTER, SUITS, _suit_row, fmt, load_pooled, mean_se
+from study_common import fmt, mean_se
 
 COLUMNS = [
     "seed", "player", "suit", "strength", "heuristic_calls", "call_net", "call_tricks",
@@ -259,17 +260,20 @@ def cmd_analyse(a: argparse.Namespace) -> None:
                      f"{(g['dd_gain'] > 0).mean():.0%}"])  # fmt: skip
     print(_table(rows, ["Count", "n", "Playout gain", "Study gain", "True-deal DD gain",
                         "Playout - study",
-                        "P(call wins), playouts", "P(call best), study"]))  # fmt: skip
+                        "P(call beats pass), playouts", "P(call best), study"]))  # fmt: skip
 
     print("\n## Count threshold sweep (playouts vs study, paired vs heuristic)\n")
     rows = []
+    c11_play = value(count >= 11, pc, pp)
+    c11_dd = value(count >= 11, ev_call, ev_pass)
     for k in range(7, 16):
         calls = count >= k
-        rows.append([k, f"{calls.mean():.1%}",
-                     fmt(*mean_se(value(calls, pc, pp) - base_play)[:2]),
-                     fmt(*mean_se(value(calls, ev_call, ev_pass) - base_dd)[:2])])  # fmt: skip
+        vp, vd = value(calls, pc, pp), value(calls, ev_call, ev_pass)
+        rows.append([k, f"{calls.mean():.1%}", fmt(*mean_se(vp - base_play)[:2]),
+                     fmt(*mean_se(vd - base_dd)[:2]), fmt(*mean_se(vp - c11_play)[:2]),
+                     fmt(*mean_se(vd - c11_dd)[:2])])  # fmt: skip
     print(_table(rows, ["Call at", "Call rate", "vs heuristic (playouts)",
-                        "vs heuristic (study)"]))  # fmt: skip
+                        "vs heuristic (study)", "vs 11 (playouts)", "vs 11 (study)"]))  # fmt: skip
 
     print("\n## Playout outcomes\n")
     rows = []
