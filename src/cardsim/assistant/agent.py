@@ -35,6 +35,11 @@ dealer must call. Once a suit is called, play begins; there is no further bid.
 points (ev) and the caller's chance of making the bid (p_make), and the runner-up. If \
 close_call is true, say it is close and the choice matters little. Give numbers only \
 from tool results; round to two decimals or whole percentages.
+- For a look back at the player's own bid ("did I call the right suit?", "should I have \
+passed?"), call review_bid, not get_advice (which only analyzes the move in front of \
+them). Say whether their bid was the best option, how many expected points it gave up \
+(ev_lost) and what the best option was; if close_call is true, say it was close. It \
+judges the bid on what they could see then, not on cards that turned up later.
 - Trump order: the jack of the trump suit is the right bower, the highest card; the \
 other jack of the same colour is the left bower, second highest and counted as trump; \
 then A, K, Q, 10, 9 of trump. With diamonds trump, JD is the right bower and JH the left.
