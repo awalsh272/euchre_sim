@@ -20,9 +20,17 @@ path                  method  body / result
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
 ``/api/chat``         POST    ``{"message": text, "effort": "low"}`` (effort optional)
                               -> ``{"reply", "tools"}``
+``/join/<token>``     GET     open an invite link: sets the sign-in cookie
+``/healthz``          GET     ``ok`` (for a host's health check; never gated)
 ====================  ======  ==============================================
 
 The model key, if any, stays in the server process; the page never sees it.
+
+Served on your own machine the app is open and every visitor shares one game. To share
+it, pass a :class:`~cardsim.web.hosting.SessionStore` (one game per browser) and a
+:class:`~cardsim.web.hosting.HostConfig` with :class:`~cardsim.web.hosting.Invites`:
+then only invited friends get in, and request size, hint samples and concurrent
+analyses are capped.
 """
 
 from __future__ import annotations
@@ -30,9 +38,13 @@ from __future__ import annotations
 import copy
 import html
 import json
+import logging
+import re
+import secrets
 import threading
 from collections.abc import Callable
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
@@ -55,8 +67,9 @@ from cardsim.games.euchre.two_handed import (
     TwoHandedEuchre,
     TwoHandedState,
 )
+from cardsim.web.hosting import HostConfig, SessionStore
 
-__all__ = ["WebGame", "make_server", "serve"]
+__all__ = ["WebGame", "make_server", "serve", "warm_up"]
 
 
 def _name(action: int) -> str:
@@ -101,6 +114,10 @@ class WebGame:
         change it per message.
     bot : str, default "heuristic"
         Opponent, a key of :data:`BOTS` (``cardsim play-web`` defaults to ``"pimc"``).
+    coach_max_steps : int, default 8
+        Model calls the coach may make per question.
+    lock_effort : bool, default False
+        Ignore effort changes from the page (a shared server fixes it).
     """
 
     def __init__(
@@ -114,6 +131,8 @@ class WebGame:
         results_dir: str = "results",
         coach_effort: str = "low",
         bot: str = "heuristic",
+        coach_max_steps: int = 8,
+        lock_effort: bool = False,
     ) -> None:
         self.game = game or TwoHandedEuchre()
         self.human = human
@@ -127,6 +146,9 @@ class WebGame:
         if coach_effort not in EFFORTS:
             raise ValueError(f"unknown effort {coach_effort!r}; choose from {EFFORTS}")
         self.coach_effort = coach_effort
+        self.coach_max_steps = coach_max_steps
+        self.lock_effort = lock_effort
+        self.last_chat_cost = 0.0
         self.session = TableSession(game=self.game, samples=samples, read_only=True,
                                     results_dir=results_dir)  # fmt: skip
         self.assistant: Assistant | None = None
@@ -410,6 +432,7 @@ class WebGame:
             coach=self.backend_factory is not None,
             coach_error=self.assistant_error,
             coach_effort=self.coach_effort,
+            coach_effort_locked=self.lock_effort,
             bot=self.bot_name,
             bots=BOT_LABELS,
             practice=self.practice,
@@ -433,6 +456,10 @@ class WebGame:
         effort : str, optional
             New reasoning effort for this and later messages (one of
             :data:`~cardsim.assistant.backends.EFFORTS`; Anthropic backends only).
+            Ignored when ``lock_effort`` is set.
+
+        Afterwards :attr:`last_chat_cost` holds what the question cost in US dollars
+        (from the backend's token counts; 0 if it reports none), even if it failed.
 
         Raises
         ------
@@ -441,7 +468,8 @@ class WebGame:
         RuntimeError
             If no coach is configured or its backend cannot be built.
         """
-        if effort:
+        self.last_chat_cost = 0.0
+        if effort and not self.lock_effort:
             if effort not in EFFORTS:
                 raise ValueError(f"unknown effort {effort!r}; choose from {EFFORTS}")
             self.coach_effort = effort
@@ -453,15 +481,39 @@ class WebGame:
             except Exception as exc:
                 self.assistant_error = str(exc)
                 raise RuntimeError(f"cannot start the coach: {exc}") from exc
-            self.assistant = Assistant(self.session, backend)
+            self.assistant = Assistant(self.session, backend, max_steps=self.coach_max_steps)
         if hasattr(self.assistant.backend, "effort"):
             self.assistant.backend.effort = self.coach_effort
         calls: list[dict[str, Any]] = []
         self.assistant.on_tool = lambda n, a, r: calls.append(
             {"name": n, "args": a, "ok": "error" not in r}
         )
-        reply = self.assistant.ask(message)
+        backend = self.assistant.backend
+        usage = getattr(backend, "usage", None)
+        before = usage.copy() if usage is not None else None
+        try:
+            reply = self.assistant.ask(message)
+        finally:
+            if usage is not None:
+                self.last_chat_cost = usage.minus(before).cost(getattr(backend, "model", ""))
         return {"reply": reply, "tools": calls}
+
+
+def warm_up(game: WebGame) -> None:
+    """Play one throwaway hand with a hint, so numba compiles before the first visitor.
+
+    Parameters
+    ----------
+    game : WebGame
+        A game to use up (it is left finished).
+    """
+    hinted = False
+    while game.state.phase != Phase.DONE:
+        moves = game.tracker.legal_moves()
+        if not hinted:
+            game.hint(10)
+            hinted = True
+        game.act(moves[0])
 
 
 # --------------------------------------------------------------------- HTTP
@@ -512,122 +564,339 @@ class _Dashboard:
             return self.html
 
 
-def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
-    """Build (but do not start) the HTTP server for ``game``.
+GATE_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Euchre</title>
+<style>body { font: 17px system-ui, -apple-system, "Segoe UI", sans-serif; background: #1d232a;
+color: #e2e8f0; display: grid; place-items: center; min-height: 90vh; margin: 0; }
+main { max-width: 26em; padding: 24px; text-align: center; } h1 { font-weight: 650; }</style>
+</head><body><main><h1>Two-handed euchre</h1>
+<p>__MSG__</p></main></body></html>"""
+
+GATE_NO_COOKIE = ("This game is invite-only. Open the invite link you were sent; "
+                  "if it stopped working, ask for a new one.")  # fmt: skip
+GATE_BAD_LINK = "That invite link is not valid any more. Ask whoever sent it for a new one."
+
+AUTH_COOKIE = "cardsim_auth"
+SESSION_COOKIE = "cardsim_sid"
+AUTH_DAYS = 90
+HTML_PATHS = ("/", "/index.html", "/setup", "/dashboard")
+COMPUTE_PATHS = ("/api/new", "/api/act", "/api/undo", "/api/bot", "/api/hint")
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "::1")
+
+log = logging.getLogger("cardsim.web")
+
+
+def _csp(nonce: str) -> str:
+    return (f"default-src 'self'; script-src 'nonce-{nonce}'; style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; "
+            "frame-ancestors 'none'")  # fmt: skip
+
+
+def _with_nonce(page: bytes, nonce: str) -> bytes:
+    return re.sub(rb"<script(?=[\s>])", b'<script nonce="' + nonce.encode() + b'"', page)
+
+
+def make_server(
+    game: WebGame | SessionStore,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    *,
+    hosting: HostConfig | None = None,
+    results_dir: str | None = None,
+) -> ThreadingHTTPServer:
+    """Build (but do not start) the HTTP server.
 
     Parameters
     ----------
-    game : WebGame
-        The game to serve.
+    game : WebGame or SessionStore
+        One game shared by every visitor (local use), or a
+        :class:`~cardsim.web.hosting.SessionStore` giving each browser its own.
     host : str, default "127.0.0.1"
         Interface (local only by default).
     port : int, default 8765
         Port (0 picks a free one).
+    hosting : HostConfig, optional
+        Access control and limits (see :class:`~cardsim.web.hosting.HostConfig`).
+        Default: open, with the generous limits of local use.
+    results_dir : str, optional
+        Study results for the dashboard (default: the game's, or ``"results"``).
 
     Returns
     -------
     http.server.ThreadingHTTPServer
         Server; call ``serve_forever()``.
     """
-    dashboard = _Dashboard(game.results_dir)
+    if hosting is None:
+        hosting = HostConfig(max_hint_samples=2000, compute_slots=64, detailed_errors=True)
+    if isinstance(game, WebGame):
+        single = game
+
+        def get_game(sid: str | None) -> tuple[str | None, WebGame]:
+            return sid, single
+
+        results_dir = results_dir or game.results_dir
+    else:
+        get_game = game.get
+        results_dir = results_dir or "results"
+    dashboard = _Dashboard(results_dir)
+    invites = hosting.invites
+    guard = hosting.coach
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = 60  # seconds a client may stall mid-request
+
         def log_message(self, *args: Any) -> None:  # keep the console quiet
             pass
 
-        def _send(self, status: int, body: bytes, ctype: str) -> None:
+        # -------------------------------------------------------- responses
+        def _local(self) -> bool:
+            m = re.match(r"^(\[[^\]]*\]|[^:]*)", self.headers.get("Host", ""))
+            return (m.group(1) if m else "") in LOCAL_HOSTS
+
+        def _cookie_header(self, name: str, value: str, max_age: int) -> str:
+            secure = "" if self._local() else "; Secure"
+            return f"{name}={value}; Path=/; Max-Age={max_age}; HttpOnly; SameSite=Lax{secure}"
+
+        def _send(self, status: int, body: bytes, ctype: str,
+                  headers: tuple[tuple[str, str], ...] = ()) -> None:  # fmt: skip
+            nonce = secrets.token_urlsafe(16)
+            if ctype.startswith("text/html"):
+                body = _with_nonce(body, nonce)
             self.send_response(status)
             self.send_header("Content-Type", ctype)
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Referrer-Policy", "no-referrer")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy", _csp(nonce))
+            for k, v in (*headers, *self._extra):
+                self.send_header(k, v)
             self.end_headers()
             self.wfile.write(body)
 
         def _json(self, data: Any, status: int = 200) -> None:
             self._send(status, json.dumps(data, default=str).encode(), "application/json")
 
+        def _gate(self, msg: str, status: int = HTTPStatus.FORBIDDEN) -> None:
+            page = GATE_PAGE.replace("__MSG__", html.escape(msg)).encode()
+            self._send(status, page, "text/html; charset=utf-8")
+
+        # ---------------------------------------------------------- access
+        def _cookies(self) -> dict[str, str]:
+            jar = SimpleCookie()
+            try:
+                jar.load(self.headers.get("Cookie", ""))
+            except CookieError:
+                return {}
+            return {k: m.value for k, m in jar.items()}
+
+        def _allowed(self) -> bool:
+            return invites is None or invites.check_cookie(
+                self._cookies().get(AUTH_COOKIE)) is not None  # fmt: skip
+
+        def _game(self) -> WebGame:
+            old = self._cookies().get(SESSION_COOKIE)
+            sid, g = get_game(old)
+            if sid is not None and sid != old:
+                self._extra.append(
+                    ("Set-Cookie", self._cookie_header(SESSION_COOKIE, sid, 30 * 86400))
+                )
+            return g
+
+        def _join(self, token: str) -> None:
+            if invites is None:
+                self._send(HTTPStatus.SEE_OTHER, b"", "text/plain", (("Location", "/"),))
+                return
+            name = invites.check_token(token)
+            if name is None:
+                log.warning("bad invite link used")
+                self._gate(GATE_BAD_LINK)
+                return
+            log.info("invite opened: %s", name)
+            cookie = self._cookie_header(AUTH_COOKIE, invites.cookie_for(name), AUTH_DAYS * 86400)
+            self._send(HTTPStatus.SEE_OTHER, b"", "text/plain",
+                       (("Location", "/"), ("Set-Cookie", cookie)))  # fmt: skip
+
+        def _fail(self, exc: Exception, what: str) -> None:
+            log.exception("%s failed", what)
+            detail = f"{type(exc).__name__}: {exc}" if hosting.detailed_errors else (
+                "something went wrong; try again")  # fmt: skip
+            self._json({"error": detail}, HTTPStatus.INTERNAL_SERVER_ERROR)
+
+        # --------------------------------------------------------- methods
         def do_GET(self) -> None:
+            self._extra: list[tuple[str, str]] = []
             path = self.path.split("?")[0]
+            if path == "/healthz":
+                self._send(200, b"ok", "text/plain")
+                return
+            if path.startswith("/join/"):
+                self._join(path[len("/join/") :])
+                return
+            if not self._allowed():
+                if path in HTML_PATHS:
+                    self._gate(GATE_NO_COOKIE)
+                else:
+                    self._json({"error": "not signed in"}, HTTPStatus.UNAUTHORIZED)
+                return
             if path in ("/", "/index.html", "/setup"):
                 self._send(200, _page(), "text/html; charset=utf-8")
             elif path == "/dashboard":
                 try:
                     self._send(200, dashboard.page(), "text/html; charset=utf-8")
                 except Exception as exc:  # a bad run must not take the game down
-                    msg = f"<p>Could not build the dashboard: {html.escape(str(exc))}</p>"
+                    log.exception("dashboard failed")
+                    why = html.escape(str(exc)) if hosting.detailed_errors else "see the log"
+                    msg = f"<p>Could not build the dashboard: {why}</p>"
                     self._send(500, (NAV.replace(" data-spa", "") + msg).encode(),
                                "text/html; charset=utf-8")  # fmt: skip
-            elif self.path == "/api/state":
-                with game.lock:
-                    self._json(game.view())
+            elif path == "/api/state":
+                g = self._game()
+                with g.lock:
+                    self._json(self._view(g))
             else:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
         def do_POST(self) -> None:
-            n = int(self.headers.get("Content-Length") or 0)
+            self._extra = []
             try:
-                body = json.loads(self.rfile.read(n) or b"{}")
+                n = int(self.headers.get("Content-Length") or 0)
+                if n < 0:
+                    raise ValueError
+            except ValueError:
+                self.close_connection = True
+                self._json({"error": "bad Content-Length"}, HTTPStatus.BAD_REQUEST)
+                return
+            if n > hosting.max_body:
+                self.close_connection = True  # do not read the body
+                self._json({"error": "request too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+                return
+            body_bytes = self.rfile.read(n)
+            if not self._allowed():
+                self._json({"error": "not signed in"}, HTTPStatus.UNAUTHORIZED)
+                return
+            ctype = self.headers.get("Content-Type", "").split(";")[0].strip().lower()
+            if invites is not None and ctype != "application/json":  # blocks cross-site forms
+                self._json({"error": "expected application/json"},
+                           HTTPStatus.UNSUPPORTED_MEDIA_TYPE)  # fmt: skip
+                return
+            try:
+                body = json.loads(body_bytes or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError("expected a JSON object")
             except ValueError as exc:
                 self._json({"error": f"bad request: {exc}"}, HTTPStatus.BAD_REQUEST)
                 return
+            path = self.path.split("?")[0]
+            if path not in (*COMPUTE_PATHS, "/api/chat"):
+                self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
+                return
             try:
-                with game.lock:
-                    if self.path == "/api/new":
-                        setup = body.get("setup")
-                        if setup is not None and not isinstance(setup, dict):
-                            raise ValueError("setup must be an object")
-                        game.new_hand(reset=bool(body.get("reset")), setup=setup)
-                        out: dict[str, Any] = {"state": game.view()}
-                    elif self.path == "/api/act":
-                        game.act(str(body.get("move", "")))
-                        out = {"state": game.view()}
-                    elif self.path == "/api/undo":
-                        to = body.get("to")
-                        game.undo(None if to is None else int(to))
-                        out = {"state": game.view()}
-                    elif self.path == "/api/bot":
-                        game.set_bot(str(body.get("bot", "")))
-                        out = {"state": game.view()}
-                    elif self.path == "/api/hint":
-                        out = {"advice": game.hint(body.get("samples"))}
-                    elif self.path == "/api/chat":
-                        out = game.chat(str(body.get("message", "")), body.get("effort"))
+                g = self._game()
+                with g.lock:
+                    if path == "/api/chat":
+                        out = self._chat(g, str(body.get("message", "")), body.get("effort"))
+                        if out is None:
+                            return
                     else:
-                        self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
-                        return
-            except (ValueError, RuntimeError) as exc:
+                        if not hosting.slots.acquire(timeout=hosting.compute_wait):
+                            self._json({"error": "the server is busy; try again in a moment"},
+                                       HTTPStatus.SERVICE_UNAVAILABLE)  # fmt: skip
+                            return
+                        try:
+                            out = self._compute(g, path, body)
+                        finally:
+                            hosting.slots.release()
+            except (ValueError, TypeError, RuntimeError) as exc:
                 self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
                 return
             except Exception as exc:  # model/network failures: report, keep serving
-                self._json({"error": f"{type(exc).__name__}: {exc}"},
-                           HTTPStatus.INTERNAL_SERVER_ERROR)  # fmt: skip
+                self._fail(exc, path)
                 return
             self._json(out)
+
+        def _who(self) -> str:
+            name = invites.check_cookie(self._cookies().get(AUTH_COOKIE)) if invites else None
+            return name or "local"
+
+        def _view(self, g: WebGame) -> dict[str, Any]:
+            v = g.view()
+            if guard is not None and v["coach"]:
+                quota = guard.status(self._who())
+                v["coach_quota"] = quota
+                v["coach"] = quota["enabled"]
+            return v
+
+        def _chat(self, g: WebGame, message: str, effort: Any) -> dict[str, Any] | None:
+            if guard is None:
+                return g.chat(message, effort)
+            who = self._who()
+            refused = guard.admit(who, message)
+            if refused is not None:
+                self._json({"error": refused, "coach_quota": guard.status(who)},
+                           HTTPStatus.TOO_MANY_REQUESTS)  # fmt: skip
+                return None
+            try:
+                out = g.chat(message, effort)
+            finally:
+                guard.charge(who, g.last_chat_cost)
+            out["coach_quota"] = guard.status(who)
+            return out
+
+        def _compute(self, g: WebGame, path: str, body: dict[str, Any]) -> dict[str, Any]:
+            if path == "/api/new":
+                setup = body.get("setup")
+                if setup is not None and not isinstance(setup, dict):
+                    raise ValueError("setup must be an object")
+                g.new_hand(reset=bool(body.get("reset")), setup=setup)
+            elif path == "/api/act":
+                g.act(str(body.get("move", "")))
+            elif path == "/api/undo":
+                to = body.get("to")
+                g.undo(None if to is None else int(to))
+            elif path == "/api/bot":
+                g.set_bot(str(body.get("bot", "")))
+            else:  # /api/hint
+                samples = min(int(body.get("samples") or g.samples), hosting.max_hint_samples)
+                return {"advice": g.hint(samples)}
+            return {"state": self._view(g)}
 
     return ThreadingHTTPServer((host, port), Handler)
 
 
 def serve(
-    game: WebGame, host: str = "127.0.0.1", port: int = 8765, open_browser: bool = True
+    game: WebGame | SessionStore,
+    host: str = "127.0.0.1",
+    port: int = 8765,
+    open_browser: bool = True,
+    *,
+    hosting: HostConfig | None = None,
+    results_dir: str | None = None,
 ) -> None:
-    """Serve ``game`` until interrupted.
+    """Serve the app until interrupted.
 
     Parameters
     ----------
-    game : WebGame
-        The game to serve.
+    game : WebGame or SessionStore
+        See :func:`make_server`.
     host : str, default "127.0.0.1"
         Interface.
     port : int, default 8765
         Port.
     open_browser : bool, default True
         Open the page in the default browser.
+    hosting : HostConfig, optional
+        See :func:`make_server`.
+    results_dir : str, optional
+        See :func:`make_server`.
     """
-    server = make_server(game, host, port)
+    server = make_server(game, host, port, hosting=hosting, results_dir=results_dir)
     url = f"http://{host}:{server.server_address[1]}/"
-    print(f"euchre at {url}  (Ctrl-C to stop)")
+    gated = hosting is not None and hosting.invites is not None
+    print(
+        f"euchre at {url}{'  (invite links only)' if gated else ''}  (Ctrl-C to stop)", flush=True
+    )
     if open_browser:
         import webbrowser
 

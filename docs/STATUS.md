@@ -16,7 +16,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-04)
 
-Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
+Released **0.3.0** (tag `v0.3.0`): the web app, ready to host for friends
+([docs/deploy.md](deploy.md)). Everything below went into it since 0.2.0:
 
 - `feature/coach-live-fixes`: the first run of the coach against a live model
   (`claude-haiku-5-5`) found it recording invented face-down cards. `TableTracker.summary`
@@ -77,6 +78,30 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   0.064 ± 0.017 per deal, concentrated at counts 9–13. Recommended threshold: 11 or 12
   (not 10).
 
+- `feature/hosting`: `play-web --public` for sharing with friends: invite links
+  (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
+  expiry and a cap, request-size and hint limits, at most 2 concurrent analyses,
+  generic errors, a nonce CSP and other security headers, `/healthz`. Coach caps:
+  daily dollar budget from response token counts (persisted), per-friend daily and
+  per-minute limits, length cap, smaller `max_tokens`, trimmed history, fixed effort,
+  `COACH_ENABLED` switch, "N questions left today" in the page. `Dockerfile` +
+  `fly.toml` + [docs/deploy.md](deploy.md); the image has not been built yet (no Docker
+  on the dev machine). Plain `play-web` is unchanged for local development.
+
+Since 0.3.0 on `develop`:
+
+- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
+  tested against a brute force) is an expectiminimax solver that keeps both hands known
+  but draws face-down cards at random when they are revealed. Measured in
+  [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
+  bid's uncertainty is the face-down layout, so stratifying over the 495 opponent hands
+  gains only about 1.25× (dropped). With 6–9 tricks left, today's double-dummy PIMC picks a
+  different card in 4–14% of decisions, costing about 0.002–0.006 points each, with no
+  bias in reported values. The exact solve costs 6–8× more per extra trick, out of reach
+  at the bid. Cheaper variants (`chance_depth`, `chance_samples`) don't beat today's
+  method: they either lose more to their own approximation or cost as much as the exact
+  solve.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -99,6 +124,12 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
 
+### Chance flips (face-down cards as chance, not known)
+
+- Phase 0 recommends keeping double-dummy PIMC (see the findings page). Revisit only with
+  a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
+  hand and the bid.
+
 ### Coach
 
 - **Card-play strategy** (face-up versus hand, trump versus high off-suits, reading the
@@ -114,6 +145,31 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 - A stronger bidder for the bots: the point count and linear suit rule (both bots still
   bid with `HeuristicAgent`).
 - An auto-hint toggle, match history, saved practice setups.
+
+### Sharing the web app
+
+The owner wants a link friends can open, safe for the owner, with AI spending capped.
+Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
+config, deploy guide. Left:
+
+- **Deployment, paused 2026-12-04 partway through [docs/deploy.md](deploy.md).** Run
+  every `fly` command from a checkout that has `fly.toml` (the `hosting` worktree,
+  `.claude/worktrees/hosting`), not the main checkout.
+  - Done: the `euchre-sim` Anthropic workspace with a $10 monthly spend limit and its
+    API key (not stored anywhere yet; the app's coach budget is $0.30 a day, about
+    $9.30 a month at most). Fly account and `flyctl` (`~/.fly/bin`). `fly launch` created
+    app `cardsim-euchre` in the personal org, region `iad`, address
+    `https://cardsim-euchre.fly.dev`. Volume `cardsim_data` (1 GB, `iad`) created.
+  - Next: one invite per friend and one for the owner
+    (`uv run cardsim invite NAME --url https://cardsim-euchre.fly.dev`); set
+    `ANTHROPIC_API_KEY` and `CARDSIM_INVITES` (`fly secrets import`, so the key stays
+    out of shell history); `fly deploy --ha=false` (the first build of the image); check
+    `fly logs` and that the site shows the invite-only page without an invite.
+  - What bills while paused: only the empty volume (Fly charges provisioned volume
+    storage). No machines, IPs or secrets exist, and the API key is unused.
+- **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
+  hide the page in public mode.
+- Optional: a GitHub Action that deploys on pushes to `main`.
 
 ### Later phases
 
