@@ -49,4 +49,5 @@ convention = "numpy"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-q"
+addopts = "-q -m 'not live'"
+markers = ["live: calls a real LLM (opt in with `pytest -m live`; needs credentials)"]
