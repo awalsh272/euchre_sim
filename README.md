@@ -90,7 +90,10 @@ uv run cardsim play-web --backend openai --model llama3.1   # coach on a local O
 
 One local app with three pages:
 
-- **Play:** a match to 10 against the heuristic bot. **Hint** runs the same analysis as
+- **Play:** a match to 10 against a bot. The default opponent (`--bot pimc`) picks each card by
+  sampling the cards it cannot see and solving each sample, so it never peeks; the
+  **Opponent** menu (or `--bot heuristic`) switches to the fast rule-based bot. Both bid
+  with the heuristic. **Hint** runs the same analysis as
   `cardsim advise` on your view of the table and highlights the best move. The **Coach**
   panel chats with the assistant, which reads the live hand and can run the analysis and
   look up study results; it cannot see hidden cards or change the game. **Undo** (or

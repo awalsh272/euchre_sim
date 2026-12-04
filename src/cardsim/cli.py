@@ -437,7 +437,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
 
     game = WebGame(_game(args.config), human=args.seat, seed=args.seed, samples=args.samples,
                    backend_factory=factory, results_dir=args.results_dir,
-                   coach_effort=args.effort)  # fmt: skip
+                   coach_effort=args.effort, bot=args.bot)  # fmt: skip
     serve(game, args.host, args.port, open_browser=not args.no_browser)
 
 
@@ -550,11 +550,13 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--quiet", action="store_true", help="hide tool-call progress")
     sp.set_defaults(func=cmd_assistant)
 
-    sp = sub.add_parser("play-web", help="play against the bot in the browser")
+    sp = sub.add_parser("play-web", help="the web app: play the bot, set up deals, dashboard")
     sp.add_argument("--config", help="TOML rules file (default: standard rules)")
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--seat", type=int, choices=(0, 1), default=0, help="your seat")
+    sp.add_argument("--bot", choices=("pimc", "heuristic"), default="pimc",
+                    help="opponent: pimc (stronger) or heuristic (fast)")  # fmt: skip
     sp.add_argument("--seed", type=int, help="deal seed (default random)")
     sp.add_argument("--samples", type=int, default=200, help="default worlds per hint")
     sp.add_argument("--backend", choices=(*BACKENDS, "none"), default="anthropic",
