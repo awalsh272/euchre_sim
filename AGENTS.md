@@ -38,6 +38,7 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/analysis/bidding.py` | `evaluate_bid` (calls + pass, `pass_mode`). |
 | `src/cardsim/analysis/play.py` | `recommend_play`. |
 | `src/cardsim/analysis/advice.py` | `advise(tracker)`: bid or play analysis for the tracked player's turn, as a compact JSON-safe dict (`best`, `ranked`, `margin_in_se`, `options`, `notes`); `options_table`. |
+| `src/cardsim/analysis/play_features.py` | Visible-card features of a play decision (`decision_features`, `candidate_features`), `card_source` (hand / covered / bare stack), `card_class`, `opponent_trump_odds` (uniform-model chance the opponent's hand holds trump). Used by `scripts/play_study.py`. |
 | `src/cardsim/analysis/features.py` | `hand_features` (visible-card features per candidate trump). |
 | `src/cardsim/analysis/study.py` | `run_study` writes `results/<run_id>/manifest.json` + `records.csv`. |
 | `src/cardsim/analysis/dashboard.py` | `dashboard_data(results_dir)` (JSON-safe summaries of every finished run, plus pools from `pooled_groups` and player guides for runs of `GUIDE_MIN_DEALS`+) and the self-contained HTML dashboard written by `cardsim dashboard`. |
