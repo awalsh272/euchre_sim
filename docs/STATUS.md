@@ -12,6 +12,12 @@ that changes it. For commands, the architecture map and conventions see
   `uv run ruff check .` and `uv run ruff format --check .` pass on it.
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
+- Deploying the web app ([docs/deploy.md](deploy.md)): only releases, from a clean
+  checkout of `main`, with `fly deploy --ha=false` (one machine). Secrets are the
+  owner's (`fly secrets import`; never in chat or the repo). Ask before any `fly`
+  command that creates, changes or deletes Fly resources; read-only ones
+  (`fly status`, `fly machines list`, `fly volumes list`) are fine. Keep the deployment
+  notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
 ## Current state (2026-12-04)
@@ -123,10 +129,24 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide. Left:
 
-- **The owner's one-time setup** in [docs/deploy.md](deploy.md). Done 2026-12-04: the
-  `euchre-sim` Anthropic workspace with a $10 monthly spend limit and its API key (the
-  app's default coach budget is $0.30 a day, about $9.30 a month at most). Left: Fly account, `fly launch`, volume, secrets, deploy.
-  The first `fly deploy` is also the first build of the image.
+- **Deployment, paused 2026-12-04 partway through [docs/deploy.md](deploy.md)** (the
+  guide's "First deployment"; how deploys work from then on is at its top). Run every
+  `fly` command from a clean checkout of `main` with `fly.toml` (the `hosting` worktree,
+  `.claude/worktrees/hosting`, switched to `main`).
+  - Done: the `euchre-sim` Anthropic workspace with a $10 monthly spend limit and its
+    API key (not stored anywhere yet; the app's coach budget is $0.30 a day, about
+    $9.30 a month at most). Fly account and `flyctl` (`~/.fly/bin`). `fly launch` created
+    app `cardsim-euchre` in the personal org, region `iad`, address
+    `https://cardsim-euchre.fly.dev`. (A volume was created, then deleted so nothing
+    bills while paused.)
+  - Next: recreate the volume (`fly volumes create cardsim_data --size 1`, answer y to
+    the single-volume warning); one invite per friend and one for the owner
+    (`uv run cardsim invite NAME --url https://cardsim-euchre.fly.dev`); set
+    `ANTHROPIC_API_KEY` and `CARDSIM_INVITES` (`fly secrets import`, so the key stays
+    out of shell history); `fly deploy --ha=false` (the first build of the image); check
+    `fly logs` and that the site shows the invite-only page without an invite.
+  - What bills while paused: nothing. The app has no machines, volumes, IPs or secrets,
+    and the API key is unused.
 - **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
   hide the page in public mode.
 - Optional: a GitHub Action that deploys on pushes to `main`.
