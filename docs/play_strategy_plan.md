@@ -159,6 +159,28 @@ tell them apart); phase 2 settles those cases by A/B playouts.
   sidestep it for judging rules.
 - Match-score-aware play.
 
-## Pilot results
+## Pilot results (`play_2k_w100`, 2,000 deals, 73,786 logged decisions)
 
-Pending: the run starts when `playouts_6k_w100` frees the cores.
+Reproduce: `uv run --with tabulate python scripts/play_study.py analyse play_2k_w100`.
+First reads, not yet findings. PIMC EVs carry strategy fusion; playout gains do not.
+
+- **Card play is worth a lot.** PIMC's play beats the heuristic's by **+0.64 ± 0.02 net
+  points per deal** (non-dealer seat +0.73 ± 0.03, dealer seat +0.56 ± 0.03; playouts,
+  paired). For scale, the best bidding rule gains about +0.05. A play guide that keeps
+  even part of this beats all the bidding work.
+- **Leads.** The caller leads trump 24% of the time with no boss trump, 40% with one
+  and 65% with two or more. Defenders rarely lead trump (6% with no boss trump) and
+  lead an off-suit boss instead (58%). About 70% of leads come from a stack.
+- **Source.** Low off-suit cards go most often from a covered stack (47%). In 11,683
+  of 36,076 decisions a same-class card from another source is within 0.02 EV, so PIMC
+  has no opinion there: the A/B playouts must settle it.
+- **Following.** Void in an off-suit lead, PIMC trumps in 54% of the time.
+- **Reading the opponent: callers hold more trump than the visible cards suggest.**
+  When the opponent is the defender, the uniform odds are well calibrated. When the
+  opponent called, the model says 42% for "holds trump" where the truth is 69%, and 66%
+  where it is 89%; their hand holds about 0.3–0.5 more trumps than the model expects.
+  So: assume a caller has one more trump in hand than the visible count says. The
+  same bias affects PIMC itself (it ignores the bid), so fixing it is a candidate
+  improvement to the bot too.
+
+Next: phase 1 fits on this log, then phase 2 playouts.
