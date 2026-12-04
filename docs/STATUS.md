@@ -26,14 +26,18 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   gotchas in AGENTS.md, the `study` project skill, pooled runs in
   `scripts/analyse_bid_study.py`, and the live coach suite `pytest -m live` (3 scripted
   conversations against Haiku; it catches the invented-card bug on the old code).
-- Running: `ext_8k_w200` (deals 2000–9999, `--seed 2000`), to pool with `pilot_2k_w200`.
-- `feature/learned-rules`: `scripts/suit_choice.py` and `scripts/call_rule.py` (shared
-  helpers in `scripts/study_common.py`) fit readable suit-choice and call/pass rules and
-  score them out of fold against the current agent. Preliminary, on the 2k pilot only:
-  a linear suit rule gains +0.037 ± 0.004 per deal (non-dealer) and +0.046 ± 0.004
-  (stuck dealer) over `suit_strength`; with a linear "points" call rule the non-dealer
-  gains +0.061 ± 0.007 over `HeuristicAgent`. An off-suit ace is worth about as much as
-  a trump for suit choice. To be rerun on the pooled 10k deals before any write-up.
+- `feature/learned-rules`, `feature/player-rules`: `scripts/suit_choice.py` and
+  `scripts/call_rule.py` (shared helpers in `scripts/study_common.py`) fit readable
+  suit-choice and call/pass rules, score them out of fold against the current agent, and
+  print player guides (point count, call/pass chart, tree-size curve).
+  `docs/prior_work.md` surveys prior work on turning solver output into player rules.
+- `feature/findings-10k`: `ext_8k_w200` (deals 2000–9999) pooled with the pilot, written up
+  in [docs/findings/bid_10k_w200.md](findings/bid_10k_w200.md). The pilot's findings hold.
+  A linear suit rule gains +0.038 ± 0.002 per deal (non-dealer) and +0.048 ± 0.002 (stuck
+  dealer) over `suit_strength`. The point count "3 per trump, +2 right bower, +2 per void,
+  −2 per opponent face-up trump, call at 11" gains +0.048 ± 0.003 over `HeuristicAgent`
+  out of fold (+0.056 with the linear suit rule). `call_threshold = 6.0` is still right
+  for the current agent.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -41,19 +45,19 @@ table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
 (`cardsim play-web`), pilot study findings ([docs/findings/pilot_2k_w200.md](findings/pilot_2k_w200.md)).
 
 Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
-`pilot_2k_w200_omni` (omniscient dealer), `pilot_300_w200_nested` (nested dealer).
+`pilot_2k_w200_omni` (omniscient dealer), `pilot_300_w200_nested` (nested dealer),
+`ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`).
 
 ## Remaining work
 
 ### Studies
 
-- Extend the pilot to 10k deals (deals 2000–9999 with `--seed 2000`, then pool with the
-  pilot), to firm up the per-cell tables.
-- Rerun `suit_choice.py` / `call_rule.py` on the pooled 10k, write the findings page, and
-  decide whether the fitted rules replace `suit_strength` / `HeuristicAgent` defaults
-  (that also changes the pass value in studies, since the dealer model uses the heuristic).
-- Background research on prior work and on turning solver output into player rules:
-  `docs/prior_work.md` (separate session).
+- **Decision for the owner:** whether the fitted suit rule and point count replace the
+  `suit_strength` / `HeuristicAgent` defaults. That also changes the stuck dealer's pick
+  and so the pass value in every later study.
+- Validate the point count in real play (`cardsim simulate`) at thresholds 10, 11 and 12
+  against the current agent, so strategy fusion is out of the comparison.
+- Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
 
 ### Coach
