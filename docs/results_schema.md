@@ -1,0 +1,140 @@
+# Study results schema (version 1.0)
+
+`uv run cardsim study` (or `cardsim.analysis.study.run_study`) writes one folder per run:
+
+```
+results/<run_id>/
+  manifest.json   how the run was made: rules, parameters, versions, notes
+  records.csv     one row per bid decision
+```
+
+The schema version is `SCHEMA_VERSION` in
+[src/cardsim/analysis/study.py](../src/cardsim/analysis/study.py) and the manifest's
+`schema_version` field. It is bumped on any incompatible change to either file.
+
+Read runs with `cardsim.analysis.query.load_run(run_id)` and `load_manifest(run_id)`.
+These parse empty cells as NaN.
+
+## Conventions
+
+- **Options** are `clubs`, `diamonds`, `hearts`, `spades` (calling that suit as trump)
+  and `pass`. In column names, `<opt>` stands for one of these, and `<suit>` for one of
+  the four suits.
+- **Perspective.** `ev_*` is the **bidder's net points**: points the bidder scores minus
+  points the opponent scores in that hand. For a suit, `p_make`, `p_march`, `p_euchred`
+  and `tricks` describe the bidder as caller. For `pass` they describe the **dealer** as
+  caller.
+- **Estimates.** Every value is a mean over `n_worlds` worlds (uniform deals of the cards
+  the bidder cannot see), each solved double-dummy. `*_se_*` is the standard error of
+  that mean, or 0 when every world was enumerated (`world_mode = "exhaustive"`). Options
+  in one row share the same worlds, so their differences are less noisy than the
+  separate standard errors suggest.
+- **Units.** Points under the run's scoring rules (house rules: +1 make, +2 march, −2
+  euchred); probabilities in [0, 1]; tricks out of 12.
+
+## manifest.json
+
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | str | Layout version (`"1.0"`). |
+| `run_id` | str | Folder name. The default is `<UTC time>_bid_n<deals>_w<samples>_s<seed>_<pass_mode>`. |
+| `kind` | str | `"bid_study"`. |
+| `created_at` | str | ISO-8601 UTC time the run finished. |
+| `game` | str | Registry name, `"two_handed_euchre"`. |
+| `config` | object | Every rule option (`TwoHandedEuchreConfig` fields), with defaults filled in. |
+| `config_path` | str or null | TOML file the rules came from, if any (for reference only; `config` is authoritative). |
+| `n_deals` | int | Deals evaluated. |
+| `seed` | int | Base seed. Deal *i* and its evaluations use `seed + i`. |
+| `n_samples` | int | Worlds sampled per decision. |
+| `mode` | str | PIMC world mode requested: `auto`, `sample` or `exhaustive`. |
+| `max_exhaustive` | int | World count up to which `auto` enumerates. |
+| `pass_mode` | str | Dealer model for valuing a pass: `heuristic`, `omniscient` or `nested` (see README). |
+| `nested_samples` | int | Inner worlds per outer world for `nested` (unused otherwise). |
+| `backend` | str | Double-dummy solver: `numba` or `python`. |
+| `workers` | int | Worker processes. Results do not depend on it. |
+| `n_records` | int | Rows in `records.csv` (2 × `n_deals`). |
+| `elapsed_seconds` | float | Wall time of the evaluation. |
+| `cardsim_version` | str | Package version. |
+| `git_sha` | str or null | Commit of the code that ran. |
+| `git_dirty` | bool or null | Whether tracked files had uncommitted changes (if true, `git_sha` alone does not reproduce the run). |
+| `python_version`, `numpy_version`, `pandas_version`, `numba_version` | str | Environment. |
+| `notes` | list of str | Known biases of the evaluation (pass model, strategy fusion, no inference from actions). |
+| `columns` | list of str | Column names of `records.csv`, in order. |
+
+## records.csv
+
+Each deal gives two rows: `decision_role = "non_dealer"` and `"dealer_stuck"`. Both are
+evaluated on every deal, whatever the non-dealer would have done, so each role is an
+unbiased sample of deals.
+
+### Identity
+
+| Column | Type | Meaning |
+|---|---|---|
+| `deal_index` | int | 0-based index of the deal in the run. |
+| `seed` | int | Seed of the deal (`manifest.seed + deal_index`); also seeds the evaluation. |
+| `decision_role` | str | `non_dealer` (may call or pass) or `dealer_stuck` (must call after a pass). |
+| `dealer` | int | Dealer seat (0 or 1). |
+| `player` | int | Bidder seat. |
+
+### Visible cards and features
+
+Features use only cards the bidder can see: their hand, their face-up cards and the
+opponent's face-up cards.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `hand` | str | Bidder's 4 hand cards, space-separated, ordered by card id (e.g. `9C JD JH AH`). Ranks `9 T J Q K A`, suits `C D H S`. |
+| `up` | str | Bidder's 4 face-up cards. |
+| `opp_up` | str | Opponent's 4 face-up cards. |
+| `trumps_<suit>` | int | Bidder's visible cards that would be trump if `<suit>` were called (bowers included), 0–8. |
+| `right_<suit>` | 0/1 | Bidder holds the right bower (J of `<suit>`) among visible cards. |
+| `left_<suit>` | 0/1 | Bidder holds the left bower (J of the same colour). |
+| `off_aces_<suit>` | int | Bidder's visible aces outside `<suit>` as trump. |
+| `opp_trumps_<suit>` | int | Trumps among the opponent's face-up cards. |
+| `strength_<suit>` | float | `suit_strength` heuristic score for `<suit>` as trump (higher is better). |
+| `best_strength_suit` | str | Suit with the highest `strength_<suit>`. |
+| `best_strength` | float | That score. |
+| `heuristic_action` | str | What `HeuristicAgent` (default `call_threshold = 6.0`) would bid: `best_strength_suit` if `best_strength >= 6.0`, else `pass`. The stuck dealer always calls `best_strength_suit`. |
+
+### Option values
+
+Repeated for each `<opt>` in `clubs, diamonds, hearts, spades, pass`. All `*_pass`
+columns are empty (NaN) on `dealer_stuck` rows.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ev_<opt>` | float | Mean bidder net points. |
+| `ev_se_<opt>` | float | Its standard error. |
+| `p_make_<opt>` | float | P(the caller takes ≥ `tricks_to_make` tricks). |
+| `p_make_se_<opt>` | float | Standard error. |
+| `p_march_<opt>` | float | P(the caller takes all 12). |
+| `p_march_se_<opt>` | float | Standard error. |
+| `p_euchred_<opt>` | float | P(the caller is euchred) = 1 − `p_make_<opt>` (both are 0 for a hand voided when the dealer may also pass, i.e. `stick_the_dealer = false`). |
+| `p_euchred_se_<opt>` | float | Standard error. |
+| `tricks_<opt>` | float | Mean tricks taken by the caller. |
+
+### Decision summary
+
+| Column | Type | Meaning |
+|---|---|---|
+| `best_action` | str | Option with the highest `ev_<opt>` (ties go to the earlier option in the list above). Never `pass` for `dealer_stuck`. |
+| `best_ev` | float | `ev_<best_action>`. |
+| `best_call` | str | Suit with the highest `ev_<suit>` (pass excluded). |
+| `best_call_ev` | float | `ev_<best_call>`. |
+| `n_worlds` | int | Worlds evaluated for this decision. |
+| `world_mode` | str | `sample` or `exhaustive`. |
+
+## Querying
+
+```python
+from cardsim.analysis import query
+
+df = query.load_run("pilot_2k_w200")
+nd = query.apply_filters(df, decision_role="non_dealer", best_strength=(6.0, None))
+query.call_success_rate(df, "best_call", decision_role="non_dealer", trumps_hearts=(3, None))
+```
+
+Filter values: a scalar means equality, `(low, high)` an inclusive range (`None` =
+open), a list or set membership, and a callable a custom mask. See the
+[query module](../src/cardsim/analysis/query.py) docstring.

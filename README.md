@@ -1,0 +1,190 @@
+# cardsim
+
+A general card-game simulator and solver. The first game is **two-handed euchre**. The
+analysis engine answers questions like:
+
+- Should the non-dealer call trump or pass? Which suit?
+- When the dealer is stuck, which suit should they call?
+- Which card should a player play?
+- For each choice: expected points, P(make), P(march = all 12 tricks), P(euchred).
+
+Results are structured (JSON and CSV with a documented schema, see
+[docs/results_schema.md](docs/results_schema.md)) and reproducible (seed + config + git
+SHA), so an agent can query them. See [AGENTS.md](AGENTS.md) for the code map and a
+"how to answer questions" guide.
+
+## Quickstart
+
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+
+```bash
+uv sync                                    # install
+uv run pytest                              # tests
+uv run cardsim simulate --n 1000           # heuristic vs heuristic
+uv run cardsim analyze-deal --seed 7       # value every bid for one random deal
+uv run cardsim analyze-deal --hand "JH JD AH 9C" --up "KH TS QD 9S" --opp-up "AS KC 9H TD"
+uv run cardsim study --n 2000 --samples 200 --run-id pilot   # batch study -> results/pilot/
+uv run cardsim summarize pilot
+uv run cardsim list-runs
+```
+
+Every command accepts `--json`. Rules come from a TOML file via `--config`
+(default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).
+
+From Python:
+
+```python
+from cardsim.analysis.bidding import evaluate_bid
+from cardsim.analysis.query import hand_state, best_call_for
+from cardsim.games.euchre import TwoHandedEuchre
+
+game = TwoHandedEuchre()
+state = hand_state({"hand": "JH JD AH 9C", "up": "KH TS QD 9S", "opp_up": "AS KC 9H TD"})
+print(evaluate_bid(game, state, n_samples=400, seed=0).to_dict())
+```
+
+## Two-handed euchre as implemented
+
+| Rule | Implementation | Config key |
+|---|---|---|
+| Deck | 24 cards: 9 T J Q K A in C D H S | — |
+| Deal | Each player: 4 face-down, 4 face-up on top (4 *stacks*), 4 in hand. All 24 cards dealt; no kitty or upcard. | — |
+| Ranking | Trump: right bower (J of trump) > left bower (J of same colour, a trump for all purposes) > A K Q T 9. Off-suit: A K Q J T 9. | — |
+| Bidding | One round. The non-dealer calls any suit or passes; on a pass the dealer must call (stick-the-dealer). | `stick_the_dealer` |
+| First lead | The non-dealer, whoever called. Afterwards the trick winner leads. | `first_lead` (`non_dealer`, `caller`, `dealer`) |
+| Play | Play from hand or any face-up top. Follow the led *effective* suit if possible (the left bower follows trump). | — |
+| Flip | The face-down card under a played face-up card turns up after the trick. | `flip_timing` (`after_trick`, `immediate`) |
+| Scoring (house) | Caller: 1 point for 7–11 tricks, 2 for all 12. Caller with ≤ 6: defender scores 2. Game to 10. | `scoring = "standard"`, `tricks_to_make`, `points_make`, `points_march`, `points_euchre`, `target_score` |
+| Scoring (alternative) | 1 point per trick; a euchred caller gives the defender all 12. Game to 31 ([chellman.org](https://chellman.org/euchreForTwo.html)). | `scoring = "per_trick"`, see [configs/two_handed_euchre_chellman.toml](configs/two_handed_euchre_chellman.toml) |
+
+**Hidden information.** Each player sees their own hand and every face-up card. They do
+not see the opponent's hand, the opponent's face-down cards, **or their own face-down
+cards**.
+
+## Methodology
+
+### Hidden-information model
+
+A decision is made from the deciding player's *information set*: everything they can
+see. A **world** is one complete assignment of the unseen cards consistent with it. At
+bidding time the unseen cards are the opponent's 4-card hand and all 8 face-down cards
+(the bidder's own 4 included, because they are face-down to their owner too). The
+opponent's hand is unordered but each face-down card sits under a specific face-up card,
+so there are C(12, 4) × 8! = **19,958,400** worlds.
+
+During play, worlds also respect **shown-out** information: a player who failed to follow
+a suit has no card of that suit in *hand*. Their face-down cards might still hold one,
+since those were not playable at the time. Worlds are sampled uniformly: the opponent's
+hand is drawn first from the allowed cards, then the rest are shuffled into the
+face-down slots. The number of shuffles doesn't depend on which hand was drawn, so this
+is uniform over consistent worlds.
+
+### Double-dummy solver
+
+Within one world every card is known, so the hand is a two-player, zero-sum,
+perfect-information game. The double-dummy (DD) solver computes the caller's trick count
+under perfect play by both sides.
+
+- **Monotone scoring.** Every scoring scheme here is a non-decreasing function of the
+  caller's tricks (for the caller; non-increasing for the defender). So the minimax
+  *point* value is `score(minimax tricks)`, and solving tricks exactly is enough.
+- **Threshold search.** `reach(played, leader, need)` asks whether the caller can win at
+  least `need` of the remaining tricks: an OR over the caller's cards and an AND over
+  the defender's, one trick at a time. The exact count comes from a binary search over
+  `need`. The searches share a cache of lower and upper bounds per `(played, leader)`.
+- **Availability** depends only on the set of played cards: hand, plus face-up cards not
+  yet played, plus face-down cards whose face-up card has been played. Flip timing does
+  not matter here, because only the player who just played could use a newly turned
+  card, and they cannot play again in that trick.
+- **Equivalence pruning.** Two of a player's cards in the same effective suit with no
+  unplayed card between them are interchangeable, so only one is searched. The
+  exception is a face-up card that still covers a face-down card.
+- **Move ordering.** The follower tries the cheapest winning card first, then the lowest
+  loser.
+- **Implementations.** [dd.py](src/cardsim/games/euchre/dd.py) is the pure-Python
+  reference, about 30 ms per full 12-trick solve.
+  [dd_numba.py](src/cardsim/games/euchre/dd_numba.py) is the compiled version used by
+  default, about 2.5 ms. Tests check both against a generic alpha-beta solver
+  ([minimax.py](src/cardsim/solvers/minimax.py)) on random endgames.
+
+### PIMC: sampling vs exhaustive enumeration
+
+**Perfect Information Monte Carlo** ([pimc.py](src/cardsim/solvers/pimc.py)) values each
+action by averaging its DD outcome over worlds. `mode="auto"` enumerates every world
+when there are at most `max_exhaustive` of them (default 2000) and samples uniformly
+otherwise.
+
+- Late in a hand, enumeration is common, and the mean is exact for the uniform-world
+  model.
+- At bidding time, the 20M worlds would take about 55 CPU-hours per deal even compiled,
+  so bids are always sampled (default 200 worlds).
+
+### Bid evaluation and `pass_mode`
+
+[`evaluate_bid`](src/cardsim/analysis/bidding.py) values each option in each world:
+
+- **Call suit *s*:** the bidder is the caller with *s* as trump, and the lead follows
+  `first_lead`. All metrics are from the bidder's side: `ev` is the bidder's net points
+  (scored minus conceded).
+- **Pass** (non-dealer only): the dealer then calls, so the value depends on how the
+  dealer is assumed to choose:
+
+| `pass_mode` | Dealer's choice | Bias |
+|---|---|---|
+| `heuristic` (default) | Strongest suit by the visible-card `suit_strength` score | A better dealer would make passing look **worse**; this mode flatters passing |
+| `omniscient` | The DD-best suit for the actual world (sees every card) | Biased **against** passing |
+| `nested` | Best suit by an inner PIMC from the dealer's own view | Closest to real play; expensive, and noisy with few inner samples |
+
+For `pass`, `make`/`march`/`euchred`/`caller_tricks` describe the **dealer** as caller.
+Each result carries `notes` naming the biases of the mode used.
+
+### Standard errors and confidence intervals
+
+Each action and metric reports the mean, the population std, n, and the standard error:
+`std / sqrt(n − 1)` when sampling, and 0 for exhaustive enumeration, where the mean is
+exact for the model. `MetricStats.ci95()` gives a normal-approximation 95% interval.
+
+To compare two options, note that they are evaluated on the *same* worlds. The paired
+difference therefore has a smaller error than the two standard errors suggest.
+
+### Known biases
+
+- **Strategy fusion.** PIMC assumes each player will act as if they could see every card
+  after the decision. Play EVs are therefore optimistic, most of all early in the hand.
+  Bid values assume double-dummy play by both sides.
+- **Pass approximation.** See `pass_mode` above.
+- **No inference from actions.** Worlds are uniform apart from shown-out suits. PIMC does
+  not reason that, for example, an opponent who passed is probably weak.
+- **Per-hand objective.** Values are expected points for one hand. They do not account
+  for the match score (for example, needing 1 point to win).
+
+### Reproducibility
+
+- `run_many` and studies seed deal *i* with `seed + i`. A study record's evaluation uses
+  the same seed, so any single row can be recomputed on its own.
+- Each study writes `manifest.json` with the full config, study parameters, git SHA and
+  dirty flag, package versions and `schema_version`.
+- Configs reject unknown keys, so a typo never silently falls back to a default.
+
+## Project layout
+
+```
+configs/                 TOML rule sets
+src/cardsim/core/        game-agnostic: cards/bitmasks, Game protocol, registry, config, agents, simulate
+src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solvers
+src/cardsim/solvers/     generic minimax and PIMC
+src/cardsim/analysis/    bidding, play, features, study, query
+src/cardsim/cli.py       `cardsim` command
+docs/results_schema.md   study output schema
+```
+
+## Limitations and roadmap
+
+- **Match-level, score-aware decisions** to `target_score` (the rule is already in the
+  config).
+- **CFR or ISMCTS** to remove strategy fusion and find mixed or bluffing strategies.
+- **Opponent modelling**: inference from bids and plays when generating worlds.
+- **Faster bid analysis**: quick-trick bounds, and solving all four trump suits per world
+  in one compiled call.
+- **More games**: 3- and 4-handed euchre can reuse
+  [rules.py](src/cardsim/games/euchre/rules.py); other decks via `DeckSpec`.
