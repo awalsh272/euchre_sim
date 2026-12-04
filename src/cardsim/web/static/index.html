@@ -183,6 +183,7 @@ async function api(path, body) {
   const opts = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"},
                                           body: JSON.stringify(body)};
   const r = await fetch(path, opts);
+  if (r.status === 401) { location.reload(); throw new Error("signed out"); }  // shows the invite page
   const data = await r.json();
   if (!r.ok) throw new Error(data.error || r.statusText);
   return data;
@@ -461,7 +462,10 @@ async function hint() {
     const close = a.margin_in_se !== null && a.margin_in_se < 2;
     h += `<div class="note">Best: <b>${a.best}</b>${close ? " (close call)" : ""} · ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}.</div>`;
     $("hint").innerHTML = h;
-  } catch (e) { $("hint").innerHTML = `<div class="err">${e.message}</div>`; }
+  } catch (e) {
+    const d = document.createElement("div"); d.className = "err"; d.textContent = e.message;
+    $("hint").replaceChildren(d);
+  }
   busy = false; render();
 }
 

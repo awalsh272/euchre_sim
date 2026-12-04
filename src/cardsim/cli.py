@@ -12,6 +12,7 @@ table         Track a real hand from your seat in a JSON file (new, bid, play, r
 advise        Analyze your current decision in a tracked hand.
 assistant     Chat with the LLM coach about a tracked hand (needs ``--extra agent``).
 play-web      Play against the bot in the browser, with hints and the coach.
+invite        Make an invite link for ``play-web --public``.
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -435,10 +436,50 @@ def cmd_play_web(args: argparse.Namespace) -> None:
             return make_backend(args.backend, model=args.model, base_url=args.base_url,
                                 effort=args.effort)  # fmt: skip
 
-    game = WebGame(_game(args.config), human=args.seat, seed=args.seed, samples=args.samples,
-                   backend_factory=factory, results_dir=args.results_dir,
-                   coach_effort=args.effort, bot=args.bot)  # fmt: skip
-    serve(game, args.host, args.port, open_browser=not args.no_browser)
+    rules = _game(args.config)
+
+    def new_game() -> WebGame:
+        return WebGame(rules, human=args.seat, seed=args.seed, samples=args.samples,
+                       backend_factory=factory, results_dir=args.results_dir,
+                       coach_effort=args.effort, bot=args.bot)  # fmt: skip
+
+    if not args.public:
+        serve(new_game(), args.host, args.port, open_browser=not args.no_browser)
+        return
+    import logging
+
+    from cardsim.web.hosting import HostConfig, Invites, SessionStore
+
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    try:
+        invites = Invites.load(args.invites)
+    except (OSError, ValueError) as exc:
+        raise SystemExit(f"play-web --public: {exc}") from exc
+    if invites is None:
+        raise SystemExit("play-web --public needs invites: set CARDSIM_INVITES or pass "
+                         "--invites FILE (make entries with `cardsim invite NAME`)")  # fmt: skip
+    store = SessionStore(new_game, max_sessions=args.max_sessions,
+                         idle_seconds=60 * args.idle_minutes)  # fmt: skip
+    hosting = HostConfig(invites=invites, max_hint_samples=args.max_hint_samples)
+    print(f"{len(invites.tokens)} invite(s): {', '.join(invites.tokens)}")
+    serve(store, args.host, args.port, open_browser=False, hosting=hosting,
+          results_dir=args.results_dir)  # fmt: skip
+
+
+def cmd_invite(args: argparse.Namespace) -> None:
+    """Run ``invite``: print a new invite entry and its link.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.web.hosting import Invites, new_token
+
+    token = new_token()
+    Invites({args.name: token})  # validate the name
+    print(f"{args.name}={token}")
+    print(f"link: {args.url.rstrip('/')}/join/{token}")
 
 
 # ----------------------------------------------------------------------- parser
@@ -567,7 +608,30 @@ def build_parser() -> argparse.ArgumentParser:
                     help="anthropic: coach reasoning effort (changeable in the page)")  # fmt: skip
     sp.add_argument("--results-dir", default="results")
     sp.add_argument("--no-browser", action="store_true", help="do not open a browser")
+    sp.add_argument(
+        "--public",
+        action="store_true",
+        help="share it: invite links only, one game per browser, capped work",
+    )
+    sp.add_argument(
+        "--invites",
+        help="--public: file of name=token lines "
+        "(default: the CARDSIM_INVITES environment variable)",
+    )
+    sp.add_argument(
+        "--max-sessions", type=int, default=50, help="--public: most games kept at once"
+    )
+    sp.add_argument(
+        "--idle-minutes", type=float, default=120, help="--public: drop a game unused this long"
+    )
+    sp.add_argument("--max-hint-samples", type=int, default=300,
+                    help="--public: most worlds one hint may sample")  # fmt: skip
     sp.set_defaults(func=cmd_play_web)
+
+    sp = sub.add_parser("invite", help="make an invite link for play-web --public")
+    sp.add_argument("name", help="who it is for (letters, digits, _ . -)")
+    sp.add_argument("--url", default="http://localhost:8765", help="the app's public address")
+    sp.set_defaults(func=cmd_invite)
     return p
 
 

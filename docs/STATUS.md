@@ -69,6 +69,13 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
   with `--bot` or the Opponent menu; the header wraps on narrow screens.
 
+- `feature/hosting`: `play-web --public` for sharing with friends: invite links
+  (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
+  expiry and a cap, request-size and hint limits, at most 2 concurrent analyses,
+  generic errors, a nonce CSP and other security headers, `/healthz`. Plain `play-web`
+  is unchanged for local development. Plan for the rest of hosting is under
+  "Sharing the web app" below.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -105,6 +112,22 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 - A stronger bidder for the bots: the point count and linear suit rule (both bots still
   bid with `HeuristicAgent`).
 - An auto-hint toggle, match history, saved practice setups.
+
+### Sharing the web app
+
+The owner wants a link friends can open, safe for the owner, with AI spending capped.
+Done: access gate and per-user sessions (`feature/hosting`). Left, in order:
+
+- **Coach spending caps:** an Anthropic workspace with its own key and a monthly spend
+  limit (the hard cap, set up by the owner); in the app, a daily dollar budget from
+  response `usage` that persists across restarts, a per-friend daily message limit,
+  effort fixed on the server, lower `max_tokens`, trimmed history, a message length cap,
+  and a `COACH_ENABLED` kill switch.
+- **Hosting:** a Dockerfile (non-root, numba warm-up at start, key as a host secret) on a
+  small container host such as Fly.io or Render; decide whether to bake a `results/`
+  snapshot in for the dashboard or hide it.
+- **Light monitoring:** one log line per coach call (tokens, cost, no text) and a
+  "N coach messages left today" counter in the page.
 
 ### Later phases
 
