@@ -52,6 +52,27 @@ Stacks are numbered 0–3 in the order you gave the face-up cards. Cards you can
 are kept as placeholders consistent with everything recorded so far, and the analysis
 resamples them, so the advice depends only on what you could know.
 
+### LLM coach
+
+`cardsim assistant` puts a cheap chat model in front of the same tracker and analysis.
+Tell it what happened and ask what to do in plain language. It records the events,
+runs the analysis and explains the result. Every number comes from the tools.
+
+```bash
+uv sync --extra agent                      # anthropic + openai SDKs (optional)
+ant auth login                             # or: export ANTHROPIC_API_KEY=...
+uv run cardsim assistant                   # Claude Haiku 5.5 (default), chat in the terminal
+uv run cardsim assistant --ask "I'm seat 1, dealer is 0. Hand JH JD AH 9C, my up KH TS QD 9S, theirs AS KC 9H TD. Call or pass?"
+uv run cardsim assistant --backend openai --model llama3.1                 # free, local Ollama
+uv run cardsim assistant --backend openai --base-url https://openrouter.ai/api/v1 --model <model>   # with OPENAI_API_KEY
+```
+
+In the chat, `/table` shows the hand, `/reset` clears the conversation and `/quit`
+exits. The hand lives in `table.json`, the same file `cardsim table` and `cardsim advise`
+use, so you can switch between them. The tools are listed in
+[AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question.
+Smaller local models work, but they handle multi-step tool calls less reliably.
+
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).
 
@@ -198,6 +219,7 @@ src/cardsim/core/        game-agnostic: cards/bitmasks, Game protocol, registry,
 src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solvers
 src/cardsim/solvers/     generic minimax and PIMC
 src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
+src/cardsim/assistant/   LLM coach: tools, chat backends, agent loop
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```

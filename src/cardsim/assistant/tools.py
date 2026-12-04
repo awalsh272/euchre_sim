@@ -1,0 +1,467 @@
+"""Tools the assistant agent can call, and the session state they act on.
+
+Each tool is a plain function over a :class:`TableSession` that returns a
+JSON-serializable dict. :data:`TOOL_SPECS` describes them in a provider-neutral
+form (name, description, JSON-schema parameters); the backends translate it.
+A tool that fails returns ``{"error": ...}`` instead of raising, so the model
+can read the message and correct itself.
+"""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from cardsim.analysis.advice import advise
+from cardsim.analysis.features import hand_features
+from cardsim.analysis.query import DEFAULT_RESULTS, call_success_rate, list_runs, load_manifest
+from cardsim.games.euchre.tracker import TableTracker
+from cardsim.games.euchre.two_handed import TwoHandedEuchre
+
+__all__ = ["RULES_TEXT", "TOOL_SPECS", "TableSession", "ToolError", "run_tool", "tool_specs"]
+
+
+class ToolError(ValueError):
+    """A tool was called with bad arguments or at the wrong time."""
+
+
+@dataclass
+class TableSession:
+    """State shared by the tools: the tracked hand and analysis settings.
+
+    Parameters
+    ----------
+    tracker : TableTracker or None
+        The hand being tracked, if any.
+    path : Path or None
+        File the tracker is saved to after every change (``None``: not saved).
+    game : TwoHandedEuchre
+        Rules used for a new hand.
+    samples : int
+        Worlds per advice call.
+    pass_mode : str
+        Dealer model for valuing a pass.
+    results_dir : str
+        Folder of study results for :func:`lookup_study_stats`.
+    read_only : bool
+        If true, tools that change the hand are not offered (the web game owns it).
+    """
+
+    tracker: TableTracker | None = None
+    path: Path | None = None
+    game: TwoHandedEuchre = field(default_factory=TwoHandedEuchre)
+    samples: int = 200
+    pass_mode: str = "heuristic"
+    results_dir: str = DEFAULT_RESULTS
+    read_only: bool = False
+
+    @classmethod
+    def from_file(cls, path: str | Path, **kwargs: Any) -> TableSession:
+        """Open a session on a table file, loading it if it exists.
+
+        Parameters
+        ----------
+        path : str or Path
+            Table JSON written by ``cardsim table`` or by this session.
+        **kwargs
+            Other :class:`TableSession` fields.
+
+        Returns
+        -------
+        TableSession
+            Session whose tracker is the saved hand, or ``None`` if the file is absent.
+        """
+        p = Path(path)
+        tracker = TableTracker.from_dict(json.loads(p.read_text())) if p.exists() else None
+        return cls(tracker=tracker, path=p, **kwargs)
+
+    def need_tracker(self) -> TableTracker:
+        """Return the tracker, or raise :class:`ToolError` if no hand is tracked."""
+        if self.tracker is None:
+            raise ToolError("no hand is being tracked yet; call start_hand first")
+        return self.tracker
+
+    def save(self) -> None:
+        """Write the tracker to :attr:`path` (no-op without a path or tracker)."""
+        if self.path is not None and self.tracker is not None:
+            self.path.write_text(json.dumps(self.tracker.to_dict(), indent=2) + "\n")
+
+
+# ------------------------------------------------------------------- tools
+def show_table(session: TableSession) -> dict[str, Any]:
+    """Return the tracked hand from the player's seat."""
+    return session.need_tracker().summary()
+
+
+def start_hand(
+    session: TableSession, seat: int, dealer: int, hand: str, up: str, opp_up: str
+) -> dict[str, Any]:
+    """Start tracking a new hand, replacing any current one."""
+    t = TableTracker.new(int(seat), int(dealer), hand, up, opp_up, game=session.game)
+    session.tracker = t
+    session.save()
+    return t.summary()
+
+
+def record_bid(session: TableSession, bid: str) -> dict[str, Any]:
+    """Record the bid of whoever is to act."""
+    t = session.need_tracker()
+    t.bid(bid)
+    session.save()
+    return t.summary()
+
+
+def record_play(session: TableSession, card: str) -> dict[str, Any]:
+    """Record the card played by whoever is to act."""
+    t = session.need_tracker()
+    t.play(card)
+    session.save()
+    return t.summary()
+
+
+def reveal_card(session: TableSession, owner: str, stack: int, card: str) -> dict[str, Any]:
+    """Record the identity of a face-down card that just turned up."""
+    t = session.need_tracker()
+    if owner not in ("you", "opponent"):
+        raise ToolError("owner must be 'you' or 'opponent'")
+    seat = t.seat if owner == "you" else t.opponent
+    t.reveal(seat, int(stack), card)
+    session.save()
+    return t.summary()
+
+
+def undo(session: TableSession) -> dict[str, Any]:
+    """Remove the last recorded event."""
+    t = session.need_tracker()
+    data = t.to_dict()
+    if not data["events"]:
+        raise ToolError("nothing to undo")
+    removed = data["events"].pop()
+    session.tracker = TableTracker.from_dict(data)
+    session.save()
+    return {"removed": removed, "table": session.tracker.summary()}
+
+
+def get_advice(session: TableSession, samples: int | None = None) -> dict[str, Any]:
+    """Analyze the player's current decision."""
+    t = session.need_tracker()
+    n = int(samples) if samples else session.samples
+    n = max(10, min(n, 2000))
+    a = advise(t, n_samples=n, pass_mode=session.pass_mode)
+    margin = a["margin_in_se"]
+    a["close_call"] = margin is not None and margin < 2
+    return a
+
+
+def current_hand_features(session: TableSession) -> dict[str, Any]:
+    """Return the study-record features of the tracked hand's visible cards."""
+    t = session.need_tracker()
+    s = t.state
+    role = "non_dealer" if t.seat != s.dealer else "dealer_stuck"
+    feats = hand_features(s, t.seat)
+    return {"decision_role": role, **feats}
+
+
+def _filter(value: Any) -> Any:
+    if isinstance(value, dict):
+        unknown = set(value) - {"min", "max"}
+        if unknown:
+            raise ToolError(f"range filters take 'min'/'max', not {sorted(unknown)}")
+        return (value.get("min"), value.get("max"))
+    return value
+
+
+def lookup_study_stats(
+    session: TableSession,
+    run_id: str | None = None,
+    option: str = "best_call",
+    filters: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Summarize stored study results for decisions matching ``filters``."""
+    runs = list_runs(session.results_dir)
+    if runs.empty:
+        raise ToolError("no study results found; run `cardsim study` first")
+    if run_id is None:
+        run_id = str(runs.sort_values("created_at").iloc[-1]["run_id"])
+    try:
+        stats = call_success_rate(
+            run_id,
+            option,
+            results_dir=session.results_dir,
+            **{k: _filter(v) for k, v in (filters or {}).items()},
+        )
+    except KeyError as exc:
+        raise ToolError(f"unknown column: {exc}") from exc
+    m = load_manifest(run_id, session.results_dir)
+    stats["run"] = {
+        "run_id": run_id,
+        "n_deals": m.get("n_deals"),
+        "n_samples": m.get("n_samples"),
+        "pass_mode": m.get("pass_mode"),
+    }
+    return stats
+
+
+RULES_TEXT = {
+    "rules": (
+        "Two-handed euchre, 24 cards (9 T J Q K A of C D H S). Each player has 4 face-down "
+        "cards, a face-up card on each (4 stacks), and 4 in hand. A player sees their hand "
+        "and every face-up card, but not the opponent's hand or ANY face-down card, their "
+        "own included. Bidding is one round: the non-dealer calls a suit or passes; on a "
+        "pass the dealer must call (stick the dealer). The non-dealer leads first; then the "
+        "trick winner leads. Play from hand or any face-up top, following the led suit if "
+        "possible (the left bower counts as trump). When a face-up card is played, the card "
+        "under it turns face up after the trick."
+    ),
+    "ranking": (
+        "Trump: right bower (J of trump) > left bower (J of the same colour) > A K Q T 9. "
+        "Off-suits: A K Q J T 9."
+    ),
+    "scoring": (
+        "The caller needs 7 of the 12 tricks: 7-11 tricks score 1 point, all 12 (a march) "
+        "score 2. If the caller takes 6 or fewer they are euchred and the defender scores "
+        "2. Game is to 10."
+    ),
+    "advice": (
+        "get_advice values each option by sampling the unseen cards (worlds) and solving "
+        "each world with perfect play (double-dummy). ev = your expected net points for the "
+        "hand; ev_se its standard error; p_make/p_march/p_euchred describe the caller; "
+        "caller_tricks = mean tricks of the caller. margin_in_se = EV gap between the best "
+        "two options in standard errors; under 2 is a close call."
+    ),
+    "biases": (
+        "Known biases: (1) strategy fusion - the solver assumes both players play as if "
+        "they could see all cards afterwards, so values are optimistic, most early in the "
+        "hand; (2) for 'pass', the dealer's choice is modelled (default: by visible "
+        "strength, which flatters passing); (3) no inference from bids or plays beyond "
+        "suits a player has shown out of; (4) values are per hand, ignoring the match score."
+    ),
+}
+
+
+def explain_rules(session: TableSession, topic: str = "all") -> dict[str, Any]:
+    """Return rule and method text for ``topic``."""
+    if topic == "all":
+        return dict(RULES_TEXT)
+    if topic not in RULES_TEXT:
+        raise ToolError(f"topic must be one of {['all', *RULES_TEXT]}")
+    return {topic: RULES_TEXT[topic]}
+
+
+# ------------------------------------------------------------------- specs
+_CARDS = "Cards are rank+suit, e.g. JH, TS (ten of spades), 9C; '10S' is also accepted."
+
+TOOL_SPECS: list[dict[str, Any]] = [
+    {
+        "name": "show_table",
+        "description": "Show the tracked hand from the player's seat: phase, trump, your "
+        "hand, both tables (??: face-down), the trick, tricks won, who acts, legal moves, "
+        "and face-down cards waiting to be revealed.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        "mutates": False,
+    },
+    {
+        "name": "get_advice",
+        "description": "Analyze the player's current decision (bid or card) and return every "
+        "option's expected points and odds, best first. Only works when it is the player's "
+        "turn and no reveal is pending. Takes a few seconds.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "samples": {
+                    "type": "integer",
+                    "description": "Worlds to sample (default from settings; more is slower "
+                    "but more precise). Use 400+ only for a close call.",
+                }
+            },
+            "additionalProperties": False,
+        },
+        "mutates": False,
+    },
+    {
+        "name": "start_hand",
+        "description": "Start tracking a new hand from the player's seat. Replaces any "
+        "current hand. " + _CARDS,
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "seat": {"type": "integer", "enum": [0, 1], "description": "Player's seat."},
+                "dealer": {"type": "integer", "enum": [0, 1], "description": "Dealer's seat."},
+                "hand": {
+                    "type": "string",
+                    "description": "Player's 4 hand cards, e.g. 'JH JD AH 9C'.",
+                },
+                "up": {
+                    "type": "string",
+                    "description": "Player's 4 face-up cards in stack order 0-3.",
+                },
+                "opp_up": {
+                    "type": "string",
+                    "description": "Opponent's 4 face-up cards in stack order 0-3.",
+                },
+            },
+            "required": ["seat", "dealer", "hand", "up", "opp_up"],
+            "additionalProperties": False,
+        },
+        "mutates": True,
+    },
+    {
+        "name": "record_bid",
+        "description": "Record the bid of whoever is to act (player or opponent): a suit "
+        "(clubs/diamonds/hearts/spades or C/D/H/S) or 'pass'.",
+        "parameters": {
+            "type": "object",
+            "properties": {"bid": {"type": "string"}},
+            "required": ["bid"],
+            "additionalProperties": False,
+        },
+        "mutates": True,
+    },
+    {
+        "name": "record_play",
+        "description": "Record the card played by whoever is to act (player or opponent). "
+        + _CARDS,
+        "parameters": {
+            "type": "object",
+            "properties": {"card": {"type": "string"}},
+            "required": ["card"],
+            "additionalProperties": False,
+        },
+        "mutates": True,
+    },
+    {
+        "name": "reveal_card",
+        "description": "Record the face-down card that turned up under a played face-up card. "
+        "show_table lists pending reveals by seat and stack.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "owner": {"type": "string", "enum": ["you", "opponent"]},
+                "stack": {"type": "integer", "enum": [0, 1, 2, 3]},
+                "card": {"type": "string"},
+            },
+            "required": ["owner", "stack", "card"],
+            "additionalProperties": False,
+        },
+        "mutates": True,
+    },
+    {
+        "name": "undo",
+        "description": "Remove the last recorded bid, play or reveal.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        "mutates": True,
+    },
+    {
+        "name": "current_hand_features",
+        "description": "Features of the tracked hand's visible cards (trumps_<suit>, "
+        "right_<suit>, left_<suit>, off_aces_<suit>, opp_trumps_<suit>, strength_<suit>, "
+        "decision_role), named like the study columns, for building lookup_study_stats "
+        "filters.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        "mutates": False,
+    },
+    {
+        "name": "lookup_study_stats",
+        "description": "Aggregate stored simulation results (one row per bidding decision) "
+        "for hands like a given description: n, mean p_make/p_march/p_euchred/ev of the "
+        "scored option, call_rate. Filter columns include decision_role "
+        "('non_dealer'|'dealer_stuck'), trumps_<suit>, right_<suit>, left_<suit>, "
+        "off_aces_<suit>, opp_trumps_<suit>, best_strength_suit, best_action, best_call.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "run_id": {"type": "string", "description": "Study run (default: latest)."},
+                "option": {
+                    "type": "string",
+                    "description": "Option scored per row: a suit name, 'pass', 'best_call', "
+                    "'best_action' or 'best_strength'. Default 'best_call'.",
+                },
+                "filters": {
+                    "type": "object",
+                    "description": "Column -> value. A value is a scalar (equal), a list "
+                    "(any of), or {'min': a, 'max': b} (inclusive range).",
+                },
+            },
+            "additionalProperties": False,
+        },
+        "mutates": False,
+    },
+    {
+        "name": "explain_rules",
+        "description": "Rules and method notes: 'rules', 'ranking', 'scoring', 'advice' (how "
+        "to read get_advice), 'biases', or 'all'.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "topic": {
+                    "type": "string",
+                    "enum": ["all", "rules", "ranking", "scoring", "advice", "biases"],
+                }
+            },
+            "additionalProperties": False,
+        },
+        "mutates": False,
+    },
+]
+
+_FUNCS: dict[str, Callable[..., dict[str, Any]]] = {
+    "show_table": show_table,
+    "get_advice": get_advice,
+    "start_hand": start_hand,
+    "record_bid": record_bid,
+    "record_play": record_play,
+    "reveal_card": reveal_card,
+    "undo": undo,
+    "current_hand_features": current_hand_features,
+    "lookup_study_stats": lookup_study_stats,
+    "explain_rules": explain_rules,
+}
+
+
+def tool_specs(read_only: bool = False) -> list[dict[str, Any]]:
+    """Return the tool specs offered to the model.
+
+    Parameters
+    ----------
+    read_only : bool, default False
+        Leave out tools that change the hand.
+
+    Returns
+    -------
+    list of dict
+        ``name``, ``description`` and ``parameters`` (JSON schema) per tool.
+    """
+    return [
+        {k: v for k, v in s.items() if k != "mutates"}
+        for s in TOOL_SPECS
+        if not (read_only and s["mutates"])
+    ]
+
+
+def run_tool(session: TableSession, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
+    """Run one tool call and return its result, or ``{"error": ...}``.
+
+    Parameters
+    ----------
+    session : TableSession
+        Shared state.
+    name : str
+        Tool name.
+    args : dict or None
+        Arguments from the model.
+
+    Returns
+    -------
+    dict
+        The tool's result; on failure ``{"error": message}``.
+    """
+    allowed = {s["name"] for s in tool_specs(session.read_only)}
+    if name not in allowed:
+        return {"error": f"unknown or unavailable tool {name!r}"}
+    try:
+        return _FUNCS[name](session, **(args or {}))
+    except (ToolError, ValueError, KeyError, TypeError) as exc:
+        return {"error": str(exc)}
