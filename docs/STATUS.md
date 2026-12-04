@@ -123,7 +123,8 @@ Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker an
 config, deploy guide. Left:
 
 - **The owner's one-time setup** in [docs/deploy.md](deploy.md): Anthropic workspace
-  with a spend limit and its key, Fly account, `fly launch`, volume, secrets, deploy.
+  with a $10 monthly spend limit (the app's default coach budget is $0.30 a day, about
+  $9.30 a month at most) and its key (made 2026-12-04), Fly account, `fly launch`, volume, secrets, deploy.
   The first `fly deploy` is also the first build of the image.
 - **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
   hide the page in public mode.

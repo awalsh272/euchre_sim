@@ -655,7 +655,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--coach-daily-budget",
         type=float,
-        default=1.0,
+        default=0.30,
         help="--public: US dollars the coach may spend per day (UTC), all friends",
     )
     sp.add_argument(

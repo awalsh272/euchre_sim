@@ -285,9 +285,10 @@ class CoachGuard:
 
     Parameters
     ----------
-    daily_budget : float, default 1.0
-        US dollars the coach may spend per day (UTC) across all friends. Checked before
-        each question, so the last question of a day can overshoot by one answer.
+    daily_budget : float, default 0.30
+        US dollars the coach may spend per day (UTC) across all friends: at most about
+        $9.30 a month, under a $10 monthly limit on the API key's workspace. Checked
+        before each question, so the last question of a day can overshoot by one answer.
     per_friend_daily : int, default 30
         Questions each friend may ask per day.
     per_friend_per_minute : int, default 4
@@ -306,7 +307,7 @@ class CoachGuard:
     def __init__(
         self,
         *,
-        daily_budget: float = 1.0,
+        daily_budget: float = 0.30,
         per_friend_daily: int = 30,
         per_friend_per_minute: int = 4,
         max_chars: int = 1000,
