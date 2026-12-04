@@ -50,7 +50,6 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   moves in the log goes back to just before that decision (the bot's replies too, and a
   finished hand's points), within the current hand; `WebGame.undo`, `/api/undo`. The coach
   conversation restarts after an undo.
-
 - `feature/app-guides`: the dashboard shows pooled runs (same settings, disjoint
   deals; `pilot_2k_w200+ext_8k_w200` is the default view) and, for runs of 1,000+ deals,
   player guides: the call/pass point count with its gain at each total and out-of-fold
@@ -58,6 +57,12 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   the suit-choice weights. The fitting code moved to `cardsim.analysis.guides` (the
   scripts' output is unchanged). The coach has an effort setting: `--effort` on
   `assistant` and `play-web`, and a selector in the coach panel.
+- `feature/review-bid`: the coach tool `review_bid` answers "did I call the right suit?"
+  after the bid. It replays the hand to just before the player's bid, so it judges only
+  on what was visible then, and reports `your_bid_was_best` and `ev_lost`. Before this,
+  the coach had no way to look back at a bid. It fell back on `lookup_study_stats`, whose
+  default "latest run" could be a playouts run with no `records.csv`; that lookup now only
+  uses runs with decision records. A new live test covers the question.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -82,6 +87,9 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Coach
 
+- **Card-play strategy** (face-up versus hand, trump versus high off-suits, reading the
+  opponent): no study or coach knowledge yet; the coach only answers from the model's own
+  euchre knowledge. Being investigated on its own branch.
 - Let the coach report `pass_mode=omniscient` advice alongside the default.
 - Known model slips at low effort: speaking as the player and rules misstatements. The
   prompt now covers the bower order and plain wording for the analysis bias; watch for

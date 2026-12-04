@@ -128,3 +128,14 @@ def test_live_does_not_record_a_hypothetical_move(tmp_path):
     assert coach.events() == before
     coach.ask("Can I play the king of hearts?")  # not in the player's cards
     assert coach.events() == before
+
+
+def test_live_reviews_a_past_bid(tmp_path):
+    coach = Coach(tmp_path)
+    coach.ask(DEALER)
+    coach.ask("Under my jack it was the queen of spades.")
+    before = coach.events()
+    reply = coach.ask("Did I call the right suit?")
+    assert any(n == "review_bid" for n, _ in coach.calls)
+    assert coach.events() == before
+    assert re.search(r"spades", reply, re.I)
