@@ -11,7 +11,7 @@ uv sync --extra agent         # + anthropic/openai SDKs for the LLM assistant
 uv run pytest                 # tests
 uv run ruff check .           # lint
 uv run ruff format .          # format
-uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard, table, advise, assistant)
+uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard, table, advise, assistant, play-web)
 uv run cardsim dashboard      # rebuild results/dashboard.html after any new study
 ```
 
@@ -42,6 +42,7 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/assistant/tools.py` | `TableSession` (tracked hand + settings) and the LLM tools: `show_table`, `get_advice`, `start_hand`, `record_bid`, `record_play`, `reveal_card`, `undo`, `current_hand_features`, `lookup_study_stats`, `explain_rules`. `tool_specs(read_only)` gives provider-neutral JSON schemas; `run_tool` returns `{"error": ...}` instead of raising. |
 | `src/cardsim/assistant/backends.py` | `AnthropicBackend` (default `claude-haiku-5-5`, effort low), `OpenAICompatBackend` (Ollama/OpenRouter/any compatible URL), `ScriptedBackend` (tests); `make_backend`. SDKs are optional and imported lazily. |
 | `src/cardsim/assistant/agent.py` | `Assistant(session, backend).ask(text)`: the tool-use loop and `SYSTEM_PROMPT`. |
+| `src/cardsim/web/server.py` | `WebGame` (true deal + the human's `TableTracker`, bot moves, match score, log, `hint`, `chat` with a read-only coach) and `make_server`/`serve`: stdlib HTTP, JSON API `/api/state`, `/api/new`, `/api/act`, `/api/hint`, `/api/chat`. The page is `web/static/index.html` (vanilla JS, no build step). |
 | `src/cardsim/cli.py` | The `cardsim` command. |
 | `configs/` | TOML rule sets (`two_handed_euchre.toml` = house rules, `two_handed_euchre_chellman.toml` = per-trick scoring). |
 | `docs/results_schema.md` | Every manifest field and records column. |
