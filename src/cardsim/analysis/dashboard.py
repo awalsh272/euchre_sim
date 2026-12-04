@@ -400,13 +400,15 @@ def dashboard_data(
 
 
 # --------------------------------------------------------------------- HTML
-def render_html(data: dict[str, Any]) -> str:
+def render_html(data: dict[str, Any], nav: str = "") -> str:
     """Render dashboard data as one self-contained HTML document.
 
     Parameters
     ----------
     data : dict
         Output of :func:`dashboard_data`.
+    nav : str, default ""
+        HTML inserted at the top of the body (the web app's navigation bar).
 
     Returns
     -------
@@ -420,6 +422,7 @@ def render_html(data: dict[str, Any]) -> str:
         .replace("__CSS__", _CSS)
         .replace("__JS__", _JS)
         .replace("__DATA__", payload)
+        .replace("__NAV__", nav)
     )
 
 
@@ -460,6 +463,7 @@ _TEMPLATE = """<!DOCTYPE html>
 <style>__CSS__</style>
 </head>
 <body>
+__NAV__
 <header>
   <h1>Bidding studies</h1>
   <p class="sub" id="generated"></p>

@@ -8,6 +8,7 @@ import pytest
 from cardsim.assistant import ScriptedBackend
 from cardsim.games.euchre import TwoHandedEuchre
 from cardsim.games.euchre.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.tracker import parse_card
 from cardsim.games.euchre.two_handed import Phase
 from cardsim.web.server import WebGame, make_server
 
@@ -115,3 +116,64 @@ def test_http_api(server):
     with pytest.raises(urllib.error.HTTPError) as exc:
         urllib.request.urlopen(req)
     assert exc.value.code == 400
+
+
+def test_practice_setup_deal():
+    g = WebGame(seed=4)
+    real = g.state
+    d0, scores = g.dealer, list(g.scores)
+    setup = {"hand": ["JH", "JD", "AH"], "up": "KH QH TH 9H", "opp_up": ["AS"], "dealer": "bot"}
+    g.new_hand(setup=setup)
+    v = g.view()
+    assert v["practice"] and v["setup"] == setup
+    assert {"JH", "JD", "AH"} <= set(v["your_hand"]) and len(v["your_hand"]) == 4
+    assert [lab.split("/")[0] for lab in v["your_table"]] == ["KH", "QH", "TH", "9H"]
+    assert v["opp_table"][0].split("/")[0] == "AS"
+    assert g.state.dealer == g.bot_seat and g.state.to_act == g.human
+    while g.state.phase != Phase.DONE:
+        g.act(g.view()["legal_moves"][0])
+    assert g.scores == scores and "not scored" in g.log[0]
+    g.new_hand()  # the paused match hand comes back untouched
+    assert g.state is real and not g.practice and g.dealer == d0
+    assert g.log[-1] == "Back to the match."
+
+
+def test_practice_setup_rejects_bad_cards():
+    g = WebGame(seed=4)
+    for bad in (
+        {"hand": ["JH", "JH"]},
+        {"hand": "9C TC JC QC KC"},
+        {"up": ["ZZ"]},
+        {"dealer": "nobody"},
+    ):
+        with pytest.raises(ValueError):
+            g.new_hand(setup=bad)
+    assert not g.practice  # a rejected setup leaves the match alone
+    g.new_hand(setup={"opp_hand": ["JH", "JD", "AH", "KH"], "dealer": "bot"})
+    assert g.state.hands[g.bot_seat] == sum(1 << parse_card(c) for c in ("JH", "JD", "AH", "KH"))
+    g.new_hand(setup={"dealer": "you"})  # the bot bids first, then it is our turn
+    assert g.state.dealer == g.human and g.state.to_act == g.human
+
+
+def test_pages_share_one_app(tmp_path):
+    srv = make_server(WebGame(seed=1, results_dir=str(tmp_path)), port=0)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        for path in ("/", "/setup"):
+            status, page = call(url + path)
+            assert status == 200 and b'class="appnav"' in page and b'id="setupview"' in page
+        status, page = call(url + "/dashboard")
+        assert status == 200 and b"Bidding studies" in page and b'class="appnav"' in page
+        assert b'href="/dashboard" class="active"' in page
+        status, body = call(url + "/api/new", {"setup": "JH"})
+        assert status == 400 and "object" in json.loads(body)["error"]
+        status, body = call(url + "/api/new", {"setup": {"hand": ["JH", "JH"]}})
+        assert status == 400 and "twice" in json.loads(body)["error"]
+        status, body = call(url + "/api/new", {"setup": {"hand": ["JH"], "dealer": "bot"}})
+        state = json.loads(body)["state"]
+        assert state["practice"] and "JH" in state["your_hand"]
+    finally:
+        srv.shutdown()
+        srv.server_close()

@@ -30,7 +30,8 @@ uv run cardsim dashboard                   # rebuild results/dashboard.html from
 ```
 
 Rerun `cardsim dashboard` after each `cardsim study`: it rebuilds a self-contained HTML
-dashboard (no server needed) of every finished run in `results/`.
+dashboard (no server needed) of every finished run in `results/`. The same dashboard is a
+page of the web app (`cardsim play-web`, below), which rebuilds it when a run finishes.
 
 ### Advice for a real hand
 
@@ -73,7 +74,7 @@ use, so you can switch between them. The tools are listed in
 [AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question.
 Smaller local models work, but they handle multi-step tool calls less reliably.
 
-### Play in the browser
+### The web app: play, practise deals, dashboard
 
 ```bash
 uv run cardsim play-web                    # http://127.0.0.1:8765, coach on Claude Haiku
@@ -81,11 +82,20 @@ uv run cardsim play-web --backend none     # no coach (no key needed)
 uv run cardsim play-web --backend openai --model llama3.1   # coach on a local Ollama model
 ```
 
-You play a match to 10 against the heuristic bot. **Hint** runs the same analysis as
-`cardsim advise` on your view of the table and highlights the best move. The **Coach**
-panel chats with the assistant, which reads the live hand and can run the analysis and
-look up study results; it cannot see hidden cards or change the game. The server runs
-locally, and any model key stays in the server process.
+One local app with three pages:
+
+- **Play:** a match to 10 against the heuristic bot. **Hint** runs the same analysis as
+  `cardsim advise` on your view of the table and highlights the best move. The **Coach**
+  panel chats with the assistant, which reads the live hand and can run the analysis and
+  look up study results; it cannot see hidden cards or change the game.
+- **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
+  cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
+  face-down card, is dealt at random. The practice hand is played on the Play page with
+  the hint and coach; it is not scored. **Same setup again** redeals it with new random
+  cards, and **Back to the match** resumes the match hand you left.
+- **Dashboard:** the study dashboard for `results/`.
+
+The server runs locally, and any model key stays in the server process.
 
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).

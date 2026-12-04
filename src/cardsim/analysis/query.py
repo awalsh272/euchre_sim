@@ -61,11 +61,13 @@ def list_runs(results_dir: str | Path = DEFAULT_RESULTS) -> pd.DataFrame:
     Returns
     -------
     pandas.DataFrame
-        One row per run with its main manifest fields.
+        One row per run with its main manifest fields. A manifest without a
+        ``run_id`` (e.g. a scripted analysis run) takes its folder name.
     """
     rows = []
     for path in sorted(Path(results_dir).glob("*/manifest.json")):
         m = json.loads(path.read_text())
+        m["run_id"] = m.get("run_id") or path.parent.name
         rows.append(
             {
                 k: m.get(k)

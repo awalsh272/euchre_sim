@@ -39,6 +39,14 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   out of fold (+0.056 with the linear suit rule). `call_threshold = 6.0` is still right
   for the current agent.
 
+- `feature/web-app`: `cardsim play-web` is one app with three pages: Play (game, hint,
+  coach), Set up a deal (click cards into your hand, both face-up rows and optionally the
+  bot's hand; practice hands are unscored and pause the match hand) and Dashboard (served
+  from `results/`, rebuilt when a run finishes). The coach's replies render markdown, and
+  its prompt now states the bower order and avoids jargon about the analysis bias (live
+  suite passes). `list_runs` names a manifest without `run_id` after its folder; before
+  this, a scripted run such as `playouts_6k_w100` made `cardsim dashboard` fail.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -62,14 +70,17 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Coach
 
-- An `--effort` flag; let the coach report `pass_mode=omniscient` advice alongside the
-  default.
-- Known model slips at low effort: occasional rules misstatements (e.g. calling the trump
-  ace the top trump) and speaking as the player ("I lead").
+- An `--effort` flag for `play-web` and `assistant`; let the coach report
+  `pass_mode=omniscient` advice alongside the default.
+- Known model slips at low effort: speaking as the player and rules misstatements. The
+  prompt now covers the bower order and plain wording for the analysis bias; watch for
+  others.
 
-### Browser game
+### Web app
 
-- A PIMC solver bot as the opponent, an auto-hint toggle, match history.
+- A stronger opponent: a PIMC play bot (being built for the playout study) as an option.
+- Show the pooled 10k results and the player guides (point count, chart) on the dashboard.
+- An auto-hint toggle, match history, saved practice setups.
 
 ### Later phases
 
