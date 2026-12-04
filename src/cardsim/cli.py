@@ -10,6 +10,7 @@ list-runs     List stored study runs.
 dashboard     Write a self-contained HTML dashboard of every stored study.
 table         Track a real hand from your seat in a JSON file (new, bid, play, reveal, show).
 advise        Analyze your current decision in a tracked hand.
+assistant     Chat with the LLM coach about a tracked hand (needs ``--extra agent``).
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -30,6 +31,9 @@ from cardsim.analysis.advice import advise, options_table
 from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
+from cardsim.assistant.agent import Assistant
+from cardsim.assistant.backends import BACKENDS, make_backend
+from cardsim.assistant.tools import TableSession
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
@@ -359,6 +363,59 @@ def cmd_advise(args: argparse.Namespace) -> None:
     _emit(a, args.json, text)
 
 
+def _show_tool(name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
+    shown = ", ".join(f"{k}={v}" for k, v in args.items())
+    status = f"error: {result['error']}" if "error" in result else "ok"
+    print(f"  [{name}({shown}) -> {status}]", file=sys.stderr)
+
+
+def cmd_assistant(args: argparse.Namespace) -> None:
+    """Run ``assistant``: a chat loop (or one-shot ``--ask``) with the LLM coach.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    session = TableSession.from_file(args.table, game=_game(args.config), samples=args.samples,
+                                     pass_mode=args.pass_mode,
+                                     results_dir=args.results_dir)  # fmt: skip
+    try:
+        backend = make_backend(args.backend, model=args.model, base_url=args.base_url)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
+    bot = Assistant(session, backend, on_tool=None if args.quiet else _show_tool)
+    if args.ask:
+        for q in args.ask:
+            print(bot.ask(q))
+        return
+    where = "tracking " + args.table if session.tracker else f"no hand yet ({args.table})"
+    print(f"euchre coach ({backend.name}: {getattr(backend, 'model', '')}), {where}.")
+    print("Type a question or what happened. /table shows the hand, /reset clears the chat, "
+          "/quit exits.")  # fmt: skip
+    while True:
+        try:
+            line = input("you> ").strip()
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        if not line:
+            continue
+        if line in ("/quit", "/exit"):
+            return
+        if line == "/reset":
+            bot.reset()
+            print("(conversation cleared)")
+            continue
+        if line == "/table":
+            print(_table_text(session.tracker) if session.tracker else "(no hand)")
+            continue
+        try:
+            print(f"coach> {bot.ask(line)}")
+        except Exception as exc:  # network/auth errors: report and keep the session
+            print(f"(model call failed: {type(exc).__name__}: {exc})", file=sys.stderr)
+
+
 # ----------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser.
@@ -450,6 +507,21 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
     sp.add_argument("--seed", type=int, default=0)
     sp.set_defaults(func=cmd_advise)
+
+    sp = sub.add_parser("assistant", help="chat with the LLM coach about a tracked hand")
+    sp.add_argument("--config", help="TOML rules file for a new hand (default: standard)")
+    sp.add_argument("--table", default="table.json", help="tracked-hand file")
+    sp.add_argument("--backend", choices=BACKENDS, default="anthropic",
+                    help="anthropic (Claude, default Haiku) or openai (any compatible "
+                    "endpoint, e.g. a local Ollama)")  # fmt: skip
+    sp.add_argument("--model", help="model id (default: claude-haiku-5-5 / $OPENAI_MODEL)")
+    sp.add_argument("--base-url", help="openai: endpoint (default $OPENAI_BASE_URL or Ollama)")
+    sp.add_argument("--samples", type=int, default=200, help="worlds per advice call")
+    sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
+    sp.add_argument("--results-dir", default="results", help="study results for stats")
+    sp.add_argument("--ask", action="append", help="ask one question and exit (repeatable)")
+    sp.add_argument("--quiet", action="store_true", help="hide tool-call progress")
+    sp.set_defaults(func=cmd_assistant)
     return p
 
 
