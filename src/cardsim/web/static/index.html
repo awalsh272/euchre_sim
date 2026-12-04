@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two-handed euchre</title>
+<style>
+  :root {
+    --felt: #1f5c45; --felt-dark: #174634; --ink: #1d232a; --muted: #6b7480;
+    --panel: #ffffff; --bg: #eef1f4; --line: #d9dee4; --accent: #2b6cb0;
+    --good: #2f855a; --bad: #c53030; --red-suit: #c0392b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
+         color: var(--ink); background: var(--bg); }
+  header { display: flex; align-items: center; gap: 24px; padding: 10px 20px;
+           background: var(--panel); border-bottom: 1px solid var(--line); }
+  header h1 { font-size: 17px; margin: 0; font-weight: 650; }
+  .score { font-variant-numeric: tabular-nums; font-weight: 600; }
+  .meta { color: var(--muted); }
+  .wrap { display: grid; grid-template-columns: minmax(560px, 1fr) 380px; gap: 16px;
+          padding: 16px 20px; max-width: 1280px; margin: 0 auto; }
+  @media (max-width: 1000px) { .wrap { grid-template-columns: 1fr; } }
+  .board { background: radial-gradient(ellipse at center, var(--felt) 0%, var(--felt-dark) 100%);
+           border-radius: 14px; padding: 18px; color: #f1f5f2; min-height: 620px;
+           display: flex; flex-direction: column; gap: 14px; }
+  .row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .label { font-size: 12px; text-transform: uppercase; letter-spacing: .06em;
+           color: #cfe3d8; min-width: 92px; }
+  .card { width: 54px; height: 76px; border-radius: 7px; background: #fff; color: var(--ink);
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          font-weight: 700; font-size: 19px; box-shadow: 0 1px 3px rgba(0,0,0,.35);
+          position: relative; user-select: none; border: 2px solid transparent; }
+  .card .s { font-size: 22px; line-height: 1; }
+  .card.red { color: var(--red-suit); }
+  .card.back { background: repeating-linear-gradient(45deg, #2c5282, #2c5282 5px, #2a4a7a 5px, #2a4a7a 10px);
+               border: 2px solid #fff; }
+  .card.empty { background: transparent; border: 2px dashed rgba(255,255,255,.3); box-shadow: none; }
+  .card.legal { cursor: pointer; border-color: #f6e05e; transform: translateY(-3px); }
+  .card.legal:hover { transform: translateY(-7px); }
+  .card.best { box-shadow: 0 0 0 3px #68d391, 0 1px 3px rgba(0,0,0,.35); }
+  .stack { display: flex; flex-direction: column; align-items: center; gap: 3px; }
+  .under { font-size: 11px; color: #cfe3d8; height: 14px; }
+  .trick { min-height: 110px; display: flex; align-items: center; justify-content: center; gap: 40px;
+           background: rgba(0,0,0,.12); border-radius: 12px; padding: 10px; }
+  .trick .who { font-size: 12px; color: #cfe3d8; text-align: center; margin-top: 4px; }
+  .lasttrick { font-size: 12px; color: #cfe3d8; text-align: center; }
+  .bids button, .btn { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
+           background: #fff; color: var(--ink); cursor: pointer; }
+  .bids button:hover, .btn:hover { border-color: var(--accent); }
+  .bids button.best { border: 2px solid #68d391; }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn:disabled { opacity: .5; cursor: default; }
+  .status { font-size: 15px; font-weight: 600; min-height: 22px; }
+  .side { display: flex; flex-direction: column; gap: 14px; }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; }
+  .panel h2 { font-size: 13px; margin: 0 0 8px; text-transform: uppercase; letter-spacing: .05em;
+              color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+  table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 13px; }
+  th, td { padding: 4px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+  th:first-child, td:first-child { text-align: left; }
+  th { font-weight: 600; color: var(--muted); font-size: 12px; }
+  tr.top td { font-weight: 700; background: #f0fff4; }
+  .bar { display: inline-block; height: 7px; background: var(--good); border-radius: 3px; vertical-align: middle; }
+  .note { color: var(--muted); font-size: 12px; margin-top: 6px; }
+  .chatlog { height: 230px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+             font-size: 13px; margin-bottom: 8px; }
+  .msg { padding: 6px 9px; border-radius: 9px; max-width: 92%; white-space: pre-wrap; }
+  .msg.you { align-self: flex-end; background: #ebf4ff; }
+  .msg.coach { align-self: flex-start; background: #f4f5f7; }
+  .msg.sys { align-self: center; color: var(--muted); font-size: 12px; }
+  .chatform { display: flex; gap: 6px; }
+  .chatform input { flex: 1; font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); }
+  .log { max-height: 180px; overflow-y: auto; font-size: 12.5px; color: #39414a; }
+  .log div { padding: 1px 0; }
+  .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line);
+          border-top-color: var(--accent); border-radius: 50%; animation: r .8s linear infinite; vertical-align: middle; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  .err { color: var(--bad); font-size: 12.5px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Two-handed euchre</h1>
+  <span class="score" id="score"></span>
+  <span class="meta" id="meta"></span>
+  <span style="flex:1"></span>
+  <button class="btn" id="newmatch">New match</button>
+</header>
+<div class="wrap">
+  <section class="board">
+    <div class="row"><span class="label">Bot hand</span><div class="row" id="opphand"></div></div>
+    <div class="row"><span class="label">Bot table</span><div class="row" id="opptable"></div></div>
+    <div class="trick" id="trick"></div>
+    <div class="lasttrick" id="lasttrick"></div>
+    <div class="row"><span class="label">Your table</span><div class="row" id="mytable"></div></div>
+    <div class="row"><span class="label">Your hand</span><div class="row" id="myhand"></div></div>
+    <div class="status" id="status"></div>
+    <div class="row bids" id="actions"></div>
+    <div class="err" id="err"></div>
+  </section>
+  <aside class="side">
+    <div class="panel">
+      <h2>Hint <span>
+        <select id="samples" title="worlds sampled">
+          <option value="100">100 worlds</option><option value="200" selected>200 worlds</option>
+          <option value="500">500 worlds</option>
+        </select>
+        <button class="btn primary" id="hintbtn">Hint</button></span></h2>
+      <div id="hint"><div class="note">Ask for a hint on your turn: every option's expected points and odds, from your view of the table.</div></div>
+    </div>
+    <div class="panel">
+      <h2>Coach</h2>
+      <div class="chatlog" id="chatlog"></div>
+      <form class="chatform" id="chatform">
+        <input id="chatin" placeholder="Ask the coach, e.g. why hearts?" autocomplete="off">
+        <button class="btn" id="chatbtn">Send</button>
+      </form>
+    </div>
+    <div class="panel"><h2>Log</h2><div class="log" id="log"></div></div>
+  </aside>
+</div>
+<script>
+const SUITS = {C: "♣", D: "♦", H: "♥", S: "♠"};
+const SUIT_OF = {clubs: "C", diamonds: "D", hearts: "H", spades: "S"};
+let S = null, busy = false, bestMove = null;
+
+const $ = id => document.getElementById(id);
+
+async function api(path, body) {
+  const opts = body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"},
+                                          body: JSON.stringify(body)};
+  const r = await fetch(path, opts);
+  const data = await r.json();
+  if (!r.ok) throw new Error(data.error || r.statusText);
+  return data;
+}
+
+function cardEl(name, opts = {}) {
+  const d = document.createElement("div");
+  if (!name || name === "--") { d.className = "card empty"; return d; }
+  if (name === "back") { d.className = "card back"; return d; }
+  const rank = name[0] === "T" ? "10" : name[0], suit = name[1];
+  d.className = "card" + (suit === "H" || suit === "D" ? " red" : "");
+  d.innerHTML = `<span>${rank}</span><span class="s">${SUITS[suit]}</span>`;
+  if (opts.legal) {
+    d.classList.add("legal");
+    d.title = "play " + name;
+    d.onclick = () => act(name);
+  }
+  if (opts.best) d.classList.add("best");
+  return d;
+}
+
+function stacks(el, labels, mine) {
+  el.innerHTML = "";
+  labels.forEach((lab, i) => {
+    const [top, under] = lab.split("/");
+    const legal = mine && S.legal_moves.includes(top);
+    const st = document.createElement("div");
+    st.className = "stack";
+    st.appendChild(cardEl(top, {legal, best: legal && top === bestMove}));
+    const u = document.createElement("div");
+    u.className = "under";
+    u.textContent = under ? "+ face-down" : (top === "--" ? "" : "");
+    st.appendChild(u);
+    el.appendChild(st);
+  });
+}
+
+function render() {
+  const s = S;
+  $("score").textContent = `You ${s.scores.you} – Bot ${s.scores.bot}  (to ${s.target})`;
+  const trump = s.trump ? `${s.trump} ${SUITS[SUIT_OF[s.trump]]}` : "–";
+  const caller = s.caller === null ? "–" : (s.caller === s.you ? "you" : "bot");
+  $("meta").textContent = `Hand ${s.hand_no} · dealer: ${s.dealer === s.you ? "you" : "bot"} · trump: ${trump} · caller: ${caller} · tricks you ${s.tricks_won.you}, bot ${s.tricks_won.opp}`;
+  $("opphand").innerHTML = "";
+  for (let i = 0; i < s.opp_hand_size; i++) $("opphand").appendChild(cardEl("back"));
+  stacks($("opptable"), s.opp_table, false);
+  stacks($("mytable"), s.your_table, true);
+  $("myhand").innerHTML = "";
+  s.your_hand.forEach(c => {
+    const legal = s.legal_moves.includes(c);
+    $("myhand").appendChild(cardEl(c, {legal, best: legal && c === bestMove}));
+  });
+  const t = $("trick");
+  t.innerHTML = "";
+  if (s.trick.length) {
+    const leader = s.leader === s.you ? "you" : "bot";
+    s.trick.forEach((c, i) => {
+      const w = document.createElement("div");
+      w.appendChild(cardEl(c));
+      const lab = document.createElement("div");
+      lab.className = "who";
+      lab.textContent = i === 0 ? `${leader} led` : (leader === "you" ? "bot" : "you");
+      w.appendChild(lab);
+      t.appendChild(w);
+    });
+  } else {
+    t.innerHTML = '<span style="color:#cfe3d8">' + (s.phase === "play" ? "lead a card" : "") + "</span>";
+  }
+  const lt = s.last_trick;
+  $("lasttrick").textContent = lt ? `Last trick: ${lt.cards.map(c => c.who + " " + c.card).join(", ")} → ${lt.winner} won` : "";
+  let status = "";
+  const acts = $("actions");
+  acts.innerHTML = "";
+  if (s.phase === "done") {
+    status = s.match_over ? s.log[s.log.length - 1] : s.log[s.log.length - 1];
+    const b = document.createElement("button");
+    b.className = "btn primary";
+    b.textContent = s.match_over ? "New match" : "Next hand";
+    b.onclick = () => newHand(s.match_over);
+    acts.appendChild(b);
+  } else if (s.to_act === "you") {
+    if (s.phase.startsWith("bid")) {
+      status = s.phase === "bid_dealer" ? "The bot passed. You're the dealer: you must call a suit." : "Your bid: call a suit or pass.";
+      s.legal_moves.forEach(m => {
+        const b = document.createElement("button");
+        b.textContent = m === "pass" ? "Pass" : `${m} ${SUITS[SUIT_OF[m]]}`;
+        if (m === bestMove) b.className = "best";
+        b.onclick = () => act(m);
+        acts.appendChild(b);
+      });
+    } else {
+      status = s.trick.length ? "Your turn: follow suit if you can." : "Your lead.";
+    }
+  } else {
+    status = "Bot to act…";
+  }
+  $("status").textContent = status;
+  $("log").innerHTML = s.log.map(l => `<div>${l}</div>`).join("");
+  $("log").scrollTop = 1e6;
+  $("hintbtn").disabled = busy || s.to_act !== "you";
+  $("chatbtn").disabled = busy || !s.coach;
+  $("chatin").disabled = !s.coach;
+  $("chatin").placeholder = s.coach ? "Ask the coach, e.g. why hearts?" : "Coach off: start play-web with --backend";
+}
+
+function setErr(msg) { $("err").textContent = msg || ""; }
+
+async function refresh() { S = await api("/api/state"); render(); }
+
+async function act(move) {
+  if (busy) return;
+  busy = true; setErr("");
+  try { S = (await api("/api/act", {move})).state; bestMove = null; clearHint(); }
+  catch (e) { setErr(e.message); }
+  busy = false; render();
+}
+
+async function newHand(reset) {
+  busy = true; setErr("");
+  try { S = (await api("/api/new", {reset})).state; bestMove = null; clearHint(); }
+  catch (e) { setErr(e.message); }
+  busy = false; render();
+}
+
+function clearHint() {
+  $("hint").innerHTML = '<div class="note">Ask for a hint on your turn: every option\'s expected points and odds, from your view of the table.</div>';
+}
+
+function pct(x) { return Math.round(100 * x) + "%"; }
+
+async function hint() {
+  busy = true; render();
+  $("hint").innerHTML = '<span class="spin"></span> analysing…';
+  try {
+    const a = (await api("/api/hint", {samples: +$("samples").value})).advice;
+    bestMove = a.best;
+    const maxEv = Math.max(...a.ranked.map(n => Math.abs(a.options[n].ev)), 0.01);
+    let h = `<table><tr><th>${a.decision === "bid" ? "bid" : "card"}</th><th>EV</th><th></th><th>P(make)</th><th>P(euchred)</th></tr>`;
+    a.ranked.forEach((n, i) => {
+      const o = a.options[n];
+      const w = Math.round(46 * Math.max(o.ev, 0) / maxEv);
+      h += `<tr class="${i === 0 ? "top" : ""}"><td>${n}</td><td>${o.ev.toFixed(2)} <span class="note">±${o.ev_se.toFixed(2)}</span></td>` +
+           `<td style="text-align:left"><span class="bar" style="width:${w}px"></span></td><td>${pct(o.p_make)}</td><td>${pct(o.p_euchred)}</td></tr>`;
+    });
+    h += "</table>";
+    const close = a.margin_in_se !== null && a.margin_in_se < 2;
+    h += `<div class="note">Best: <b>${a.best}</b>${close ? " (close call)" : ""} · ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}.</div>`;
+    $("hint").innerHTML = h;
+  } catch (e) { $("hint").innerHTML = `<div class="err">${e.message}</div>`; }
+  busy = false; render();
+}
+
+function addMsg(cls, text) {
+  const d = document.createElement("div");
+  d.className = "msg " + cls; d.textContent = text;
+  $("chatlog").appendChild(d); $("chatlog").scrollTop = 1e6;
+  return d;
+}
+
+async function chat(ev) {
+  ev.preventDefault();
+  const text = $("chatin").value.trim();
+  if (!text || busy) return;
+  $("chatin").value = "";
+  addMsg("you", text);
+  const wait = addMsg("sys", "thinking…");
+  busy = true; render();
+  try {
+    const r = await api("/api/chat", {message: text});
+    wait.remove();
+    if (r.tools.length) addMsg("sys", "used: " + r.tools.map(t => t.name).join(", "));
+    addMsg("coach", r.reply);
+  } catch (e) { wait.remove(); addMsg("sys", "coach error: " + e.message); }
+  busy = false; render();
+}
+
+$("hintbtn").onclick = hint;
+$("newmatch").onclick = () => { if (confirm("Start a new match? Scores reset.")) newHand(true); };
+$("chatform").onsubmit = chat;
+refresh().catch(e => setErr(e.message));
+</script>
+</body>
+</html>

@@ -73,6 +73,20 @@ use, so you can switch between them. The tools are listed in
 [AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question.
 Smaller local models work, but they handle multi-step tool calls less reliably.
 
+### Play in the browser
+
+```bash
+uv run cardsim play-web                    # http://127.0.0.1:8765, coach on Claude Haiku
+uv run cardsim play-web --backend none     # no coach (no key needed)
+uv run cardsim play-web --backend openai --model llama3.1   # coach on a local Ollama model
+```
+
+You play a match to 10 against the heuristic bot. **Hint** runs the same analysis as
+`cardsim advise` on your view of the table and highlights the best move. The **Coach**
+panel chats with the assistant, which reads the live hand and can run the analysis and
+look up study results; it cannot see hidden cards or change the game. The server runs
+locally, and any model key stays in the server process.
+
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).
 
@@ -220,6 +234,7 @@ src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solv
 src/cardsim/solvers/     generic minimax and PIMC
 src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
 src/cardsim/assistant/   LLM coach: tools, chat backends, agent loop
+src/cardsim/web/         browser game: server.py (WebGame + JSON API), static/index.html
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```
