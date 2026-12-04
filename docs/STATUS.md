@@ -79,12 +79,15 @@ Released **0.3.0** (tag `v0.3.0`): the web app, ready to host for friends
   `COACH_ENABLED` switch, "N questions left today" in the page. `Dockerfile` +
   `fly.toml` + [docs/deploy.md](deploy.md); the image has not been built yet (no Docker
   on the dev machine). Plain `play-web` is unchanged for local development.
+
+Since 0.3.0 on `develop`:
+
 - `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
   tested against a brute force) is an expectiminimax solver that keeps both hands known
   but draws face-down cards at random when they are revealed. Measured in
   [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
   bid's uncertainty is the face-down layout, so stratifying over the 495 opponent hands
-  gains only about 1.25× (dropped). With 6–8 tricks left, today's double-dummy PIMC picks a
+  gains only about 1.25× (dropped). With 6–9 tricks left, today's double-dummy PIMC picks a
   different card in 4–14% of decisions, costing about 0.002–0.006 points each, with no
   bias in reported values. The exact solve costs 6–8× more per extra trick, out of reach
   at the bid. Cheaper variants (`chance_depth`, `chance_samples`) don't beat today's
