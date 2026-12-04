@@ -7,9 +7,12 @@ log. :func:`serve` exposes it over a small JSON API and serves the single-page U
 ====================  ======  ==============================================
 path                  method  body / result
 ====================  ======  ==============================================
-``/``                 GET     the page
+``/``, ``/setup``     GET     the game page (play, or set up a practice deal)
+``/dashboard``        GET     the study dashboard, built from ``results_dir``
 ``/api/state``        GET     :meth:`WebGame.view`
-``/api/new``          POST    start the next hand (``{"reset": true}``: new match)
+``/api/new``          POST    start the next hand (``{"reset": true}``: new match;
+                              ``{"setup": {...}}``: a practice deal, see
+                              :meth:`WebGame.new_hand`)
 ``/api/act``          POST    ``{"move": "pass" | "hearts" | "JH" ...}``
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
 ``/api/chat``         POST    ``{"message": text}`` -> ``{"reply", "tools"}``
@@ -20,24 +23,33 @@ The model key, if any, stays in the server process; the page never sees it.
 
 from __future__ import annotations
 
+import html
 import json
 import threading
 from collections.abc import Callable
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from cardsim.analysis.advice import advise
+from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import Backend
 from cardsim.assistant.tools import TableSession
 from cardsim.games.euchre.agents import HeuristicAgent
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.tracker import TableTracker, parse_bid, parse_card
-from cardsim.games.euchre.two_handed import CALL_BASE, PASS, Phase, TwoHandedEuchre
+from cardsim.games.euchre.two_handed import (
+    CALL_BASE,
+    PASS,
+    Phase,
+    TwoHandedEuchre,
+    TwoHandedState,
+)
 
 __all__ = ["WebGame", "make_server", "serve"]
 
@@ -88,6 +100,7 @@ class WebGame:
         self.samples = samples
         self.lock = threading.Lock()
         self.backend_factory = backend_factory
+        self.results_dir = results_dir
         self.session = TableSession(game=self.game, samples=samples, read_only=True,
                                     results_dir=results_dir)  # fmt: skip
         self.assistant: Assistant | None = None
@@ -95,6 +108,9 @@ class WebGame:
         self.scores = [0.0, 0.0]
         self.hand_no = 0
         self.dealer = int(self.rng.integers(2))
+        self.practice = False
+        self.setup: dict[str, Any] | None = None
+        self._paused: dict[str, Any] | None = None
         self.new_hand()
 
     # ------------------------------------------------------------------ hands
@@ -103,21 +119,46 @@ class WebGame:
         """bool: Whether a seat has reached the target score."""
         return max(self.scores) >= self.game.config.target_score
 
-    def new_hand(self, reset: bool = False) -> None:
+    def new_hand(self, reset: bool = False, setup: dict[str, Any] | None = None) -> None:
         """Deal the next hand (the deal alternates); ``reset`` starts a new match.
 
         Parameters
         ----------
         reset : bool, default False
             Zero the scores first.
+        setup : dict, optional
+            A practice deal instead of the next match hand. Keys, all optional:
+            ``hand`` (your hand), ``up`` (your face-up cards, stack order), ``opp_up``
+            (the bot's face-up cards), ``opp_hand`` (the bot's hand), each a list of up to
+            4 card names or a space-separated string; ``dealer`` is ``"you"`` or
+            ``"bot"`` (default: the current dealer). Cards not given, and every
+            face-down card, are dealt at random. A practice hand does not change the
+            match score or the dealer rotation. Starting one in the middle of a match
+            hand pauses that hand; the next call without ``setup`` resumes it.
+
+        Raises
+        ------
+        ValueError
+            If the setup names an unknown or repeated card, or more than 4 in a group.
         """
-        if reset or self.match_over:
-            self.scores = [0.0, 0.0]
-            self.hand_no = 0
-        if self.hand_no > 0:
-            self.dealer = 1 - self.dealer
-        self.hand_no += 1
-        self.state = self.game.new_state(self.rng, dealer=self.dealer)
+        if setup is not None:
+            state = self._deal_setup(setup)  # validate before touching the match
+            if not self.practice:
+                self._paused = self._snapshot()
+            self.state, self.setup, self.practice = state, setup, True
+        else:
+            paused, self._paused = self._paused, None
+            was_practice, self.practice = self.practice, False
+            if was_practice and paused and not reset and paused["state"].phase != Phase.DONE:
+                self._restore(paused)
+                return
+            if reset or self.match_over:
+                self.scores = [0.0, 0.0]
+                self.hand_no = 0
+            if self.hand_no > 0:
+                self.dealer = 1 - self.dealer
+            self.hand_no += 1
+            self.state = self.game.new_state(self.rng, dealer=self.dealer)
         s, h, o = self.state, self.human, self.bot_seat
         hand = [EUCHRE_SPEC.name(c) for c in range(24) if s.hands[h] >> c & 1]
         self.tracker = TableTracker.new(
@@ -130,10 +171,57 @@ class WebGame:
         if self.assistant is not None:
             self.assistant.reset()
         dealer = "you" if s.dealer == h else "the bot"
-        self.log: list[str] = [f"Hand {self.hand_no}: {dealer} dealt."]
+        what = "Practice deal (not scored)" if self.practice else f"Hand {self.hand_no}"
+        self.log: list[str] = [f"{what}: {dealer} dealt."]
         self.last_trick: dict[str, Any] | None = None
         self.result: dict[str, Any] | None = None
         self._advance()
+
+    def _snapshot(self) -> dict[str, Any]:
+        return {"state": self.state, "tracker": self.tracker, "log": self.log,
+                "last_trick": self.last_trick, "result": self.result}  # fmt: skip
+
+    def _restore(self, snap: dict[str, Any]) -> None:
+        self.state, self.tracker = snap["state"], snap["tracker"]
+        self.log = [*snap["log"], "Back to the match."]
+        self.last_trick, self.result = snap["last_trick"], snap["result"]
+        self.session.tracker = self.tracker
+        if self.assistant is not None:
+            self.assistant.reset()
+
+    def _deal_setup(self, setup: dict[str, Any]) -> TwoHandedState:
+        """Build a bidding state from a practice setup, dealing the rest at random."""
+        h, o = self.human, self.bot_seat
+        groups: dict[str, list[int]] = {}
+        for key in ("hand", "up", "opp_up", "opp_hand"):
+            raw = setup.get(key) or []
+            names = raw.split() if isinstance(raw, str) else list(raw)
+            if len(names) > 4:
+                raise ValueError(f"{key}: at most 4 cards")
+            groups[key] = [parse_card(str(c)) for c in names]
+        given = [c for g in groups.values() for c in g]
+        if len(set(given)) != len(given):
+            dup = sorted({EUCHRE_SPEC.name(c) for c in given if given.count(c) > 1})
+            raise ValueError(f"card used twice: {' '.join(dup)}")
+        rest = [c for c in range(EUCHRE_SPEC.size) if c not in given]
+        rest = [int(c) for c in self.rng.permutation(rest)]
+
+        def fill(cards: list[int]) -> list[int]:
+            out = list(cards)
+            while len(out) < 4:
+                out.append(rest.pop())
+            return out
+
+        hands, ups = [[], []], [[], []]
+        hands[h], ups[h] = fill(groups["hand"]), fill(groups["up"])
+        ups[o], hands[o] = fill(groups["opp_up"]), fill(groups["opp_hand"])
+        downs = [[], []]
+        downs[h], downs[o] = fill([]), fill([])
+        who = setup.get("dealer")
+        if who not in (None, "", "you", "bot"):
+            raise ValueError("dealer must be 'you' or 'bot'")
+        dealer = self.dealer if not who else (h if who == "you" else o)
+        return self.game.state_from_cards(dealer, tuple(hands), tuple(ups), tuple(downs))
 
     def _who(self, seat: int) -> str:
         return "You" if seat == self.human else "Bot"
@@ -166,8 +254,9 @@ class WebGame:
             self.tracker.reveal(q, i, EUCHRE_SPEC.name(self.state.up[q][i]))
         if self.state.phase == Phase.DONE:
             pts = self.game.returns(self.state)
-            for p in (0, 1):
-                self.scores[p] += pts[p]
+            if not self.practice:
+                for p in (0, 1):
+                    self.scores[p] += pts[p]
             caller = self.state.caller
             tricks = self.state.tricks_won[caller]
             outcome = "made it" if pts[caller] > 0 else "were euchred"
@@ -179,7 +268,7 @@ class WebGame:
             self.result = {"points": {"you": pts[self.human], "bot": pts[self.bot_seat]},
                            "caller": "you" if caller == self.human else "bot",
                            "caller_tricks": tricks}  # fmt: skip
-            if self.match_over:
+            if self.match_over and not self.practice:
                 winner = "You win" if self.scores[self.human] > self.scores[self.bot_seat] else (
                     "The bot wins")  # fmt: skip
                 self.log.append(f"{winner} the match.")
@@ -218,8 +307,9 @@ class WebGame:
         -------
         dict
             :meth:`TableTracker.summary` fields plus ``scores``, ``target``,
-            ``hand_no``, ``log``, ``last_trick``, ``result``, ``match_over`` and
-            ``coach`` (whether a chat backend is configured).
+            ``hand_no``, ``log``, ``last_trick``, ``result``, ``match_over``,
+            ``coach`` (whether a chat backend is configured), ``practice`` (this hand
+            is a practice deal) and ``setup`` (the last practice setup, or ``None``).
         """
         v = self.tracker.summary()
         v.update(
@@ -232,6 +322,8 @@ class WebGame:
             match_over=self.match_over,
             coach=self.backend_factory is not None,
             coach_error=self.assistant_error,
+            practice=self.practice,
+            setup=self.setup,
         )
         return v
 
@@ -266,8 +358,49 @@ class WebGame:
 
 
 # --------------------------------------------------------------------- HTTP
+NAV = """<nav class="appnav">
+<style>
+.appnav { display: flex; gap: 4px; align-items: center; padding: 6px 20px; background: #1d232a;
+  font: 14px system-ui, -apple-system, "Segoe UI", sans-serif; }
+.appnav b { color: #fff; margin-right: 14px; font-weight: 650; }
+.appnav a { color: #cbd5e0; text-decoration: none; padding: 5px 11px; border-radius: 7px; }
+.appnav a:hover { color: #fff; background: rgba(255,255,255,.08); }
+.appnav a.active { color: #fff; background: rgba(255,255,255,.16); }
+</style>
+<b>cardsim</b>
+<a href="/" data-spa>Play</a>
+<a href="/setup" data-spa>Set up a deal</a>
+<a href="/dashboard">Dashboard</a>
+</nav>"""
+
+
 def _page() -> bytes:
-    return resources.files("cardsim.web").joinpath("static/index.html").read_bytes()
+    page = resources.files("cardsim.web").joinpath("static/index.html").read_text("utf-8")
+    return page.replace("<!--NAV-->", NAV).encode()
+
+
+class _Dashboard:
+    """The dashboard page, rebuilt only when the set of finished runs changes."""
+
+    def __init__(self, results_dir: str) -> None:
+        self.results_dir = Path(results_dir)
+        self.key: tuple | None = None
+        self.html = b""
+        self.lock = threading.Lock()
+
+    def _key(self) -> tuple:
+        files = sorted(self.results_dir.glob("*/manifest.json"))
+        return tuple((str(f), f.stat().st_mtime_ns) for f in files)
+
+    def page(self) -> bytes:
+        with self.lock:
+            key = self._key()
+            if key != self.key:
+                nav = NAV.replace('href="/dashboard"', 'href="/dashboard" class="active"')
+                nav = nav.replace(" data-spa", "")  # plain links: this page has no router
+                data = dashboard_data(self.results_dir)
+                self.html, self.key = render_html(data, nav=nav).encode(), key
+            return self.html
 
 
 def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> ThreadingHTTPServer:
@@ -287,6 +420,7 @@ def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> Thr
     http.server.ThreadingHTTPServer
         Server; call ``serve_forever()``.
     """
+    dashboard = _Dashboard(game.results_dir)
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args: Any) -> None:  # keep the console quiet
@@ -304,8 +438,16 @@ def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> Thr
             self._send(status, json.dumps(data, default=str).encode(), "application/json")
 
         def do_GET(self) -> None:
-            if self.path in ("/", "/index.html"):
+            path = self.path.split("?")[0]
+            if path in ("/", "/index.html", "/setup"):
                 self._send(200, _page(), "text/html; charset=utf-8")
+            elif path == "/dashboard":
+                try:
+                    self._send(200, dashboard.page(), "text/html; charset=utf-8")
+                except Exception as exc:  # a bad run must not take the game down
+                    msg = f"<p>Could not build the dashboard: {html.escape(str(exc))}</p>"
+                    self._send(500, (NAV.replace(" data-spa", "") + msg).encode(),
+                               "text/html; charset=utf-8")  # fmt: skip
             elif self.path == "/api/state":
                 with game.lock:
                     self._json(game.view())
@@ -324,7 +466,10 @@ def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> Thr
             try:
                 with game.lock:
                     if self.path == "/api/new":
-                        game.new_hand(reset=bool(body.get("reset")))
+                        setup = body.get("setup")
+                        if setup is not None and not isinstance(setup, dict):
+                            raise ValueError("setup must be an object")
+                        game.new_hand(reset=bool(body.get("reset")), setup=setup)
                         out: dict[str, Any] = {"state": game.view()}
                     elif self.path == "/api/act":
                         game.act(str(body.get("move", "")))

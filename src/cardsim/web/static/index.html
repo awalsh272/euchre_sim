@@ -77,13 +77,33 @@
           border-top-color: var(--accent); border-radius: 50%; animation: r .8s linear infinite; vertical-align: middle; }
   @keyframes r { to { transform: rotate(360deg); } }
   .err { color: var(--bad); font-size: 12.5px; }
+  .practice { background: #fefcbf; color: #744210; border-radius: 6px; padding: 2px 8px; font-size: 12px; font-weight: 600; }
+  .setuppage { max-width: 720px; margin: 20px auto; }
+  .setuppage h2 { font-size: 18px; margin: 0 0 4px; }
+  .targets { display: flex; flex-direction: column; gap: 6px; margin: 12px 0; }
+  .target { display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px;
+            border: 2px solid var(--line); cursor: pointer; min-height: 56px; }
+  .target.active { border-color: var(--accent); background: #ebf4ff; }
+  .target .tname { width: 150px; font-weight: 600; font-size: 13px; }
+  .target .tname small { display: block; color: var(--muted); font-weight: 400; }
+  .chips { display: flex; gap: 5px; flex-wrap: wrap; }
+  .mini { width: 34px; height: 46px; font-size: 14px; border-radius: 5px; cursor: pointer;
+          border: 1px solid var(--line); box-shadow: none; }
+  .mini .s { font-size: 15px; }
+  .mini.slot { background: transparent; border: 1px dashed var(--line); cursor: default; }
+  .deck { display: grid; grid-template-columns: repeat(6, 38px); gap: 6px 6px; margin: 8px 0 4px; }
+  .mini.used { opacity: .22; }
+  .setupfoot { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
 </style>
 </head>
 <body>
+<!--NAV-->
+<div id="playview">
 <header>
   <h1>Two-handed euchre</h1>
   <span class="score" id="score"></span>
   <span class="meta" id="meta"></span>
+  <span class="practice" id="practice" hidden>practice deal</span>
   <span style="flex:1"></span>
   <button class="btn" id="newmatch">New match</button>
 </header>
@@ -119,6 +139,24 @@
     </div>
     <div class="panel"><h2>Log</h2><div class="log" id="log"></div></div>
   </aside>
+</div>
+</div>
+<div id="setupview" hidden>
+<div class="panel setuppage">
+  <h2>Set up a deal</h2>
+  <div class="note" style="margin-top:0">Pick a row, then click cards to put them there (click a placed card to take it back).
+    Anything left empty is dealt at random, and face-down cards are always random. Practice deals don't count
+    toward the match; going back to the match resumes the hand you left.</div>
+  <div class="targets" id="targets"></div>
+  <div class="deck" id="deck"></div>
+  <div class="setupfoot">
+    <label>Dealer <select id="setupdealer"><option value="bot">bot (you bid first)</option><option value="you">you</option></select></label>
+    <span style="flex:1"></span>
+    <button class="btn" id="setupclear">Clear</button>
+    <button class="btn primary" id="setupdeal">Deal it</button>
+  </div>
+  <div class="err" id="setuperr"></div>
+</div>
 </div>
 <script>
 const SUITS = {C: "♣", D: "♦", H: "♥", S: "♠"};
@@ -205,12 +243,19 @@ function render() {
   const acts = $("actions");
   acts.innerHTML = "";
   if (s.phase === "done") {
-    status = s.match_over ? s.log[s.log.length - 1] : s.log[s.log.length - 1];
-    const b = document.createElement("button");
-    b.className = "btn primary";
-    b.textContent = s.match_over ? "New match" : "Next hand";
-    b.onclick = () => newHand(s.match_over);
-    acts.appendChild(b);
+    status = s.log[s.log.length - 1];
+    const button = (text, fn, primary) => {
+      const b = document.createElement("button");
+      b.className = "btn" + (primary ? " primary" : "");
+      b.textContent = text; b.onclick = fn; acts.appendChild(b);
+    };
+    if (s.practice) {
+      button("Same setup again", () => newHand(false, s.setup), true);
+      button("Edit setup", () => go("/setup"));
+      button(s.match_over ? "New match" : "Back to the match", () => newHand(s.match_over));
+    } else {
+      button(s.match_over ? "New match" : "Next hand", () => newHand(s.match_over), true);
+    }
   } else if (s.to_act === "you") {
     if (s.phase.startsWith("bid")) {
       status = s.phase === "bid_dealer" ? "The bot passed. You're the dealer: you must call a suit." : "Your bid: call a suit or pass.";
@@ -228,6 +273,7 @@ function render() {
     status = "Bot to act…";
   }
   $("status").textContent = status;
+  $("practice").hidden = !s.practice;
   $("log").innerHTML = s.log.map(l => `<div>${l}</div>`).join("");
   $("log").scrollTop = 1e6;
   $("hintbtn").disabled = busy || s.to_act !== "you";
@@ -248,12 +294,101 @@ async function act(move) {
   busy = false; render();
 }
 
-async function newHand(reset) {
+async function newHand(reset, setup) {
   busy = true; setErr("");
-  try { S = (await api("/api/new", {reset})).state; bestMove = null; clearHint(); }
-  catch (e) { setErr(e.message); }
+  try {
+    const body = setup ? {setup} : {reset};
+    S = (await api("/api/new", body)).state; bestMove = null; clearHint();
+  } catch (e) { setErr(e.message); busy = false; render(); throw e; }
   busy = false; render();
 }
+
+// ---- deal setup
+const TARGETS = [
+  ["hand", "Your hand", "4 cards you hold"],
+  ["up", "Your table", "your 4 face-up cards"],
+  ["opp_up", "Bot table", "the bot's 4 face-up cards"],
+  ["opp_hand", "Bot hand", "optional: hidden from you"],
+];
+const DECK = [];
+for (const s of "CDHS") for (const r of "9TJQKA") DECK.push(r + s);
+let setupCards = {hand: [], up: [], opp_up: [], opp_hand: []}, activeTarget = "hand";
+
+function miniCard(name, onclick, cls = "") {
+  const d = cardEl(name);
+  d.classList.add("mini");
+  if (cls) d.classList.add(cls);
+  if (onclick) d.onclick = onclick;
+  return d;
+}
+
+function renderSetup() {
+  const used = new Set(Object.values(setupCards).flat());
+  const t = $("targets"); t.innerHTML = "";
+  TARGETS.forEach(([key, name, sub]) => {
+    const row = document.createElement("div");
+    row.className = "target" + (key === activeTarget ? " active" : "");
+    row.onclick = () => { activeTarget = key; renderSetup(); };
+    row.innerHTML = `<div class="tname">${name}<small>${sub}</small></div>`;
+    const chips = document.createElement("div"); chips.className = "chips";
+    setupCards[key].forEach(c => chips.appendChild(miniCard(c, ev => {
+      ev.stopPropagation(); setupCards[key] = setupCards[key].filter(x => x !== c); renderSetup();
+    })));
+    for (let i = setupCards[key].length; i < 4; i++) {
+      const e = document.createElement("div"); e.className = "card mini slot"; chips.appendChild(e);
+    }
+    row.appendChild(chips); t.appendChild(row);
+  });
+  const d = $("deck"); d.innerHTML = "";
+  DECK.forEach(c => {
+    d.appendChild(miniCard(c, () => {
+      $("setuperr").textContent = "";
+      if (used.has(c)) {
+        for (const k in setupCards) setupCards[k] = setupCards[k].filter(x => x !== c);
+      } else if (setupCards[activeTarget].length < 4) {
+        setupCards[activeTarget].push(c);
+        if (setupCards[activeTarget].length === 4) {
+          const next = TARGETS.find(([k]) => setupCards[k].length < 4);
+          if (next) activeTarget = next[0];
+        }
+      } else {
+        $("setuperr").textContent = "That row is full: pick another row or remove a card.";
+      }
+      renderSetup();
+    }, used.has(c) ? "used" : ""));
+  });
+}
+
+let setupLoaded = false;
+function openSetup() {
+  if (!setupLoaded && S && S.setup) {
+    for (const [k] of TARGETS) setupCards[k] = [...(S.setup[k] || [])];
+    $("setupdealer").value = S.setup.dealer || "bot";
+  }
+  setupLoaded = true;
+  $("setuperr").textContent = "";
+  renderSetup();
+}
+
+// ---- pages: "/" plays, "/setup" edits a practice deal (the dashboard is its own page)
+function route() {
+  const setup = location.pathname === "/setup";
+  $("setupview").hidden = !setup;
+  $("playview").hidden = setup;
+  document.querySelectorAll(".appnav a").forEach(a =>
+    a.classList.toggle("active", a.getAttribute("href") === location.pathname));
+  if (setup) openSetup();
+}
+function go(path) { history.pushState({}, "", path); route(); }
+window.onpopstate = route;
+document.querySelectorAll(".appnav a[data-spa]").forEach(a =>
+  a.onclick = ev => { ev.preventDefault(); go(a.getAttribute("href")); });
+$("setupclear").onclick = () => { for (const [k] of TARGETS) setupCards[k] = []; activeTarget = "hand"; renderSetup(); };
+$("setupdeal").onclick = async () => {
+  const setup = {...Object.fromEntries(TARGETS.map(([k]) => [k, [...setupCards[k]]])), dealer: $("setupdealer").value};
+  try { await newHand(false, setup); go("/"); }
+  catch (e) { $("setuperr").textContent = e.message; }
+};
 
 function clearHint() {
   $("hint").innerHTML = '<div class="note">Ask for a hint on your turn: every option\'s expected points and odds, from your view of the table.</div>';
@@ -283,9 +418,20 @@ async function hint() {
   busy = false; render();
 }
 
+// Light markdown for the coach: escape first, then bold, italics, code and bullets.
+function md(text) {
+  const esc = text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+  return esc
+    .replace(/^\s*[-*] /gm, "• ")
+    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, "$1<i>$2</i>")
+    .replace(/`([^`\n]+)`/g, "<code>$1</code>");
+}
+
 function addMsg(cls, text) {
   const d = document.createElement("div");
-  d.className = "msg " + cls; d.textContent = text;
+  d.className = "msg " + cls;
+  if (cls === "coach") d.innerHTML = md(text); else d.textContent = text;
   $("chatlog").appendChild(d); $("chatlog").scrollTop = 1e6;
   return d;
 }
@@ -310,7 +456,7 @@ async function chat(ev) {
 $("hintbtn").onclick = hint;
 $("newmatch").onclick = () => { if (confirm("Start a new match? Scores reset.")) newHand(true); };
 $("chatform").onsubmit = chat;
-refresh().catch(e => setErr(e.message));
+refresh().then(route).catch(e => setErr(e.message));
 </script>
 </body>
 </html>

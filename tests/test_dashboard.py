@@ -105,3 +105,12 @@ def test_empty_and_broken_runs(tmp_path):
     )
     data = dashboard.dashboard_data(tmp_path)
     assert data["runs"] == [] and data["skipped"][0]["run_id"] == "broken"
+
+
+def test_manifest_without_run_id_is_skipped_by_folder_name(tmp_path):
+    run = tmp_path / "scripted_run"
+    run.mkdir()
+    (run / "manifest.json").write_text(json.dumps({"kind": "playout_rules"}))
+    data = dashboard.dashboard_data(tmp_path)
+    assert data["skipped"] == [{"run_id": "scripted_run", "reason": "kind is 'playout_rules'"}]
+    dashboard.render_html(data)  # JSON-safe: no NaN run ids
