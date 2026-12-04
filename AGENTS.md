@@ -10,7 +10,7 @@ uv sync                       # install (Python >= 3.12)
 uv run pytest                 # tests
 uv run ruff check .           # lint
 uv run ruff format .          # format
-uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard)
+uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard, table, advise)
 uv run cardsim dashboard      # rebuild results/dashboard.html after any new study
 ```
 
@@ -26,12 +26,14 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/games/euchre/two_handed.py` | `TwoHandedEuchre` and `TwoHandedState`. Actions: `0..23` play a card, `24..27` call suit (`CALL_BASE = 24`), `28` pass. `count_worlds` / `determinize` / `enumerate_worlds` handle hidden information. |
 | `src/cardsim/games/euchre/config.py` | `TwoHandedEuchreConfig` rule options and `score()`. |
 | `src/cardsim/games/euchre/agents.py` | `suit_strength` (visible-card heuristic), `HeuristicAgent(call_threshold=6.0)`. |
+| `src/cardsim/games/euchre/tracker.py` | `TableTracker`: follows a real hand from one seat (`new`, `bid`, `play`, `reveal`, `pending_reveals`, `summary`, `to_dict`/`from_dict`). Unseen cards are placeholders, re-dealt when an event contradicts them, so `tracker.state` works with every analysis function. |
 | `src/cardsim/games/euchre/dd.py` | Pure-Python double-dummy solver (reference), plus `with_call`, `make_solver(backend)`, `play_metrics`, `evaluate_play`. |
 | `src/cardsim/games/euchre/dd_numba.py` | Compiled double-dummy solver with the same API (the default backend). |
 | `src/cardsim/solvers/minimax.py` | Generic alpha-beta + transposition table over any `Game`; the test reference. |
 | `src/cardsim/solvers/pimc.py` | Generic PIMC: `pimc(game, state, player, evaluate_actions, mode=...)` returns `PIMCResult`. |
 | `src/cardsim/analysis/bidding.py` | `evaluate_bid` (calls + pass, `pass_mode`). |
 | `src/cardsim/analysis/play.py` | `recommend_play`. |
+| `src/cardsim/analysis/advice.py` | `advise(tracker)`: bid or play analysis for the tracked player's turn, as a compact JSON-safe dict (`best`, `ranked`, `margin_in_se`, `options`, `notes`); `options_table`. |
 | `src/cardsim/analysis/features.py` | `hand_features` (visible-card features per candidate trump). |
 | `src/cardsim/analysis/study.py` | `run_study` writes `results/<run_id>/manifest.json` + `records.csv`. |
 | `src/cardsim/analysis/dashboard.py` | `dashboard_data(results_dir)` (JSON-safe summaries of every finished run) and the self-contained HTML dashboard written by `cardsim dashboard`. |
@@ -47,7 +49,8 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | "Should I call or pass with this hand?" / "Which suit?" | `query.best_call_for({"hand": ..., "up": ..., "opp_up": ..., "role": "non_dealer"})`, or `uv run cardsim analyze-deal --hand "..." --up "..." --opp-up "..." --json`. It uses stored study rows when the same visible cards were studied, else evaluates fresh. |
 | "I'm the stuck dealer, which suit?" | Same, with `"role": "dealer_stuck"` / `--role dealer_stuck`. |
 | "What are the odds for each option on this deal?" | `evaluate_bid(game, state, n_samples=400, seed=...)`; read `options[name].metrics["make"/"march"/"euchred"/"ev"]`. |
-| "Which card should I play?" | `recommend_play(game, state)`; `best()`, `cards[name].metrics`. |
+| "Which card should I play?" | Real table: keep a `TableTracker` (or `cardsim table ...`) and call `advise(tracker)` / `cardsim advise --json`. From a simulated state: `recommend_play(game, state)`. |
+| "What should I do now?" (any phase) | `advise(tracker)`: picks bid or play analysis; `margin_in_se < 2` means a close call. |
 | "How often does calling with ≥ 3 trumps and a bower succeed?" | `query.call_success_rate(run_id, decision_role="non_dealer", trumps_hearts=(3, None), right_hearts=1)`. For "the hand's best suit", filter on `best_strength_suit` or work with `load_run` + pandas. |
 | "How often should the non-dealer pass?" | `uv run cardsim summarize RUN_ID --json` → `roles.non_dealer.best_action_counts`, `call_rate`. |
 | "How good is the heuristic agent?" | `summarize` → `heuristic_matches_best`, `heuristic_ev_loss`. |

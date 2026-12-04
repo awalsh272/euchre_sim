@@ -32,6 +32,26 @@ uv run cardsim dashboard                   # rebuild results/dashboard.html from
 Rerun `cardsim dashboard` after each `cardsim study`: it rebuilds a self-contained HTML
 dashboard (no server needed) of every finished run in `results/`.
 
+### Advice for a real hand
+
+Track a hand from your seat in a JSON file, then ask for advice at any of your turns:
+
+```bash
+uv run cardsim table new --seat 1 --dealer 0 --hand "JH JD AH 9C" --up "KH TS QD 9S" --opp-up "AS KC 9H TD"
+uv run cardsim advise                      # bid: EV and odds for each suit and pass
+uv run cardsim table bid pass              # record bids and plays as they happen
+uv run cardsim table bid hearts
+uv run cardsim advise                      # play: EV and odds for each legal card
+uv run cardsim table play KH
+uv run cardsim table play 9H               # the opponent's card
+uv run cardsim table reveal QH --seat 1 --stack 0   # a face-down card turned up
+uv run cardsim table show
+```
+
+Stacks are numbered 0–3 in the order you gave the face-up cards. Cards you cannot see
+are kept as placeholders consistent with everything recorded so far, and the analysis
+resamples them, so the advice depends only on what you could know.
+
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).
 
@@ -177,7 +197,7 @@ configs/                 TOML rule sets
 src/cardsim/core/        game-agnostic: cards/bitmasks, Game protocol, registry, config, agents, simulate
 src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solvers
 src/cardsim/solvers/     generic minimax and PIMC
-src/cardsim/analysis/    bidding, play, features, study, query, dashboard
+src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```

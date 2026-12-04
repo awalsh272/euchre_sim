@@ -8,6 +8,8 @@ study         Run a batch bidding study and write results/<run_id>/.
 summarize     Summarize a stored study run.
 list-runs     List stored study runs.
 dashboard     Write a self-contained HTML dashboard of every stored study.
+table         Track a real hand from your seat in a JSON file (new, bid, play, reveal, show).
+advise        Analyze your current decision in a tracked hand.
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -18,11 +20,13 @@ import argparse
 import json
 import sys
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any
 
 import numpy as np
 
 from cardsim.analysis import query
+from cardsim.analysis.advice import advise, options_table
 from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
@@ -30,6 +34,7 @@ from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
 from cardsim.games.euchre.agents import HeuristicAgent
+from cardsim.games.euchre.tracker import TableTracker
 from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre
 
 __all__ = ["build_parser", "main"]
@@ -270,6 +275,90 @@ def cmd_dashboard(args: argparse.Namespace) -> None:
     _emit(info, args.json, text)
 
 
+# ------------------------------------------------------------- table / advise
+def _load_table(path: str) -> TableTracker:
+    p = Path(path)
+    if not p.exists():
+        raise SystemExit(f"no tracked hand at {path}; start one with `cardsim table new`")
+    return TableTracker.from_dict(json.loads(p.read_text()))
+
+
+def _table_text(t: TableTracker) -> str:
+    v = t.summary()
+    lines = [
+        f"phase {v['phase']}   you are seat {v['you']} (dealer: seat {v['dealer']})   "
+        f"trump {v['trump'] or '-'}   caller {v['caller'] if v['caller'] is not None else '-'}",
+        f"  your hand : {' '.join(v['your_hand'])}",
+        f"  your table: {' '.join(v['your_table'])}   (stacks 0-3)",
+        f"  opp table : {' '.join(v['opp_table'])}   opp hand: {v['opp_hand_size']} cards",
+        f"  trick: {' '.join(v['trick']) or '-'}   tricks won: you {v['tricks_won']['you']}, "
+        f"opp {v['tricks_won']['opp']}",
+        f"  to act: {v['to_act'] or '-'}   legal: {' '.join(v['legal_moves']) or '-'}",
+    ]
+    for r in v["pending_reveals"]:
+        lines.append(f"  waiting for: seat {r['seat']} stack {r['stack']} turned up (use reveal)")
+    if v["points"] is not None:
+        lines.append(f"  hand over: points seat0={v['points'][0]} seat1={v['points'][1]}")
+    return "\n".join(lines)
+
+
+def cmd_table(args: argparse.Namespace) -> None:
+    """Run ``table``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    path = Path(args.table)
+    try:
+        if args.action == "new":
+            if not (args.hand and args.up and args.opp_up) or args.seat is None:
+                raise SystemExit("new needs --seat, --dealer, --hand, --up and --opp-up")
+            if path.exists() and not args.force:
+                raise SystemExit(f"{path} exists; pass --force to start over")
+            t = TableTracker.new(args.seat, args.dealer, args.hand, args.up, args.opp_up,
+                                 game=_game(args.config))  # fmt: skip
+        else:
+            t = _load_table(args.table)
+            if args.action == "bid":
+                t.bid(_need(args.value, "bid"))
+            elif args.action == "play":
+                t.play(_need(args.value, "card"))
+            elif args.action == "reveal":
+                if args.seat is None or args.stack is None:
+                    raise SystemExit("reveal needs --seat, --stack and the card")
+                t.reveal(args.seat, args.stack, _need(args.value, "card"))
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    if args.action != "show":
+        path.write_text(json.dumps(t.to_dict(), indent=2) + "\n")
+    _emit(t.summary(), args.json, _table_text(t))
+
+
+def _need(value: str | None, what: str) -> str:
+    if not value:
+        raise SystemExit(f"give the {what}")
+    return value
+
+
+def cmd_advise(args: argparse.Namespace) -> None:
+    """Run ``advise``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    t = _load_table(args.table)
+    try:
+        a = advise(t, n_samples=args.samples, pass_mode=args.pass_mode, seed=args.seed)
+    except ValueError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+    text = f"{_table_text(t)}\n\n{options_table(a)}\n" + "\n".join(f"note: {n}" for n in a["notes"])
+    _emit(a, args.json, text)
+
+
 # ----------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser.
@@ -339,6 +428,28 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--results-dir", default="results")
     sp.add_argument("--out", help="output HTML file (default: <results-dir>/dashboard.html)")
     sp.set_defaults(func=cmd_dashboard)
+
+    sp = sub.add_parser("table", help="track a real hand from your seat")
+    common(sp)
+    sp.add_argument("action", choices=("new", "bid", "play", "reveal", "show"))
+    sp.add_argument("value", nargs="?", help="bid (pass/suit) or card (e.g. JH)")
+    sp.add_argument("--table", default="table.json", help="tracked-hand file")
+    sp.add_argument("--seat", type=int, choices=(0, 1), help="new: your seat; reveal: owner")
+    sp.add_argument("--dealer", type=int, choices=(0, 1), default=0)
+    sp.add_argument("--stack", type=int, choices=(0, 1, 2, 3), help="reveal: stack index")
+    sp.add_argument("--hand", help='new: your hand, e.g. "JH JD AH 9C"')
+    sp.add_argument("--up", help="new: your face-up cards, in stack order")
+    sp.add_argument("--opp-up", help="new: opponent's face-up cards, in stack order")
+    sp.add_argument("--force", action="store_true", help="new: overwrite an existing file")
+    sp.set_defaults(func=cmd_table)
+
+    sp = sub.add_parser("advise", help="analyze your current decision in a tracked hand")
+    common(sp, config=False)
+    sp.add_argument("--table", default="table.json", help="tracked-hand file")
+    sp.add_argument("--samples", type=int, default=200, help="worlds to sample")
+    sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
+    sp.add_argument("--seed", type=int, default=0)
+    sp.set_defaults(func=cmd_advise)
     return p
 
 
