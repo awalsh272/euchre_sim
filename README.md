@@ -247,8 +247,12 @@ error across deals.
   best value tested, though anything from 5.75 to 6.5 is within noise. Its suit choice
   matches the solver's best suit on about 75% of hands. When it picks a different suit,
   it costs about 0.3 points.
-- **Caveat.** These values assume double-dummy play after the bid and a strength-based
-  dealer after a pass, which flatters passing by up to about 0.09.
+- **The dealer model barely matters.** The pilot's stuck dealer picks trump by visible
+  strength. Rerunning 300 of the deals with a dealer that reasons from its own view
+  (`pass_mode=nested`) values a pass only 0.05 ± 0.01 lower. The call rate rises to 55%
+  and the best threshold stays in 5.5–6.5. A dealer that sees every card (`omniscient`)
+  would cut the value of passing by 0.43, but no real dealer plays like that.
+- **Caveat.** All values assume double-dummy play after the bid (strategy fusion).
 
 ## Project layout
 

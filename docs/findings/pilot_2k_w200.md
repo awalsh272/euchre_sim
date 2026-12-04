@@ -207,3 +207,27 @@ Stuck dealer by trump count of the best call:
 - **Are 200 worlds enough?** The median |ev_best_call - ev_pass| is 0.58, a median z of about 4.7 (without the paired-world correlation). 77% of non-dealer rows separate call from pass at more than 2 SE, and 11.5% are within 1 SE.
   - For aggregate questions such as the threshold curve or feature tables, the 2000-deal sample is the binding constraint, not world count.
   - For per-hand labels near the 3-trump boundary, about a quarter of the labels are noise-dominated. More worlds (or paired-world SEs) would sharpen best_action there.
+
+## g. How much does the dealer model matter? (pass-mode bracket)
+
+The value of passing depends on how the dealer picks trump once stuck. The same deals
+(same seed, 200 worlds) were re-run with the other two dealer models:
+
+- `pilot_2k_w200_omni`: all 2000 deals with `pass_mode=omniscient`, a dealer who sees every card. The call EVs are identical to the pilot row for row, so only the pass value differs.
+- `pilot_300_w200_nested`: the first 300 deals with `pass_mode=nested` and 20 inner worlds, a dealer who runs PIMC from their own view. This is the realistic model. It draws its worlds in a different order, so its call EVs differ by noise only.
+
+Reproduce: `uv run python scripts/compare_pass_modes.py pilot_2k_w200 pilot_2k_w200_omni pilot_300_w200_nested`.
+
+On the 300 common deals:
+
+| dealer model | ev_pass (to non-dealer) | call is best | best call_threshold (flat range) |
+|---|---|---|---|
+| heuristic (visible strength) | 0.138 ± 0.040 | 53.0% | 6.5 (6.25–6.5) |
+| **nested (own-view PIMC)** | **0.085 ± 0.040** | **55.3%** | **5.5 (5.5–6.5)** |
+| omniscient (sees all) | −0.316 ± 0.037 | 82.7% | 4.25 (3.0–4.75) |
+
+- Paired differences in ev_pass: heuristic − nested = **0.052 ± 0.010**; heuristic − omniscient = 0.454 ± 0.016. Over all 2000 deals, heuristic − omniscient = 0.433 ± 0.006.
+- The call/pass label changes on 7.7% of hands between the heuristic and nested models, and on about 29% between heuristic and omniscient.
+- P(call is best) by visible trumps (nested vs heuristic): 2 trumps 0.35 vs 0.31, 3 trumps 0.40 vs 0.35, 4 trumps 0.76 vs 0.77.
+
+**Conclusion.** The omniscient dealer is far too strong to use for advice. The heuristic dealer is close to the realistic one: it overstates the value of passing by about 0.05 points. Every conclusion above holds under the nested model: the line is 3 visible trumps, calls are right on about 55% of hands, and the threshold curve is flat around 5.5–6.5. So `call_threshold = 6.0` stays. The advice defaults (`pass_mode=heuristic`) are a reasonable, cheap choice; for a close call between calling and passing, lean slightly towards calling.
