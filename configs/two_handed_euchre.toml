@@ -1,0 +1,14 @@
+# Two-handed euchre: default house rules.
+# Caller needs 7 of 12 tricks for 1 point, all 12 for 2; euchred caller gives defender 2.
+game = "two_handed_euchre"
+
+[rules]
+first_lead = "non_dealer"      # non_dealer | caller | dealer
+flip_timing = "after_trick"    # after_trick | immediate
+stick_the_dealer = true
+tricks_to_make = 7
+scoring = "standard"           # standard | per_trick
+points_make = 1
+points_march = 2
+points_euchre = 2
+target_score = 10

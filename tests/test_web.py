@@ -1,0 +1,117 @@
+import json
+import threading
+import urllib.error
+import urllib.request
+
+import pytest
+
+from cardsim.assistant import ScriptedBackend
+from cardsim.games.euchre import TwoHandedEuchre
+from cardsim.games.euchre.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.two_handed import Phase
+from cardsim.web.server import WebGame, make_server
+
+
+@pytest.mark.parametrize("timing", ["after_trick", "immediate"])
+@pytest.mark.parametrize("seed", range(4))
+def test_full_match_keeps_view_consistent(seed, timing):
+    game = TwoHandedEuchre(TwoHandedEuchreConfig(flip_timing=timing))
+    g = WebGame(game, seed=seed, human=seed % 2)
+    hands = 0
+    while not g.match_over:
+        v = g.view()
+        if v["phase"] == "done":
+            assert v["result"] is not None
+            g.new_hand()
+            hands += 1
+            continue
+        assert v["to_act"] == "you" and v["legal_moves"]
+        assert game.observation(g.tracker.state, g.human) == game.observation(g.state, g.human)
+        g.act(v["legal_moves"][-1])
+    assert max(g.scores) >= game.config.target_score and hands >= 4
+    assert "match" in g.log[-1]
+    g.new_hand()  # a finished match starts a new one
+    assert g.scores == [0.0, 0.0] and g.hand_no == 1
+
+
+def test_act_rejects_illegal_moves_and_dealer_alternates():
+    g = WebGame(seed=5)
+    with pytest.raises(ValueError):
+        g.act("XX")
+    d0 = g.dealer
+    while g.state.phase != Phase.DONE:
+        g.act(g.view()["legal_moves"][0])
+    with pytest.raises(ValueError):
+        g.act("pass")
+    g.new_hand()
+    assert g.dealer == 1 - d0
+    g.new_hand(reset=True)
+    assert g.hand_no == 1
+
+
+def test_hint_and_chat():
+    g = WebGame(seed=2, samples=10)
+    a = g.hint()
+    assert a["decision"] == "bid" and a["best"] in g.view()["legal_moves"]
+    with pytest.raises(RuntimeError):
+        g.chat("hi")  # coach off
+    script = ScriptedBackend([[("show_table", {}), ("get_advice", {"samples": 10})], "Call it."])
+    g = WebGame(seed=2, samples=10, backend_factory=lambda: script)
+    out = g.chat("what now?")
+    assert out["reply"] == "Call it."
+    assert [t["name"] for t in out["tools"]] == ["show_table", "get_advice"]
+    assert all(t["ok"] for t in out["tools"])
+    assert "record_bid" not in {t["name"] for t in script.tools}  # read-only coach
+
+    def broken():
+        raise RuntimeError("no key")
+
+    g = WebGame(seed=2, backend_factory=broken)
+    with pytest.raises(RuntimeError, match="cannot start the coach"):
+        g.chat("hi")
+    assert g.view()["coach_error"] == "no key"
+
+
+@pytest.fixture
+def server():
+    script = ScriptedBackend(["Hello from the coach."])
+    srv = make_server(WebGame(seed=1, samples=10, backend_factory=lambda: script), port=0)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    yield f"http://127.0.0.1:{srv.server_address[1]}"
+    srv.shutdown()
+    srv.server_close()
+
+
+def call(url, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(url, data=data, method="GET" if body is None else "POST")
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def test_http_api(server):
+    status, page = call(server + "/")
+    assert status == 200 and b"Two-handed euchre" in page
+    status, body = call(server + "/api/state")
+    state = json.loads(body)
+    assert status == 200 and state["to_act"] == "you" and state["coach"] is True
+    status, body = call(server + "/api/act", {"move": state["legal_moves"][0]})
+    assert status == 200 and json.loads(body)["state"]["hand_no"] == 1
+    status, body = call(server + "/api/act", {"move": "nope"})
+    assert status == 400 and "not legal" in json.loads(body)["error"]
+    status, body = call(server + "/api/chat", {"message": "hi"})
+    assert json.loads(body)["reply"] == "Hello from the coach."
+    status, body = call(server + "/api/new", {"reset": True})
+    assert json.loads(body)["state"]["scores"] == {"you": 0.0, "bot": 0.0}
+    status, body = call(server + "/api/hint", {"samples": 10})
+    assert status == 200 and "advice" in json.loads(body)
+    assert call(server + "/api/nope")[0] == 404
+    assert call(server + "/api/nope", {})[0] == 404
+    req = urllib.request.Request(server + "/api/act", data=b"[1]", method="POST")
+    with pytest.raises(urllib.error.HTTPError) as exc:
+        urllib.request.urlopen(req)
+    assert exc.value.code == 400
