@@ -225,6 +225,35 @@ difference therefore has a smaller error than the two standard errors suggest.
   dirty flag, package versions and `schema_version`.
 - Configs reject unknown keys, so a typo never silently falls back to a default.
 
+## Findings so far
+
+From the 2,000-deal pilot (`pilot_2k_w200`: 200 worlds per option, house rules, dealer
+modelled by visible-card strength after a pass). The full tables are in
+[docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w200.md). ± is the standard
+error across deals.
+
+- **Calls are make-or-euchre.** Marches are under 1%, so a call is worth about +1 or −2
+  and breaks even at P(make) ≈ 2/3. The non-dealer should call on 54% ± 1% of hands.
+  A stuck dealer averages −0.05 ± 0.02 points even with the best suit: roughly break-even.
+- **The line is 3 visible trumps.** With 2 trumps, pass; with 4 or more, call (calling
+  is better by +0.50 on average); with 3 it depends on the bowers. With the right bower,
+  calling is about even; with the left only or no bower, it loses about 0.23.
+- **What else moves it.** Each trump the opponent shows face up costs the caller about
+  0.25–0.4. Off-suit aces favour *passing*, because they defend well against the dealer.
+- **Rules of thumb.** "Call your longest suit with ≥ 4 visible trumps" matches the solver
+  on 71% of call/pass decisions and gives up about 0.16 points a hand against it. The
+  built-in heuristic gives up 0.17.
+- **The heuristic's threshold is right.** `HeuristicAgent.call_threshold = 6.0` is the
+  best value tested, though anything from 5.75 to 6.5 is within noise. Its suit choice
+  matches the solver's best suit on about 75% of hands. When it picks a different suit,
+  it costs about 0.3 points.
+- **The dealer model barely matters.** The pilot's stuck dealer picks trump by visible
+  strength. Rerunning 300 of the deals with a dealer that reasons from its own view
+  (`pass_mode=nested`) values a pass only 0.05 ± 0.01 lower. The call rate rises to 55%
+  and the best threshold stays in 5.5–6.5. A dealer that sees every card (`omniscient`)
+  would cut the value of passing by 0.43, but no real dealer plays like that.
+- **Caveat.** All values assume double-dummy play after the bid (strategy fusion).
+
 ## Project layout
 
 ```
