@@ -7,6 +7,7 @@ analyze-deal  Value every bid option for one deal or one holding.
 study         Run a batch bidding study and write results/<run_id>/.
 summarize     Summarize a stored study run.
 list-runs     List stored study runs.
+dashboard     Write a self-contained HTML dashboard of every stored study.
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -23,6 +24,7 @@ import numpy as np
 
 from cardsim.analysis import query
 from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
+from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
@@ -249,6 +251,25 @@ def cmd_list_runs(args: argparse.Namespace) -> None:
     _emit(df.to_dict(orient="records"), args.json, df.to_string() if len(df) else "no runs")
 
 
+def cmd_dashboard(args: argparse.Namespace) -> None:
+    """Run ``dashboard``.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    path, data = write_dashboard(args.results_dir, args.out)
+    info = {
+        "out": str(path.resolve()),
+        "runs": [r["run_id"] for r in data["runs"]],
+        "skipped": data["skipped"],
+    }
+    text = f"wrote {path} ({len(info['runs'])} runs)"
+    text += "".join(f"\n  skipped {k['run_id']}: {k['reason']}" for k in data["skipped"])
+    _emit(info, args.json, text)
+
+
 # ----------------------------------------------------------------------- parser
 def build_parser() -> argparse.ArgumentParser:
     """Build the argument parser.
@@ -312,6 +333,12 @@ def build_parser() -> argparse.ArgumentParser:
     common(sp, config=False)
     sp.add_argument("--results-dir", default="results")
     sp.set_defaults(func=cmd_list_runs)
+
+    sp = sub.add_parser("dashboard", help="write an HTML dashboard of stored studies")
+    common(sp, config=False)
+    sp.add_argument("--results-dir", default="results")
+    sp.add_argument("--out", help="output HTML file (default: <results-dir>/dashboard.html)")
+    sp.set_defaults(func=cmd_dashboard)
     return p
 
 

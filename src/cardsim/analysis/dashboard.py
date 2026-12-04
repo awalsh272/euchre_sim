@@ -1,0 +1,866 @@
+"""Static HTML dashboard of stored bidding studies.
+
+:func:`dashboard_data` summarizes every study run under a results directory (read
+through :mod:`cardsim.analysis.query`) into a JSON-ready dict, and
+:func:`write_dashboard` embeds that dict in a single self-contained HTML file: no
+server, no network, no third-party scripts. Regenerate it after each new study::
+
+    uv run cardsim dashboard --results-dir results --out results/dashboard.html
+
+Statistics
+----------
+Every mean is over decisions (rows) and is reported with its standard error
+``std(ddof=1) / sqrt(n)`` across decisions, which already includes the Monte Carlo
+noise inside each row's estimates. Rates use the binomial ``sqrt(p (1 - p) / n)``.
+
+Feature breakdowns group decisions by visible-card features (trump count, bower
+holding, off-suit aces) of a reference suit: either the strongest visible suit
+(``best_strength_suit``, what a player can compute at the table) or the EV-best
+suit (``best_call``, known only after simulation).
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import math
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pandas as pd
+
+from cardsim.analysis import query
+from cardsim.analysis.features import OPTION_NAMES
+
+__all__ = [
+    "DEFAULT_THRESHOLDS",
+    "dashboard_data",
+    "render_html",
+    "role_summary",
+    "run_summary",
+    "threshold_curve",
+    "write_dashboard",
+]
+
+DEFAULT_THRESHOLDS: tuple[float, ...] = tuple(float(t) for t in np.arange(3.0, 10.01, 0.5))
+"""tuple of float: ``call_threshold`` values scanned by :func:`threshold_curve`."""
+
+ROLES = ("non_dealer", "dealer_stuck")
+_SUITS = OPTION_NAMES[:4]
+_MANIFEST_KEYS = (
+    "run_id",
+    "kind",
+    "created_at",
+    "game",
+    "n_deals",
+    "n_samples",
+    "mode",
+    "pass_mode",
+    "nested_samples",
+    "seed",
+    "n_records",
+    "workers",
+    "elapsed_seconds",
+    "git_sha",
+    "git_dirty",
+    "cardsim_version",
+    "schema_version",
+    "config_path",
+    "notes",
+)
+_BOWERS = ("none", "right only", "left only", "both")
+
+
+# ------------------------------------------------------------------- helpers
+def _f(x: Any) -> float | None:
+    """Convert to a JSON-safe float (NaN and inf become None)."""
+    if x is None:
+        return None
+    x = float(x)
+    return x if math.isfinite(x) else None
+
+
+def _mean_se(values: Any) -> dict[str, Any]:
+    """Mean, standard error and count of the finite entries of ``values``."""
+    v = np.asarray(values, dtype=float)
+    v = v[np.isfinite(v)]
+    n = len(v)
+    if n == 0:
+        return {"mean": None, "se": None, "n": 0}
+    se = float(v.std(ddof=1) / np.sqrt(n)) if n > 1 else None
+    return {"mean": _f(v.mean()), "se": _f(se), "n": n}
+
+
+def _rate(mask: Any) -> dict[str, Any]:
+    """Proportion of true entries with its binomial standard error."""
+    m = np.asarray(mask, dtype=bool)
+    n = len(m)
+    if n == 0:
+        return {"rate": None, "se": None, "n": 0}
+    p = float(m.mean())
+    return {"rate": p, "se": _f(np.sqrt(p * (1 - p) / n)), "n": n}
+
+
+def _pick(df: pd.DataFrame, prefix: str, choices: pd.Series) -> np.ndarray:
+    """Per row, the value of column ``f"{prefix}_{choice}"`` for that row's choice."""
+    table = df[[f"{prefix}_{o}" for o in OPTION_NAMES]].to_numpy(dtype=float)
+    idx = choices.map({o: i for i, o in enumerate(OPTION_NAMES)}).to_numpy()
+    return table[np.arange(len(df)), idx]
+
+
+def _suit_feature(df: pd.DataFrame, feature: str, suits: pd.Series) -> np.ndarray:
+    """Per row, feature column ``f"{feature}_{suit}"`` for that row's suit."""
+    table = df[[f"{feature}_{s}" for s in _SUITS]].to_numpy()
+    idx = suits.map({s: i for i, s in enumerate(_SUITS)}).to_numpy()
+    return table[np.arange(len(df)), idx]
+
+
+# ---------------------------------------------------------------- summaries
+def threshold_curve(
+    df: pd.DataFrame, thresholds: Sequence[float] = DEFAULT_THRESHOLDS
+) -> list[dict[str, Any]]:
+    """Value of the rule "call the strongest visible suit if strength >= t, else pass".
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Non-dealer decision records (rows with NaN ``ev_pass`` are dropped).
+    thresholds : Sequence of float, default DEFAULT_THRESHOLDS
+        Values of ``t`` to score.
+
+    Returns
+    -------
+    list of dict
+        Per threshold: ``t``, ``ev`` (mean value of the rule) with ``se`` and ``n``,
+        ``call_frac`` (fraction of decisions where the rule calls) and ``regret``
+        (mean ``best_ev`` minus the rule's value) with ``regret_se``.
+    """
+    df = df[df["ev_pass"].notna()]
+    ev_call = _pick(df, "ev", df["best_strength_suit"])
+    ev_pass = df["ev_pass"].to_numpy(dtype=float)
+    strength = df["best_strength"].to_numpy(dtype=float)
+    best = df["best_ev"].to_numpy(dtype=float)
+    out = []
+    for t in thresholds:
+        calls = strength >= t
+        value = np.where(calls, ev_call, ev_pass)
+        v, r = _mean_se(value), _mean_se(best - value)
+        out.append(
+            {
+                "t": float(t),
+                "ev": v["mean"],
+                "se": v["se"],
+                "n": v["n"],
+                "call_frac": _f(calls.mean()) if len(calls) else None,
+                "regret": r["mean"],
+                "regret_se": r["se"],
+            }
+        )
+    return out
+
+
+def _breakdown(df: pd.DataFrame, suits: pd.Series) -> dict[str, list[dict[str, Any]]]:
+    """Group decisions by trump count, bowers and off-aces of each row's suit."""
+    trumps = _suit_feature(df, "trumps", suits).astype(int)
+    right = _suit_feature(df, "right", suits).astype(int)
+    left = _suit_feature(df, "left", suits).astype(int)
+    aces = _suit_feature(df, "off_aces", suits).astype(int)
+    bowers = np.array(_BOWERS)[right + 2 * left]
+    calls = (df["best_action"] != "pass").to_numpy()
+    gain = (df["best_call_ev"] - df["ev_pass"]).to_numpy(dtype=float)
+    best_call_ev = df["best_call_ev"].to_numpy(dtype=float)
+
+    def groups(keys: np.ndarray, order: Sequence[Any]) -> list[dict[str, Any]]:
+        rows = []
+        for k in order:
+            m = keys == k
+            if not m.any():
+                continue
+            c, g, b = _rate(calls[m]), _mean_se(gain[m]), _mean_se(best_call_ev[m])
+            rows.append(
+                {
+                    "value": k if isinstance(k, str) else int(k),
+                    "n": int(m.sum()),
+                    "call_rate": c["rate"],
+                    "call_rate_se": c["se"],
+                    "gain": g["mean"],
+                    "gain_se": g["se"],
+                    "best_call_ev": b["mean"],
+                    "best_call_ev_se": b["se"],
+                }
+            )
+        return rows
+
+    return {
+        "trumps": groups(trumps, sorted(set(trumps.tolist()))),
+        "bowers": groups(bowers, _BOWERS),
+        "off_aces": groups(aces, sorted(set(aces.tolist()))),
+    }
+
+
+def role_summary(
+    df: pd.DataFrame, thresholds: Sequence[float] = DEFAULT_THRESHOLDS
+) -> dict[str, Any]:
+    """Summarize the decisions of one role in one run.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        Records of a single ``decision_role``.
+    thresholds : Sequence of float, default DEFAULT_THRESHOLDS
+        Thresholds for the calibration curve (non-dealer rows only).
+
+    Returns
+    -------
+    dict
+        ``n``; ``best_action`` (count, fraction and SE per option); ``call_rate``;
+        ``best_ev`` (mean value of the best option); ``best_call`` (EV, P(make),
+        P(march), P(euchred) of each row's best suit, with SEs); ``strength_match``
+        (how often ``best_call == best_strength_suit`` and the EV lost when not);
+        ``heuristic`` (agreement of ``heuristic_action`` with ``best_action`` and
+        EV lost); ``breakdown`` keyed by reference suit (``best_strength`` or
+        ``best_call``) then feature; ``threshold`` (see :func:`threshold_curve`,
+        empty for the stuck dealer, who cannot pass) and ``best_threshold``.
+    """
+    df = df.reset_index(drop=True)
+    n = len(df)
+    role = str(df["decision_role"].iloc[0]) if n else None
+    counts = df["best_action"].value_counts()
+    options = [o for o in OPTION_NAMES if role != "dealer_stuck" or o != "pass"]
+    best_action = []
+    for o in options:
+        r = _rate((df["best_action"] == o).to_numpy())
+        best_action.append({"option": o, "count": int(counts.get(o, 0)), "frac": r["rate"],
+                            "se": r["se"]})  # fmt: skip
+
+    bc = query.call_success_rate(df, "best_call")
+    best_call: dict[str, Any] = {"ev": _f(bc.get("ev")),
+                                 "ev_se": _mean_se(df["best_call_ev"])["se"]}  # fmt: skip
+    for p in ("p_make", "p_march", "p_euchred"):
+        s = _mean_se(_pick(df, p, df["best_call"]))
+        best_call[p], best_call[f"{p}_se"] = s["mean"], s["se"]
+
+    match = (df["best_call"] == df["best_strength_suit"]).to_numpy()
+    lost = df["best_call_ev"].to_numpy(dtype=float) - _pick(df, "ev", df["best_strength_suit"])
+    m = _rate(match)
+    strength_match = {
+        "rate": m["rate"],
+        "se": m["se"],
+        "n_differ": int((~match).sum()),
+        "ev_lost": _mean_se(lost),
+        "ev_lost_when_differ": _mean_se(lost[~match]),
+    }
+
+    h_agree = _rate((df["heuristic_action"] == df["best_action"]).to_numpy())
+    h_lost = df["best_ev"].to_numpy(dtype=float) - _pick(df, "ev", df["heuristic_action"])
+    heuristic = {
+        "agree_rate": h_agree["rate"],
+        "agree_se": h_agree["se"],
+        "ev_lost": _mean_se(h_lost),
+        "call_rate": _rate((df["heuristic_action"] != "pass").to_numpy())["rate"],
+    }
+
+    curve = threshold_curve(df, thresholds) if role == "non_dealer" else []
+    scored = [c for c in curve if c["ev"] is not None]
+    best_t = max(scored, key=lambda c: c["ev"]) if scored else None
+    has_pass = df["ev_pass"].notna().any()
+    return {
+        "n": n,
+        "best_action": best_action,
+        "call_rate": _rate((df["best_action"] != "pass").to_numpy()),
+        "best_ev": _mean_se(df["best_ev"]),
+        "best_call": best_call,
+        "pass_ev": _mean_se(df["ev_pass"]) if has_pass else None,
+        "strength_match": strength_match,
+        "heuristic": heuristic,
+        "breakdown": {
+            "best_strength": _breakdown(df, df["best_strength_suit"]),
+            "best_call": _breakdown(df, df["best_call"]),
+        },
+        "threshold": curve,
+        "best_threshold": best_t,
+    }
+
+
+def run_summary(
+    run_id: str,
+    results_dir: str | Path = query.DEFAULT_RESULTS,
+    thresholds: Sequence[float] = DEFAULT_THRESHOLDS,
+) -> dict[str, Any]:
+    """Summarize one stored study run per decision role.
+
+    Parameters
+    ----------
+    run_id : str
+        Run folder name.
+    results_dir : str or Path, default "results"
+        Directory holding run folders.
+    thresholds : Sequence of float, default DEFAULT_THRESHOLDS
+        Thresholds for the calibration curve.
+
+    Returns
+    -------
+    dict
+        ``run_id``, ``manifest`` (the reproducibility fields of the manifest) and
+        ``roles`` mapping each decision role to :func:`role_summary`.
+    """
+    man = query.load_manifest(run_id, results_dir)
+    df = query.load_run(run_id, results_dir)
+    roles = {}
+    for role in ROLES:
+        sub = query.apply_filters(df, decision_role=role)
+        if len(sub):
+            roles[role] = role_summary(sub, thresholds)
+    return {
+        "run_id": run_id,
+        "manifest": {k: man.get(k) for k in _MANIFEST_KEYS},
+        "roles": roles,
+    }
+
+
+def _comparison(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    rows = []
+    for run in runs:
+        m = run["manifest"]
+        for role, r in run["roles"].items():
+            bt = r["best_threshold"] or {}
+            rows.append(
+                {
+                    "run_id": run["run_id"],
+                    "created_at": m.get("created_at"),
+                    "n_deals": m.get("n_deals"),
+                    "n_samples": m.get("n_samples"),
+                    "pass_mode": m.get("pass_mode"),
+                    "role": role,
+                    "n": r["n"],
+                    "call_rate": r["call_rate"]["rate"],
+                    "call_rate_se": r["call_rate"]["se"],
+                    "best_ev": r["best_ev"]["mean"],
+                    "best_ev_se": r["best_ev"]["se"],
+                    "best_call_ev": r["best_call"]["ev"],
+                    "best_call_ev_se": r["best_call"]["ev_se"],
+                    "strength_match": r["strength_match"]["rate"],
+                    "heuristic_agree": r["heuristic"]["agree_rate"],
+                    "heuristic_ev_lost": r["heuristic"]["ev_lost"]["mean"],
+                    "heuristic_ev_lost_se": r["heuristic"]["ev_lost"]["se"],
+                    "best_t": bt.get("t"),
+                    "best_t_ev": bt.get("ev"),
+                    "best_t_se": bt.get("se"),
+                }
+            )
+    return rows
+
+
+def dashboard_data(
+    results_dir: str | Path = query.DEFAULT_RESULTS,
+    thresholds: Sequence[float] = DEFAULT_THRESHOLDS,
+) -> dict[str, Any]:
+    """Summarize every bidding study under ``results_dir``.
+
+    Runs without a ``manifest.json`` (still running) or whose ``kind`` is not
+    ``"bid_study"`` are skipped; runs that fail to load are listed in ``skipped``.
+
+    Parameters
+    ----------
+    results_dir : str or Path, default "results"
+        Directory holding run folders.
+    thresholds : Sequence of float, default DEFAULT_THRESHOLDS
+        Thresholds for the calibration curve.
+
+    Returns
+    -------
+    dict
+        ``generated_at``, ``results_dir``, ``thresholds``, ``runs`` (newest first,
+        each a :func:`run_summary`), ``comparison`` (one row per run and role) and
+        ``skipped`` (``run_id`` and ``reason`` for runs left out). Contains only
+        JSON types; missing values are None.
+    """
+    listing = query.list_runs(results_dir)
+    runs, skipped = [], []
+    for _, row in listing.iterrows():
+        rid = row["run_id"]
+        if row.get("kind") != "bid_study":
+            skipped.append({"run_id": rid, "reason": f"kind is {row.get('kind')!r}"})
+            continue
+        try:
+            runs.append(run_summary(rid, results_dir, thresholds))
+        except (OSError, KeyError, ValueError, pd.errors.ParserError) as exc:
+            skipped.append({"run_id": rid, "reason": f"{type(exc).__name__}: {exc}"})
+    return {
+        "generated_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "results_dir": str(Path(results_dir).resolve()),
+        "thresholds": list(thresholds),
+        "runs": runs,
+        "comparison": _comparison(runs),
+        "skipped": skipped,
+    }
+
+
+# --------------------------------------------------------------------- HTML
+def render_html(data: dict[str, Any]) -> str:
+    """Render dashboard data as one self-contained HTML document.
+
+    Parameters
+    ----------
+    data : dict
+        Output of :func:`dashboard_data`.
+
+    Returns
+    -------
+    str
+        HTML with the data embedded as JSON and inline CSS/JS only.
+    """
+    payload = json.dumps(data, allow_nan=False).replace("</", "<\\/")
+    title = f"cardsim bidding dashboard ({len(data['runs'])} runs)"
+    return (
+        _TEMPLATE.replace("__TITLE__", html.escape(title))
+        .replace("__CSS__", _CSS)
+        .replace("__JS__", _JS)
+        .replace("__DATA__", payload)
+    )
+
+
+def write_dashboard(
+    results_dir: str | Path = query.DEFAULT_RESULTS,
+    out: str | Path | None = None,
+    thresholds: Sequence[float] = DEFAULT_THRESHOLDS,
+) -> tuple[Path, dict[str, Any]]:
+    """Summarize ``results_dir`` and write the dashboard HTML.
+
+    Parameters
+    ----------
+    results_dir : str or Path, default "results"
+        Directory holding run folders.
+    out : str or Path, optional
+        Output file; defaults to ``<results_dir>/dashboard.html``.
+    thresholds : Sequence of float, default DEFAULT_THRESHOLDS
+        Thresholds for the calibration curve.
+
+    Returns
+    -------
+    tuple of (Path, dict)
+        The file written and the data embedded in it.
+    """
+    data = dashboard_data(results_dir, thresholds)
+    path = Path(out) if out else Path(results_dir) / "dashboard.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_html(data), encoding="utf-8")
+    return path, data
+
+
+_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITLE__</title>
+<style>__CSS__</style>
+</head>
+<body>
+<header>
+  <h1>Bidding studies</h1>
+  <p class="sub" id="generated"></p>
+</header>
+<main id="app"></main>
+<div id="tip" role="tooltip" hidden></div>
+<script type="application/json" id="data">__DATA__</script>
+<script>__JS__</script>
+</body>
+</html>
+"""
+
+_CSS = """
+:root {
+  color-scheme: light;
+  --bg: #f7f7f5; --surface: #ffffff; --border: #e3e3e0;
+  --text: #191919; --text-2: #666666; --grid: #ececea;
+  --series-1: #257de0; --band: rgba(37,125,224,0.16); --ref: #8a8a8a;
+  --accent-bg: #e8f1fc;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --bg: #111111; --surface: #191919; --border: #2e2e2e;
+    --text: #efefef; --text-2: #9c9c9c; --grid: #262626;
+    --series-1: #338ced; --band: rgba(51,140,237,0.22); --ref: #8a8a8a;
+    --accent-bg: #1a2a3d;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111111; --surface: #191919; --border: #2e2e2e;
+  --text: #efefef; --text-2: #9c9c9c; --grid: #262626;
+  --series-1: #338ced; --band: rgba(51,140,237,0.22); --ref: #8a8a8a;
+  --accent-bg: #1a2a3d;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header, main { max-width: 1180px; margin: 0 auto; padding: 0 16px; }
+header { padding-top: 24px; }
+h1 { font-size: 22px; margin: 0 0 2px; }
+h2 { font-size: 17px; margin: 28px 0 10px; }
+h3 { font-size: 14px; margin: 0 0 8px; color: var(--text); }
+.sub, .note { color: var(--text-2); font-size: 12.5px; }
+.note { margin: 6px 0 0; }
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 14px 16px; margin-bottom: 14px; }
+.grid { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(330px, 1fr)); }
+.grid.wide { grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); }
+@media (max-width: 640px) { .grid.wide { grid-template-columns: 1fr; } }
+.controls { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin: 14px 0; }
+select { font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); max-width: 100%; }
+.tabs { display: inline-flex; border: 1px solid var(--border); border-radius: 8px;
+  overflow: hidden; }
+.tabs button { font: inherit; border: 0; background: var(--surface); color: var(--text-2);
+  padding: 6px 12px; cursor: pointer; }
+.tabs button[aria-pressed="true"] { background: var(--accent-bg); color: var(--text);
+  font-weight: 600; }
+.tiles { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.tile { background: var(--surface); border: 1px solid var(--border); border-radius: 10px;
+  padding: 10px 12px; }
+.tile .k { color: var(--text-2); font-size: 12px; }
+.tile .v { font-size: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.tile .s { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+.chartbox { max-width: 760px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 4px 8px; border-bottom: 1px solid var(--grid);
+  white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--text-2); font-weight: 500; font-size: 12.5px; }
+td .se { color: var(--text-2); font-size: 12px; }
+tr.hl td { background: var(--accent-bg); }
+.barcell { display: inline-block; height: 8px; border-radius: 0 4px 4px 0;
+  background: var(--series-1); vertical-align: middle; margin-right: 6px; }
+dl.meta { display: grid; grid-template-columns: max-content 1fr; gap: 3px 14px; margin: 0; }
+dl.meta dt { color: var(--text-2); }
+dl.meta dd { margin: 0; overflow-wrap: anywhere; }
+ul.notes { margin: 6px 0 0; padding-left: 18px; color: var(--text-2); font-size: 12.5px; }
+svg text { fill: var(--text-2); font-size: 11px; }
+svg .axis { stroke: var(--border); }
+svg .gridl { stroke: var(--grid); }
+#tip { position: fixed; pointer-events: none; z-index: 10; background: var(--surface);
+  color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
+  font-size: 12px; box-shadow: 0 2px 8px rgba(0,0,0,0.15); white-space: nowrap; }
+.empty { padding: 40px 0; color: var(--text-2); }
+"""
+
+_JS = r"""
+(function () {
+  const D = JSON.parse(document.getElementById("data").textContent);
+  const app = document.getElementById("app");
+  const tip = document.getElementById("tip");
+  const state = { run: 0, role: "non_dealer", ref: "best_strength" };
+  const ROLE_LABEL = { non_dealer: "Non-dealer (call or pass)",
+                       dealer_stuck: "Stuck dealer (forced call)" };
+  const esc = s => String(s ?? "").replace(/[&<>"]/g,
+    c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const num = (x, d = 3) => x == null ? "&ndash;" : Number(x).toFixed(d);
+  const pct = (x, d = 1) => x == null ? "&ndash;" : (100 * x).toFixed(d) + "%";
+  const pm = (x, se, d = 3) => x == null ? "&ndash;" :
+    num(x, d) + (se == null ? "" : ` <span class="se">± ${num(se, d)}</span>`);
+  const pmPct = (x, se) => x == null ? "&ndash;" :
+    pct(x) + (se == null ? "" : ` <span class="se">± ${pct(se)}</span>`);
+  const h = (tag, attrs, inner) => `<${tag}${attrs ? " " + attrs : ""}>${inner ?? ""}</${tag}>`;
+
+  document.getElementById("generated").textContent =
+    `Generated ${D.generated_at} from ${D.results_dir} · ${D.runs.length} run(s)`;
+
+  function showTip(evt, text) {
+    tip.innerHTML = text; tip.hidden = false;
+    const r = tip.getBoundingClientRect();
+    let x = evt.clientX + 12, y = evt.clientY + 12;
+    if (x + r.width > innerWidth - 8) x = evt.clientX - r.width - 12;
+    if (y + r.height > innerHeight - 8) y = evt.clientY - r.height - 12;
+    tip.style.left = x + "px"; tip.style.top = y + "px";
+  }
+  function hideTip() { tip.hidden = true; }
+
+  function tile(k, v, s) {
+    return `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div>` +
+      `<div class="s">${s ?? ""}</div></div>`;
+  }
+
+  function table(cols, rows, opts = {}) {
+    const head = h("tr", "", cols.map(c => h("th", c.title ? `title="${esc(c.title)}"` : "",
+      c.label)).join(""));
+    const body = rows.map((r, i) => h("tr", opts.hl && opts.hl(r, i) ? 'class="hl"' : "",
+      cols.map(c => h("td", "", c.fmt(r))).join(""))).join("");
+    return `<div class="scroll"><table>${h("thead", "", head)}${h("tbody", "", body)}` +
+      `</table></div>`;
+  }
+
+  // Horizontal bars, one series, with SE whiskers and a direct value label.
+  function barChart(items) {
+    const W = 520, rowH = 30, L = 90, R = 120, H = items.length * rowH + 8;
+    const max = Math.max(...items.map(d => (d.frac || 0) + (d.se || 0)), 0.01);
+    const x = v => L + (W - L - R) * v / max;
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" ` +
+      `aria-label="Best action frequencies">`;
+    items.forEach((d, i) => {
+      const y = 4 + i * rowH, bh = 16, cy = y + rowH / 2;
+      const w = Math.max(x(d.frac || 0) - L, 0);
+      s += `<text x="${L - 8}" y="${cy + 4}" text-anchor="end">${esc(d.option)}</text>`;
+      if (w > 0) s += `<path d="M${L},${cy - bh / 2} h${Math.max(w - 4, 0)} ` +
+        `a4,4 0 0 1 4,4 v${bh - 8} a4,4 0 0 1 -4,4 h${-Math.max(w - 4, 0)} z" ` +
+        `fill="var(--series-1)"/>`;
+      if (d.se) {
+        const a = x(Math.max(d.frac - d.se, 0)), b = x(d.frac + d.se);
+        s += `<line x1="${a}" x2="${b}" y1="${cy}" y2="${cy}" stroke="var(--text)" ` +
+          `stroke-width="1.5"/>`;
+      }
+      s += `<text x="${x(d.frac + (d.se || 0)) + 6}" y="${cy + 4}">${pct(d.frac)} ` +
+        `(${d.count})</text>`;
+      s += `<rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent" ` +
+        `data-tip="${esc(`<b>${d.option}</b><br>${d.count} decisions<br>` +
+        `${pct(d.frac)} ± ${pct(d.se)}`)}"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  // Line with SE band plus labelled dashed reference lines.
+  function thresholdChart(curve, refs) {
+    const W = 620, H = 300, L = 52, R = 130, T = 14, B = 38;
+    const pts = curve.filter(c => c.ev != null);
+    if (!pts.length) return '<p class="note">No non-dealer rows.</p>';
+    const vals = pts.flatMap(c => [c.ev - (c.se || 0), c.ev + (c.se || 0)])
+      .concat(refs.map(r => r.value).filter(v => v != null));
+    let lo = Math.min(...vals), hi = Math.max(...vals);
+    const pad = (hi - lo) * 0.08 || 0.05; lo -= pad; hi += pad;
+    const t0 = pts[0].t, t1 = pts[pts.length - 1].t;
+    const x = t => L + (W - L - R) * (t - t0) / ((t1 - t0) || 1);
+    const y = v => T + (H - T - B) * (hi - v) / (hi - lo);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" ` +
+      `aria-label="Threshold calibration curve">`;
+    const step = niceStep((hi - lo) / 5);
+    for (let v = Math.ceil(lo / step) * step; v <= hi; v += step) {
+      s += `<line class="gridl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>` +
+        `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${num(v, 2)}</text>`;
+    }
+    pts.forEach(c => { if (Number.isInteger(c.t)) s +=
+      `<text x="${x(c.t)}" y="${H - B + 16}" text-anchor="middle">${c.t}</text>`; });
+    s += `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>`;
+    s += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">` +
+      `call_threshold t (call strongest visible suit if strength ≥ t)</text>`;
+    s += `<text x="12" y="${(T + H - B) / 2}" text-anchor="middle" ` +
+      `transform="rotate(-90 12 ${(T + H - B) / 2})">mean EV per decision</text>`;
+    const used = [];
+    refs.forEach(r => {
+      if (r.value == null) return;
+      let ly = y(r.value) + 4;
+      while (used.some(u => Math.abs(u - ly) < 13)) ly += 13;
+      used.push(ly);
+      s += `<line x1="${L}" x2="${W - R}" y1="${y(r.value)}" y2="${y(r.value)}" ` +
+        `stroke="var(--ref)" stroke-width="1" stroke-dasharray="4 4"/>` +
+        `<text x="${W - R + 6}" y="${ly}">${esc(r.label)} ${num(r.value, 3)}</text>`;
+    });
+    const up = pts.map(c => `${x(c.t)},${y(c.ev + (c.se || 0))}`);
+    const dn = pts.slice().reverse().map(c => `${x(c.t)},${y(c.ev - (c.se || 0))}`);
+    s += `<polygon points="${up.concat(dn).join(" ")}" fill="var(--band)"/>`;
+    s += `<polyline points="${pts.map(c => `${x(c.t)},${y(c.ev)}`).join(" ")}" ` +
+      `fill="none" stroke="var(--series-1)" stroke-width="2"/>`;
+    const bestT = pts.reduce((a, b) => b.ev > a.ev ? b : a);
+    s += `<circle cx="${x(bestT.t)}" cy="${y(bestT.ev)}" r="4.5" fill="var(--series-1)" ` +
+      `stroke="var(--surface)" stroke-width="2"/>`;
+    pts.forEach((c, i) => {
+      const xa = i ? (x(pts[i - 1].t) + x(c.t)) / 2 : L;
+      const xb = i < pts.length - 1 ? (x(c.t) + x(pts[i + 1].t)) / 2 : W - R;
+      s += `<rect x="${xa}" y="${T}" width="${xb - xa}" height="${H - T - B}" ` +
+        `fill="transparent" data-tip="${esc(`<b>t = ${c.t}</b><br>` +
+        `mean EV ${num(c.ev)} ± ${num(c.se)}<br>calls ${pct(c.call_frac)} of ${c.n}<br>` +
+        `regret vs best ${num(c.regret)} ± ${num(c.regret_se)}`)}"/>`;
+    });
+    return s + "</svg>";
+  }
+  function niceStep(x) {
+    const p = Math.pow(10, Math.floor(Math.log10(x))), m = x / p;
+    return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
+  }
+
+  function comparison() {
+    if (D.runs.length < 2) return "";
+    const cols = [
+      { label: "run", fmt: r => esc(r.run_id) },
+      { label: "role", fmt: r => esc(r.role) },
+      { label: "deals", fmt: r => r.n_deals },
+      { label: "worlds", fmt: r => r.n_samples },
+      { label: "pass_mode", fmt: r => esc(r.pass_mode) },
+      { label: "call rate", fmt: r => pmPct(r.call_rate, r.call_rate_se) },
+      { label: "best EV", fmt: r => pm(r.best_ev, r.best_ev_se) },
+      { label: "best call EV", fmt: r => pm(r.best_call_ev, r.best_call_ev_se) },
+      { label: "call = strongest", fmt: r => pct(r.strength_match) },
+      { label: "heuristic = best", fmt: r => pct(r.heuristic_agree) },
+      { label: "heuristic EV lost", fmt: r => pm(r.heuristic_ev_lost, r.heuristic_ev_lost_se) },
+      { label: "best t", title: "call_threshold maximizing mean EV (non-dealer)",
+        fmt: r => r.best_t == null ? "&ndash;" : `${r.best_t} (${pm(r.best_t_ev, r.best_t_se)})` },
+    ];
+    return h("h2", "", "Compare runs") + `<div class="card">` + table(cols, D.comparison,
+      { hl: r => r.run_id === D.runs[state.run].run_id }) +
+      `<p class="note">Highlighted rows: the run selected below. ` +
+      `± values are standard errors across decisions.</p></div>`;
+  }
+
+  function metadata(run) {
+    const m = run.manifest;
+    const rows = [
+      ["run_id", m.run_id], ["created_at", m.created_at], ["deals", m.n_deals],
+      ["worlds per decision", `${m.n_samples} (mode ${m.mode})`],
+      ["pass_mode", m.pass_mode + (m.pass_mode === "nested" ?
+        ` (${m.nested_samples} inner)` : "")],
+      ["seed", m.seed], ["records", m.n_records],
+      ["git", (m.git_sha || "unknown") + (m.git_dirty ? " (dirty)" : "")],
+      ["cardsim / schema", `${m.cardsim_version} / ${m.schema_version}`],
+      ["elapsed", m.elapsed_seconds == null ? "&ndash;" :
+        `${m.elapsed_seconds}s on ${m.workers} worker(s)`],
+      ["config", m.config_path || "standard rules"],
+    ];
+    return `<div class="card"><h3>Run metadata</h3><dl class="meta">` +
+      rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("") + `</dl>` +
+      `<h3 style="margin-top:12px">Bias notes</h3><ul class="notes">` +
+      (m.notes || []).map(n => `<li>${esc(n)}</li>`).join("") + `</ul></div>`;
+  }
+
+  function breakdownTable(rows, label, isNd) {
+    const cols = [
+      { label, fmt: r => esc(r.value) },
+      { label: "n", fmt: r => r.n },
+    ];
+    if (isNd) {
+      cols.push({ label: "call rate", fmt: r =>
+        `<span class="barcell" style="width:${Math.round(60 * (r.call_rate || 0))}px">` +
+        `</span>${pmPct(r.call_rate, r.call_rate_se)}` });
+      cols.push({ label: "EV(best call) &minus; EV(pass)",
+        title: "mean of best_call_ev &minus; ev_pass", fmt: r => pm(r.gain, r.gain_se) });
+    }
+    cols.push({ label: "EV(best call)", fmt: r => pm(r.best_call_ev, r.best_call_ev_se) });
+    return table(cols, rows);
+  }
+
+  function roleView(r, role) {
+    const isNd = role === "non_dealer";
+    const bc = r.best_call, sm = r.strength_match, he = r.heuristic;
+    let s = `<div class="tiles">` +
+      tile("decisions", r.n, "") +
+      (isNd ? tile("call rate", pct(r.call_rate.rate), `± ${pct(r.call_rate.se)}`) : "") +
+      tile("mean EV of best option", num(r.best_ev.mean), `± ${num(r.best_ev.se)}`) +
+      tile("best call EV", num(bc.ev), `± ${num(bc.ev_se)}`) +
+      tile("best call P(make)", pct(bc.p_make), `± ${pct(bc.p_make_se)}`) +
+      tile("best call P(march)", pct(bc.p_march), `± ${pct(bc.p_march_se)}`) +
+      tile("best call P(euchred)", pct(bc.p_euchred), `± ${pct(bc.p_euchred_se)}`) +
+      (isNd && r.pass_ev ? tile("pass EV", num(r.pass_ev.mean), `± ${num(r.pass_ev.se)}`) : "") +
+      `</div>`;
+
+    s += `<div class="grid" style="margin-top:14px">`;
+    s += `<div class="card"><h3>Best action frequency</h3>${barChart(r.best_action)}` +
+      `<p class="note">Option with the highest mean EV per decision; bars show ± 1 SE.</p>` +
+      `</div>`;
+    s += `<div class="card"><h3>Best call vs strongest visible suit</h3>` +
+      `<div class="tiles">` +
+      tile("best_call = best_strength_suit", pct(sm.rate), `± ${pct(sm.se)}`) +
+      tile("EV lost when they differ", num(sm.ev_lost_when_differ.mean),
+           `± ${num(sm.ev_lost_when_differ.se)} · n ${sm.ev_lost_when_differ.n}`) +
+      tile("EV lost, all decisions", num(sm.ev_lost.mean), `± ${num(sm.ev_lost.se)}`) +
+      `</div><p class="note">EV lost = best_call_ev &minus; ev of the strongest visible suit.</p>` +
+      `<h3 style="margin-top:14px">Heuristic agent</h3><div class="tiles">` +
+      tile("heuristic = best_action", pct(he.agree_rate), `± ${pct(he.agree_se)}`) +
+      tile("mean EV lost", num(he.ev_lost.mean), `± ${num(he.ev_lost.se)}`) +
+      (isNd ? tile("heuristic call rate", pct(he.call_rate), "") : "") +
+      `</div><p class="note">EV lost = best_ev &minus; ev of heuristic_action ` +
+      `(HeuristicAgent, call_threshold 6.0).</p></div>`;
+    s += `</div>`;
+
+    if (isNd) {
+      const bt = r.best_threshold;
+      const refs = [
+        { label: "always pass", value: r.pass_ev && r.pass_ev.mean },
+        { label: "best option", value: r.best_ev.mean },
+        { label: "heuristic", value: r.best_ev.mean - he.ev_lost.mean },
+      ];
+      s += `<div class="card"><h3>call_threshold calibration</h3>` +
+        `<div class="chartbox">${thresholdChart(r.threshold, refs)}</div>` +
+        `<p class="note">Mean value of &ldquo;call best_strength_suit if best_strength ≥ t, ` +
+        `else pass&rdquo;, scored with each row&rsquo;s ev_&lt;suit&gt; / ev_pass; ` +
+        `band = ± 1 SE. ` +
+        (bt ? `Best t = ${bt.t}: ${num(bt.ev)} ± ${num(bt.se)} (calls ${pct(bt.call_frac)}).`
+            : "") + ` Neighbouring thresholds share most decisions, so differences ` +
+        `between them are much less noisy than the band suggests.</p>` +
+        table([
+          { label: "t", fmt: c => c.t },
+          { label: "mean EV", fmt: c => pm(c.ev, c.se) },
+          { label: "calls", fmt: c => pct(c.call_frac) },
+          { label: "regret vs best", fmt: c => pm(c.regret, c.regret_se) },
+          { label: "n", fmt: c => c.n },
+        ], r.threshold, { hl: c => bt && c.t === bt.t }) + `</div>`;
+    }
+
+    const bd = r.breakdown[state.ref];
+    const refName = state.ref === "best_strength" ? "strongest visible suit" : "best call suit";
+    s += `<h2>${isNd ? "Call vs pass" : "Best call value"} by holding</h2>` +
+      `<div class="controls"><span class="sub">Features of:</span>` +
+      `<div class="tabs" id="reftabs">` +
+      [["best_strength", "strongest visible suit"], ["best_call", "best call suit"]]
+        .map(([k, l]) => `<button data-ref="${k}" aria-pressed="${state.ref === k}">` +
+          `${l}</button>`).join("") + `</div></div>`;
+    s += `<div class="grid wide">` +
+      `<div class="card"><h3>Visible trumps in ${refName}</h3>` +
+      breakdownTable(bd.trumps, "trumps", isNd) + `</div>` +
+      `<div class="card"><h3>Bowers in ${refName}</h3>` +
+      breakdownTable(bd.bowers, "bowers", isNd) + `</div>` +
+      `<div class="card"><h3>Off-suit aces (${refName} as trump)</h3>` +
+      breakdownTable(bd.off_aces, "off aces", isNd) + `</div></div>`;
+    s += `<p class="note">${isNd ? "Call rate = share of decisions whose best option is a " +
+      "call. " : ""}Features count only cards the bidder can see (hand + own face-up). ` +
+      `&ldquo;Best call suit&rdquo; is chosen after simulation, so grouping by it is ` +
+      `not a rule a player could follow.</p>`;
+    return s;
+  }
+
+  function render() {
+    if (!D.runs.length) {
+      app.innerHTML = `<p class="empty">No finished bidding studies under ` +
+        `${esc(D.results_dir)}. Run <code>uv run cardsim study ...</code>, then ` +
+        `<code>uv run cardsim dashboard</code>.</p>` + skippedNote();
+      return;
+    }
+    const run = D.runs[state.run];
+    const roles = Object.keys(run.roles);
+    if (!roles.includes(state.role)) state.role = roles[0];
+    let s = comparison();
+    s += `<div class="controls"><label class="sub" for="runsel">Run</label>` +
+      `<select id="runsel">` + D.runs.map((r, i) =>
+        `<option value="${i}"${i === state.run ? " selected" : ""}>${esc(r.run_id)} · ` +
+        `${r.manifest.n_deals} deals &times; ${r.manifest.n_samples} worlds · ` +
+        `${esc(r.manifest.pass_mode)}</option>`).join("") + `</select>` +
+      `<div class="tabs" id="roletabs">` + roles.map(k =>
+        `<button data-role="${k}" aria-pressed="${state.role === k}">` +
+        `${ROLE_LABEL[k] || k}</button>`).join("") + `</div></div>`;
+    s += metadata(run);
+    s += roleView(run.roles[state.role], state.role);
+    s += skippedNote();
+    app.innerHTML = s;
+    document.getElementById("runsel").onchange = e => { state.run = +e.target.value; render(); };
+    app.querySelectorAll("#roletabs button").forEach(b =>
+      b.onclick = () => { state.role = b.dataset.role; render(); });
+    app.querySelectorAll("#reftabs button").forEach(b =>
+      b.onclick = () => { state.ref = b.dataset.ref; render(); });
+  }
+  function skippedNote() {
+    if (!D.skipped.length) return "";
+    return `<p class="note">Skipped: ` + D.skipped.map(k =>
+      `${esc(k.run_id)} (${esc(k.reason)})`).join("; ") + `</p>`;
+  }
+
+  app.addEventListener("mousemove", e => {
+    const t = e.target.closest("[data-tip]");
+    if (t) showTip(e, t.getAttribute("data-tip")); else hideTip();
+  });
+  app.addEventListener("mouseleave", hideTip);
+  addEventListener("scroll", hideTip, { passive: true });
+  render();
+})();
+"""
