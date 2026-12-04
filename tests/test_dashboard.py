@@ -92,7 +92,11 @@ def test_default_out_and_refresh(tmp_path):
               workers=1)  # fmt: skip
     main(["dashboard", "--results-dir", str(tmp_path)])
     _, data = embedded(tmp_path / "dashboard.html")
-    assert {r["run_id"] for r in data["runs"]} == {"one", "two"}
+    # Same settings, disjoint seeds (0-1 and 9-10): pooled, and the pool comes first.
+    assert data["runs"][0]["run_id"] == "one+two"
+    assert {r["run_id"] for r in data["runs"]} == {"one+two", "one", "two"}
+    pool = data["runs"][0]["manifest"]
+    assert pool["n_deals"] == 4 and pool["pooled_from"] == ["one", "two"]
 
 
 def test_empty_and_broken_runs(tmp_path):

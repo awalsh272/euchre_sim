@@ -137,7 +137,9 @@
       <div id="hint"><div class="note">Ask for a hint on your turn: every option's expected points and odds, from your view of the table.</div></div>
     </div>
     <div class="panel">
-      <h2>Coach</h2>
+      <h2>Coach <select id="effort" title="How hard the coach thinks: higher is slower and costs more">
+        <option value="low">low effort</option><option value="medium">medium effort</option>
+        <option value="high">high effort</option><option value="max">max effort</option></select></h2>
       <div class="chatlog" id="chatlog"></div>
       <form class="chatform" id="chatform">
         <input id="chatin" placeholder="Ask the coach, e.g. why hearts?" autocomplete="off">
@@ -301,6 +303,10 @@ function render() {
   $("hintbtn").disabled = busy || s.to_act !== "you";
   $("chatbtn").disabled = busy || !s.coach;
   $("chatin").disabled = !s.coach;
+  $("effort").disabled = !s.coach;
+  if (!$("effort").dataset.set && s.coach_effort) {  // start from the server's --effort
+    $("effort").value = s.coach_effort; $("effort").dataset.set = "1";
+  }
   $("chatin").placeholder = s.coach ? "Ask the coach, e.g. why hearts?" : "Coach off: start play-web with --backend";
 }
 
@@ -477,7 +483,7 @@ async function chat(ev) {
   const wait = addMsg("sys", "thinking…");
   busy = true; render();
   try {
-    const r = await api("/api/chat", {message: text});
+    const r = await api("/api/chat", {message: text, effort: $("effort").value});
     wait.remove();
     if (r.tools.length) addMsg("sys", "used: " + r.tools.map(t => t.name).join(", "));
     addMsg("coach", r.reply);

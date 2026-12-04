@@ -27,6 +27,7 @@ from typing import Any, Protocol
 __all__ = [
     "BACKENDS",
     "DEFAULT_ANTHROPIC_MODEL",
+    "EFFORTS",
     "AnthropicBackend",
     "Backend",
     "OpenAICompatBackend",
@@ -309,6 +310,8 @@ class ScriptedBackend:
 
 
 BACKENDS = ("anthropic", "openai")
+EFFORTS = ("low", "medium", "high", "max")
+"""tuple of str: reasoning effort levels for the Anthropic backend (more = slower, dearer)."""
 
 
 def make_backend(
@@ -317,6 +320,7 @@ def make_backend(
     model: str | None = None,
     base_url: str | None = None,
     api_key: str | None = None,
+    effort: str | None = None,
 ) -> Backend:
     """Build a backend by name.
 
@@ -330,14 +334,19 @@ def make_backend(
         Endpoint for ``openai``.
     api_key : str, optional
         Key for ``openai`` (Anthropic reads its credentials from the environment).
+    effort : str, optional
+        Reasoning effort for ``anthropic``, one of :data:`EFFORTS` (default
+        ``"low"``). Ignored by ``openai``.
 
     Returns
     -------
     Backend
         Ready-to-use backend.
     """
+    if effort is not None and effort not in EFFORTS:
+        raise ValueError(f"unknown effort {effort!r}; choose from {EFFORTS}")
     if kind == "anthropic":
-        return AnthropicBackend(model or DEFAULT_ANTHROPIC_MODEL)
+        return AnthropicBackend(model or DEFAULT_ANTHROPIC_MODEL, effort=effort or "low")
     if kind == "openai":
         return OpenAICompatBackend(model, base_url=base_url, api_key=api_key)
     raise ValueError(f"unknown backend {kind!r}; choose from {BACKENDS}")

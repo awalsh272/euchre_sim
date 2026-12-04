@@ -30,7 +30,11 @@ uv run cardsim dashboard                   # rebuild results/dashboard.html from
 ```
 
 Rerun `cardsim dashboard` after each `cardsim study`: it rebuilds a self-contained HTML
-dashboard (no server needed) of every finished run in `results/`. The same dashboard is a
+dashboard (no server needed) of every finished run in `results/`. Runs with the same
+settings and non-overlapping deals are also shown pooled (e.g. `pilot_2k_w200+ext_8k_w200`),
+and runs of 1,000+ deals get **player guides**: the call/pass point count with its gain at
+each total, the trump x bower chart, cautious/aggressive thresholds and the suit-choice
+weights, all fitted on that run and scored out of fold. The same dashboard is a
 page of the web app (`cardsim play-web`, below), which rebuilds it when a run finishes.
 
 ### Advice for a real hand
@@ -71,7 +75,9 @@ uv run cardsim assistant --backend openai --base-url https://openrouter.ai/api/v
 In the chat, `/table` shows the hand, `/reset` clears the conversation and `/quit`
 exits. The hand lives in `table.json`, the same file `cardsim table` and `cardsim advise`
 use, so you can switch between them. The tools are listed in
-[AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question.
+[AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question;
+`--effort medium|high|max` makes it think harder (slower, dearer), and the web app's coach
+panel has the same setting.
 Smaller local models work, but they handle multi-step tool calls less reliably.
 
 ### The web app: play, practise deals, dashboard

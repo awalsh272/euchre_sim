@@ -183,6 +183,17 @@ def test_openai_backend_tool_loop_and_bad_json():
     assert client.requests[0]["tools"][0]["type"] == "function"
 
 
+def test_make_backend_effort(monkeypatch):
+    import sys
+    import types
+
+    monkeypatch.setitem(sys.modules, "anthropic", types.SimpleNamespace(Anthropic=lambda: None))
+    assert make_backend("anthropic").effort == "low"
+    assert make_backend("anthropic", effort="high").effort == "high"
+    with pytest.raises(ValueError):
+        make_backend("anthropic", effort="extreme")
+
+
 def test_make_backend_rejects_unknown():
     with pytest.raises(ValueError):
         make_backend("nope")
