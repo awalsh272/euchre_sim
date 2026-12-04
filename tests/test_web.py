@@ -177,3 +177,54 @@ def test_pages_share_one_app(tmp_path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_undo_rewinds_moves_and_score():
+    g = WebGame(seed=3)
+    with pytest.raises(ValueError, match="nothing to undo"):
+        g.undo()
+    first = g.view()
+    moves = []
+    while g.state.phase != Phase.DONE:
+        v = g.view()
+        assert v["log"][v["undo_points"][-1]["log_index"]].startswith("You") if moves else True
+        moves.append(v)
+        g.act(v["legal_moves"][-1])
+    done = g.view()
+    assert len(done["undo_points"]) == len(moves) and sum(g.scores) > 0
+    g.undo()  # the last move, after the hand ended: its points come off
+    assert g.scores == [0.0, 0.0] and g.result is None
+    assert g.view()["your_hand"] == moves[-1]["your_hand"]
+    g.act(moves[-1]["legal_moves"][-1])  # replaying gives the same hand (the bot is deterministic)
+    assert g.view()["log"] == done["log"] and g.scores == [
+        done["scores"]["you"], done["scores"]["bot"]]  # fmt: skip
+    g.undo(0)  # back to the first decision
+    v = g.view()
+    assert v == {**first, "undo_points": []} and not g.history
+    assert game_matches_tracker(g)
+    with pytest.raises(ValueError, match="nothing to undo"):
+        g.undo()
+    g.act(v["legal_moves"][0])
+    with pytest.raises(ValueError, match="out of range"):
+        g.undo(5)
+    g.new_hand()
+    assert g.view()["undo_points"] == []  # a new deal starts a fresh history
+
+
+def game_matches_tracker(g):
+    return g.game.observation(g.tracker.state, g.human) == g.game.observation(g.state, g.human)
+
+
+def test_undo_survives_a_practice_detour(server):
+    status, body = call(server + "/api/undo", {})
+    assert status == 400 and "nothing to undo" in json.loads(body)["error"]
+    state = json.loads(call(server + "/api/state")[1])
+    state = json.loads(call(server + "/api/act", {"move": state["legal_moves"][0]})[1])["state"]
+    marks = state["undo_points"]
+    assert len(marks) == 1
+    practice = json.loads(call(server + "/api/new", {"setup": {"dealer": "bot"}})[1])["state"]
+    assert practice["undo_points"] == []
+    back = json.loads(call(server + "/api/new", {})[1])["state"]
+    assert back["undo_points"] == marks
+    status, body = call(server + "/api/undo", {"to": 0})
+    assert status == 200 and json.loads(body)["state"]["undo_points"] == []

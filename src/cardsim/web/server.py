@@ -14,6 +14,8 @@ path                  method  body / result
                               ``{"setup": {...}}``: a practice deal, see
                               :meth:`WebGame.new_hand`)
 ``/api/act``          POST    ``{"move": "pass" | "hearts" | "JH" ...}``
+``/api/undo``         POST    ``{"to": i}`` (optional): take back your moves in
+                              this hand, see :meth:`WebGame.undo`
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
 ``/api/chat``         POST    ``{"message": text}`` -> ``{"reply", "tools"}``
 ====================  ======  ==============================================
@@ -23,6 +25,7 @@ The model key, if any, stays in the server process; the page never sees it.
 
 from __future__ import annotations
 
+import copy
 import html
 import json
 import threading
@@ -175,16 +178,56 @@ class WebGame:
         self.log: list[str] = [f"{what}: {dealer} dealt."]
         self.last_trick: dict[str, Any] | None = None
         self.result: dict[str, Any] | None = None
+        self.history: list[dict[str, Any]] = []
         self._advance()
 
     def _snapshot(self) -> dict[str, Any]:
         return {"state": self.state, "tracker": self.tracker, "log": self.log,
-                "last_trick": self.last_trick, "result": self.result}  # fmt: skip
+                "last_trick": self.last_trick, "result": self.result,
+                "history": self.history}  # fmt: skip
 
     def _restore(self, snap: dict[str, Any]) -> None:
         self.state, self.tracker = snap["state"], snap["tracker"]
         self.log = [*snap["log"], "Back to the match."]
         self.last_trick, self.result = snap["last_trick"], snap["result"]
+        self.history = snap["history"]
+        self.session.tracker = self.tracker
+        if self.assistant is not None:
+            self.assistant.reset()
+
+    def _undo_point(self) -> dict[str, Any]:
+        """Everything a human move (and the bot's replies) can change, copied."""
+        tracker = copy.deepcopy(self.tracker, {id(self.game): self.game})  # share the rules
+        return {"state": self.state, "tracker": tracker, "log": list(self.log),
+                "last_trick": self.last_trick, "result": self.result,
+                "scores": list(self.scores)}  # fmt: skip
+
+    def undo(self, to: int | None = None) -> None:
+        """Take back the human's moves in this hand, and the bot's replies to them.
+
+        Parameters
+        ----------
+        to : int, optional
+            Go back to just before the human's move number ``to`` (0 is their first
+            decision this hand; see ``undo_points`` in :meth:`view`). Default: the last
+            move. Works after the hand ends too (its points come off the score), but
+            not once the next hand is dealt.
+
+        Raises
+        ------
+        ValueError
+            If there is nothing to undo or ``to`` is out of range.
+        """
+        if not self.history:
+            raise ValueError("nothing to undo in this hand")
+        i = len(self.history) - 1 if to is None else int(to)
+        if not 0 <= i < len(self.history):
+            raise ValueError(f"undo point {i} out of range 0..{len(self.history) - 1}")
+        snap = self.history[i]
+        del self.history[i:]
+        self.state, self.tracker = snap["state"], snap["tracker"]
+        self.log, self.last_trick = snap["log"], snap["last_trick"]
+        self.result, self.scores = snap["result"], snap["scores"]
         self.session.tracker = self.tracker
         if self.assistant is not None:
             self.assistant.reset()
@@ -296,6 +339,7 @@ class WebGame:
         if move not in legal:
             raise ValueError(f"{move!r} is not legal now; legal: {' '.join(legal)}")
         action = parse_bid(move) if self.state.phase != Phase.PLAY else parse_card(move)
+        self.history.append(self._undo_point())
         self._apply(action)
         self._advance()
 
@@ -309,14 +353,17 @@ class WebGame:
             :meth:`TableTracker.summary` fields plus ``scores``, ``target``,
             ``hand_no``, ``log``, ``last_trick``, ``result``, ``match_over``,
             ``coach`` (whether a chat backend is configured), ``practice`` (this hand
-            is a practice deal) and ``setup`` (the last practice setup, or ``None``).
+            is a practice deal), ``setup`` (the last practice setup, or ``None``) and
+            ``undo_points``: one ``{"to", "log_index"}`` per human move this hand, where
+            ``log[log_index]`` is that move and ``to`` is what :meth:`undo` takes to go
+            back to just before it.
         """
         v = self.tracker.summary()
         v.update(
             scores={"you": self.scores[self.human], "bot": self.scores[self.bot_seat]},
             target=self.game.config.target_score,
             hand_no=self.hand_no,
-            log=self.log[-40:],
+            log=list(self.log),
             last_trick=self.last_trick,
             result=self.result,
             match_over=self.match_over,
@@ -324,6 +371,7 @@ class WebGame:
             coach_error=self.assistant_error,
             practice=self.practice,
             setup=self.setup,
+            undo_points=[{"to": i, "log_index": len(p["log"])} for i, p in enumerate(self.history)],
         )
         return v
 
@@ -473,6 +521,10 @@ def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> Thr
                         out: dict[str, Any] = {"state": game.view()}
                     elif self.path == "/api/act":
                         game.act(str(body.get("move", "")))
+                        out = {"state": game.view()}
+                    elif self.path == "/api/undo":
+                        to = body.get("to")
+                        game.undo(None if to is None else int(to))
                         out = {"state": game.view()}
                     elif self.path == "/api/hint":
                         out = {"advice": game.hint(body.get("samples"))}

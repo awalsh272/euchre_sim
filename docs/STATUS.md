@@ -46,6 +46,10 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   its prompt now states the bower order and avoids jargon about the analysis bias (live
   suite passes). `list_runs` names a manifest without `run_id` after its folder; before
   this, a scripted run such as `playouts_6k_w100` made `cardsim dashboard` fail.
+- `feature/undo`: Undo in the web game. **Undo**, ⌘/Ctrl+Z, or a click on one of your
+  moves in the log goes back to just before that decision (the bot's replies too, and a
+  finished hand's points), within the current hand; `WebGame.undo`, `/api/undo`. The coach
+  conversation restarts after an undo.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
