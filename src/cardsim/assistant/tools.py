@@ -182,10 +182,18 @@ def lookup_study_stats(
 ) -> dict[str, Any]:
     """Summarize stored study results for decisions matching ``filters``."""
     runs = list_runs(session.results_dir)
+    if not runs.empty:
+        # Only study runs hold decision records; playout runs (playouts.csv) do not.
+        has_records = runs["run_id"].map(
+            lambda r: (Path(session.results_dir) / str(r) / "records.csv").is_file()
+        )
+        runs = runs[has_records]
     if runs.empty:
         raise ToolError("no study results found; run `cardsim study` first")
     if run_id is None:
-        run_id = str(runs.sort_values("created_at").iloc[-1]["run_id"])
+        run_id = str(runs.sort_values("created_at", na_position="first").iloc[-1]["run_id"])
+    elif run_id not in set(runs["run_id"]):
+        raise ToolError(f"no study run {run_id!r}; available: {sorted(runs['run_id'])}")
     try:
         stats = call_success_rate(
             run_id,
