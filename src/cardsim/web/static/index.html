@@ -49,6 +49,9 @@
            background: #fff; color: var(--ink); cursor: pointer; }
   .bids button:hover, .btn:hover { border-color: var(--accent); }
   .bids button.best { border: 2px solid #68d391; }
+  .bids button.suit-red { color: var(--red-suit); }
+  .bids button.suit-black { color: #000; }
+  .bids button.pass { color: var(--muted); font-style: italic; }
   .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   .btn:disabled { opacity: .5; cursor: default; }
   .status { font-size: 15px; font-weight: 600; min-height: 22px; }
@@ -262,7 +265,8 @@ function render() {
       s.legal_moves.forEach(m => {
         const b = document.createElement("button");
         b.textContent = m === "pass" ? "Pass" : `${m} ${SUITS[SUIT_OF[m]]}`;
-        if (m === bestMove) b.className = "best";
+        b.classList.add(m === "pass" ? "pass" : (m === "hearts" || m === "diamonds" ? "suit-red" : "suit-black"));
+        if (m === bestMove) b.classList.add("best");
         b.onclick = () => act(m);
         acts.appendChild(b);
       });
