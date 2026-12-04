@@ -38,13 +38,13 @@ from cardsim.assistant.tools import TableSession
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
-from cardsim.games.euchre.agents import HeuristicAgent
+from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent
 from cardsim.games.euchre.tracker import TableTracker
 from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre
 
 __all__ = ["build_parser", "main"]
 
-_AGENTS = {"heuristic": HeuristicAgent, "random": RandomAgent}
+_AGENTS = {"heuristic": HeuristicAgent, "pimc": PIMCAgent, "random": RandomAgent}
 
 
 def _game(path: str | None) -> TwoHandedEuchre:
@@ -460,7 +460,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--n", type=int, default=1000, help="hands to play")
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--agents", default="heuristic,heuristic",
-                    help="comma-separated agents per seat: heuristic, random")  # fmt: skip
+                    help="comma-separated agents per seat: heuristic, pimc, random")  # fmt: skip
     sp.add_argument("--hands", action="store_true", help="include every hand in --json output")
     sp.set_defaults(func=cmd_simulate)
 
