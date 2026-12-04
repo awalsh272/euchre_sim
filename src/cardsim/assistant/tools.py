@@ -334,8 +334,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "reveal_card",
-        "description": "Record the face-down card that turned up under a played face-up card. "
-        "show_table lists pending reveals by seat and stack.",
+        "description": "Record the face-down card that turned up under a played face-up card, "
+        "exactly as the player reported it. Never guess the card: if the player has not "
+        "said it, ask them. show_table lists pending reveals by seat and stack.",
         "parameters": {
             "type": "object",
             "properties": {
