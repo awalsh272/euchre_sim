@@ -30,7 +30,7 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/games/euchre/agents.py` | `suit_strength` (visible-card heuristic), `HeuristicAgent(call_threshold=6.0)`. |
 | `src/cardsim/games/euchre/tracker.py` | `TableTracker`: follows a real hand from one seat (`new`, `bid`, `play`, `reveal`, `pending_reveals`, `summary`, `to_dict`/`from_dict`). Unseen cards are placeholders, re-dealt when an event contradicts them, so `tracker.state` works with every analysis function. |
 | `src/cardsim/games/euchre/dd.py` | Pure-Python double-dummy solver (reference), plus `with_call`, `make_solver(backend)`, `play_metrics`, `evaluate_play`. |
-| `src/cardsim/games/euchre/chance.py` | `ChanceSolver`: expectiminimax with both hands known and face-down cards drawn at random when revealed (respects `flip_timing`); expected caller net points per card. Pure Python, exact, practical up to about 7–8 tricks left. |
+| `src/cardsim/games/euchre/chance.py` | `ChanceSolver`: expectiminimax with both hands known and face-down cards drawn at random when revealed (respects `flip_timing`); expected caller net points per card. Pure Python, exact, practical up to about 7–8 tricks left; `chance_depth` and `chance_samples` give cheaper approximations (measured, not better than double-dummy). |
 | `src/cardsim/games/euchre/dd_numba.py` | Compiled double-dummy solver with the same API (the default backend). |
 | `src/cardsim/solvers/minimax.py` | Generic alpha-beta + transposition table over any `Game`; the test reference. |
 | `src/cardsim/solvers/pimc.py` | Generic PIMC: `pimc(game, state, player, evaluate_actions, mode=...)` returns `PIMCResult`. |

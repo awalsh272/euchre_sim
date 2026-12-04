@@ -10,7 +10,8 @@ face-up card. The plan had two candidate changes:
    ([chance.py](../../src/cardsim/games/euchre/chance.py), `ChanceSolver`) with both
    hands known and each face-down card drawn at random when the rules reveal it.
 
-This page measures whether either is worth building. Raw outputs are in
+This page measures whether either is worth building, and (section 4) whether cheaper
+versions of change 2 are a usable middle ground. Raw outputs are in
 `results/phase0/` (gitignored).
 
 ## Caveats (read first)
@@ -103,21 +104,68 @@ version would take about a minute per hand, times 495 hands, for one bid. **An e
 chance solve at the bid is out of reach**; a compiled solver is practical for play from
 about 8 tricks left on.
 
+## 4. Cheaper face-down models
+
+`scripts/chance_variants.py` compares cheaper versions of `ChanceSolver` with the exact one
+on the same positions and opponent hands:
+
+- **k0, k1, k2** (`chance_depth=k`): the next k turn-ups are left to chance. After that,
+  both players are taken to know the rest, averaged over 12 double-dummy layouts.
+- **m2, m3** (`chance_samples=m`): every turn-up is left to chance, but only m random
+  cards are tried at each.
+
+Regret per decision in points, valued by the exact solver, with the share of decisions
+where the method picks a worse card in brackets:
+
+| Tricks left | n | Today (DD) | k0 | k1 | k2 | m2 | m3 |
+|---|---|---|---|---|---|---|---|
+| 6 | 165 | 0.003 ± 0.002 [4%] | 0.004 ± 0.002 [5%] | 0.000 [0%] | 0.000 [0%] | 0.008 ± 0.003 [7%] | 0.001 ± 0.001 [2%] |
+| 7 | 169 | 0.006 ± 0.002 [7%] | 0.011 ± 0.004 [10%] | 0.004 ± 0.003 [2%] | 0.000 [0%] | 0.021 ± 0.006 [13%] | 0.003 ± 0.001 [6%] |
+| 8 | 47 | 0.002 ± 0.001 [6%] | 0.009 ± 0.005 [17%] | 0.002 ± 0.002 [2%] | 0.001 ± 0.001 [6%] | 0.024 ± 0.009 [28%] | 0.003 ± 0.002 [6%] |
+| 9 | 35 | 0.003 ± 0.001 [14%] | 0.013 ± 0.006 [26%] | 0.010 ± 0.003 [29%] | 0.002 ± 0.002 [6%] | 0.016 ± 0.006 [31%] | 0.008 ± 0.004 [17%] |
+
+T = 9 uses 4 sampled opponent hands per position (all hands for T ≤ 8). n at T = 8–9
+is small. Seconds per opponent hand (median), pure Python:
+
+| Tricks left | Today (DD) | k0 | k1 | k2 | m2 | m3 | Exact |
+|---|---|---|---|---|---|---|---|
+| 6 | 0.001 | 0.007 | 0.021 | 0.027 | 0.019 | 0.021 | 0.022 |
+| 7 | 0.007 | 0.022 | 0.13 | 0.24 | 0.14 | 0.17 | 0.18 |
+| 8 | 0.046 | 0.066 | 0.63 | 1.7 | 1.1 | 1.2 | 1.3 |
+| 9 | 0.29 | 0.18 | 2.3 | 15 | 8.7 | 9.6 | 11 |
+| 10 (n = 17, 2 hands) | 0.90 | 0.66 | 12.5 | 114 | — | 108 | — |
+
+The DD column enumerates up to 120 layouts per hand, so it is not one 2.5 ms solve.
+
+- **None of the cheap models beats today's method reliably.** k1 helps at 6–7 tricks left
+  but is worse by 9. k2 matches today at 8–9 tricks left at about 50× the cost. m2's
+  sampling noise costs more than clairvoyance does. m3 is about today's level.
+- **k0 is worse than today's method.** It values a card that turns something up with the
+  "both players know everything from now on" model, and a card that doesn't with honest
+  play, so the comparison between them is skewed (a horizon effect). Of k0's 33 wrong
+  cards at 6–8 tricks left, 14 wrongly play a card with a face-down card under it, against
+  5 of 21 for today's method. Today's method is wrong the same way for every card, so its
+  error largely cancels.
+- **The approximations don't break the cost growth.** k1 still grows about 5× per trick
+  and k2 and m3 about 7–8×, close to the exact solver. The cost is the play tree itself:
+  with expected points instead of trick counts, the search has no threshold pruning,
+  unlike the double-dummy solver.
+
 ## Conclusions
 
 - **Drop change 1** (stratify over hands): about 1.25× efficiency. The noise is in the
   face-down layouts.
-- **The face-down model matters, but late in the hand the effect is small**: a different
-  card in 4–8% of decisions, about 0.02 points per hand from the last 8 tricks, no bias in
-  reported values.
-- **The open question is the early hand and the bid**, where the face-downs carry 80% of
-  the uncertainty but an exact solve is too slow. Options, from cheapest:
-  1. Port `ChanceSolver` to numba and play `PIMCAgent` with it from ≤ 7–8 tricks left
-     against today's agent in `cardsim simulate`: a direct measure of the late-hand gain
-     in real play.
-  2. A sampled version (draw a few turn-up outcomes at each chance node instead of all of
-     them) to measure regret at 9–12 tricks left and at the bid.
-  3. Leave the bid on double-dummy and record the face-down model as a known bias.
+- **Today's face-down model costs little where it can be measured.** From 6 to 9 tricks
+  left it picks a worse card in 4–14% of decisions, at about 0.002–0.006 points each, with
+  no bias in reported values.
+- **No cheaper honest model beats it** (section 4): each one either loses more to its own
+  approximation than clairvoyance costs, or costs about as much as the exact solve.
+- **Recommendation: keep double-dummy PIMC** and record the face-down model as a known,
+  measured bias. The early hand and the bid remain unmeasured: an exact solve there is out
+  of reach, and the cheap models are not accurate enough to stand in for it.
+- If this is revisited, the lever is the search, not the chance model: expectiminimax
+  with alpha-beta-style pruning on chance nodes (Star1/Star2), using the −2 to +2 score
+  range, compiled with numba. Whether that reaches 10–12 tricks left is unknown.
 
 ## Reproduce
 
@@ -128,8 +176,16 @@ uv run python scripts/chance_endgames.py --tricks 4 5 6 7 --positions 200 --jobs
     --out results/phase0/endgames_4to7.json
 uv run python scripts/chance_endgames.py --tricks 8 --positions 50 --jobs 10 \
     --out results/phase0/endgames_8.json
+uv run python scripts/chance_variants.py --tricks 6 7 --positions 200 --exact --jobs 10 \
+    --out results/phase0/variants_67.json
+uv run python scripts/chance_variants.py --tricks 8 --positions 60 --exact --jobs 10 \
+    --out results/phase0/variants_8.json
+uv run python scripts/chance_variants.py --tricks 9 --positions 40 --max-hands 4 --exact \
+    --jobs 10 --out results/phase0/variants_9.json
+uv run python scripts/chance_variants.py --tricks 10 --positions 20 --max-hands 2 \
+    --methods dd k0 k1 k2 m3 --jobs 10 --out results/phase0/variants_10.json
 ```
 
-Seeds 0–199 (positions: 0–199 for T = 4–7, 0–49 for T = 8). The solver is checked
+Seeds start at 0 for every run. The solver is checked
 against a brute-force expectiminimax built from the game rules in
 [tests/test_chance.py](../../tests/test_chance.py).

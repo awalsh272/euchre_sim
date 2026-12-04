@@ -237,7 +237,7 @@ difference therefore has a smaller error than the two standard errors suggest.
 - **Pass approximation.** See `pass_mode` above.
 - **Known face-down cards.** Each world fixes what lies under every face-up card, so
   both players play as if they knew it. Measured late in the hand, this picks a different
-  card in 4–8% of decisions at about 0.005 points each and does not bias the values
+  card in 4–14% of decisions at about 0.002–0.006 points each and does not bias the values
   ([chance_flips_phase0.md](docs/findings/chance_flips_phase0.md)).
 - **No inference from actions.** Worlds are uniform apart from shown-out suits. PIMC does
   not reason that, for example, an opponent who passed is probably weak.

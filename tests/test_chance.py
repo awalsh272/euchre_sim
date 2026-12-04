@@ -1,4 +1,5 @@
 import itertools
+import math
 from dataclasses import replace
 
 import numpy as np
@@ -153,3 +154,53 @@ def test_chance_rejects_bidding_state():
     game = TwoHandedEuchre()
     with pytest.raises(ValueError):
         ChanceSolver(game, game.new_state(np.random.default_rng(0)))
+
+
+# ------------------------------------------------------------- approximations
+@pytest.mark.parametrize("seed", range(0, 24, 2))
+def test_unlimited_approximations_are_exact(seed):
+    game = TwoHandedEuchre()
+    st = random_endgame(game, seed, tricks_left=5)
+    exact = ChanceSolver(game, st).action_values()
+    deep = ChanceSolver(game, st, chance_depth=8).action_values()
+    wide = ChanceSolver(game, st, chance_samples=8).action_values()
+    assert deep == pytest.approx(exact)
+    assert wide == pytest.approx(exact)
+
+
+@pytest.mark.parametrize("seed", [0, 2, 4, 8, 14, 16, 18, 20])
+def test_leaf_is_mean_double_dummy_over_layouts(seed):
+    game = TwoHandedEuchre()
+    st = random_endgame(game, seed, tricks_left=5)
+    slots = _unseen_slots(st)
+    assert not st.trick and 1 <= len(slots) <= 3
+    cards = [st.down[q][i] for q, i in slots]
+    total = 0.0
+    for perm in itertools.permutations(cards):
+        down = [list(st.down[0]), list(st.down[1])]
+        for (q, i), c in zip(slots, perm, strict=True):
+            down[q][i] = c
+        world = replace(st, down=(tuple(down[0]), tuple(down[1])))
+        total += net(
+            game, replace(st, tricks_won=_won(st, DoubleDummySolver(world).caller_tricks()))
+        )
+    ref = total / math.factorial(len(cards))
+    solver = ChanceSolver(game, st, chance_depth=0)
+    won = st.tricks_won[st.caller]
+    got = solver._leaf(solver._avail, solver._cov, solver._pool, (), st.leader, won)
+    assert got == pytest.approx(ref)
+
+
+def test_sampled_turn_ups_are_reproducible():
+    game = TwoHandedEuchre()
+    st = random_endgame(game, 10, tricks_left=6)
+    a = ChanceSolver(game, st, chance_samples=2, seed=3).action_values()
+    b = ChanceSolver(game, st, chance_samples=2, seed=3).action_values()
+    assert a == b
+
+
+def test_chance_depth_needs_after_trick():
+    game = TwoHandedEuchre(TwoHandedEuchreConfig(flip_timing="immediate"))
+    st = random_endgame(game, 2, tricks_left=5)
+    with pytest.raises(NotImplementedError):
+        ChanceSolver(game, st, chance_depth=1)

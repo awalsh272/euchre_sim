@@ -75,9 +75,11 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
   bid's uncertainty is the face-down layout, so stratifying over the 495 opponent hands
   gains only about 1.25× (dropped). With 6–8 tricks left, today's double-dummy PIMC picks a
-  different card in 4–8% of decisions, costing about 0.003–0.006 points each, with no
+  different card in 4–14% of decisions, costing about 0.002–0.006 points each, with no
   bias in reported values. The exact solve costs 6–8× more per extra trick, out of reach
-  at the bid.
+  at the bid. Cheaper variants (`chance_depth`, `chance_samples`) don't beat today's
+  method: they either lose more to their own approximation or cost as much as the exact
+  solve.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -102,10 +104,9 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Chance flips (face-down cards as chance, not known)
 
-- **Decision for the owner:** what to do after Phase 0 (see the findings page): port
-  `ChanceSolver` to numba and test `PIMCAgent` with it late in the hand in
-  `cardsim simulate`; build a sampled version to measure the early hand and the bid; or
-  record the face-down model as a known bias and stop.
+- Phase 0 recommends keeping double-dummy PIMC (see the findings page). Revisit only with
+  a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
+  hand and the bid.
 
 ### Coach
 
