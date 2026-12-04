@@ -1,0 +1,89 @@
+# AGENTS.md
+
+A guide for AI agents (and people) working on or querying `cardsim`. Start with
+[README.md](README.md) for the rules as implemented and the methodology.
+
+## Commands
+
+```bash
+uv sync                       # install (Python >= 3.12)
+uv run pytest                 # tests
+uv run ruff check .           # lint
+uv run ruff format .          # format
+uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs)
+```
+
+## Architecture map
+
+| Path | What it holds |
+|---|---|
+| `src/cardsim/core/cards.py` | `DeckSpec` (card ids are suit-major: `card = suit * n_ranks + rank`, plus `copy * deck_size` for multi-copy decks), `Deck`, bitmask helpers. Sets of cards are Python int bitmasks everywhere. |
+| `src/cardsim/core/game.py` | The `Game` protocol: `new_state`, `current_player`, `legal_actions`, `apply`, `is_terminal`, `returns`, `observation`, `determinize`, `state_key`, `action_name`. States are immutable; actions are ints. |
+| `src/cardsim/core/registry.py`, `config.py` | `register_game(name, config_cls, factory)`; `load_game(path)` builds a game from TOML and rejects unknown keys. |
+| `src/cardsim/core/agents.py`, `simulate.py` | `RandomAgent`, `HumanAgent`; `play_hand` / `run_many` (hand *i* uses `seed + i`). |
+| `src/cardsim/games/euchre/rules.py` | Euchre deck, `trump_tables(trump)` (effective suit, strength, suit masks, `beats`), `legal_follow_mask`. Shared by every euchre variant. |
+| `src/cardsim/games/euchre/two_handed.py` | `TwoHandedEuchre` and `TwoHandedState`. Actions: `0..23` play a card, `24..27` call suit (`CALL_BASE = 24`), `28` pass. `count_worlds` / `determinize` / `enumerate_worlds` handle hidden information. |
+| `src/cardsim/games/euchre/config.py` | `TwoHandedEuchreConfig` rule options and `score()`. |
+| `src/cardsim/games/euchre/agents.py` | `suit_strength` (visible-card heuristic), `HeuristicAgent(call_threshold=6.0)`. |
+| `src/cardsim/games/euchre/dd.py` | Pure-Python double-dummy solver (reference), plus `with_call`, `make_solver(backend)`, `play_metrics`, `evaluate_play`. |
+| `src/cardsim/games/euchre/dd_numba.py` | Compiled double-dummy solver with the same API (the default backend). |
+| `src/cardsim/solvers/minimax.py` | Generic alpha-beta + transposition table over any `Game`; the test reference. |
+| `src/cardsim/solvers/pimc.py` | Generic PIMC: `pimc(game, state, player, evaluate_actions, mode=...)` returns `PIMCResult`. |
+| `src/cardsim/analysis/bidding.py` | `evaluate_bid` (calls + pass, `pass_mode`). |
+| `src/cardsim/analysis/play.py` | `recommend_play`. |
+| `src/cardsim/analysis/features.py` | `hand_features` (visible-card features per candidate trump). |
+| `src/cardsim/analysis/study.py` | `run_study` writes `results/<run_id>/manifest.json` + `records.csv`. |
+| `src/cardsim/analysis/query.py` | `list_runs`, `load_run`, `load_manifest`, `apply_filters`, `call_success_rate`, `hand_state`, `best_call_for`. |
+| `src/cardsim/cli.py` | The `cardsim` command. |
+| `configs/` | TOML rule sets (`two_handed_euchre.toml` = house rules, `two_handed_euchre_chellman.toml` = per-trick scoring). |
+| `docs/results_schema.md` | Every manifest field and records column. |
+
+## How to answer questions
+
+| Question | Call |
+|---|---|
+| "Should I call or pass with this hand?" / "Which suit?" | `query.best_call_for({"hand": ..., "up": ..., "opp_up": ..., "role": "non_dealer"})`, or `uv run cardsim analyze-deal --hand "..." --up "..." --opp-up "..." --json`. It uses stored study rows when the same visible cards were studied, else evaluates fresh. |
+| "I'm the stuck dealer, which suit?" | Same, with `"role": "dealer_stuck"` / `--role dealer_stuck`. |
+| "What are the odds for each option on this deal?" | `evaluate_bid(game, state, n_samples=400, seed=...)`; read `options[name].metrics["make"/"march"/"euchred"/"ev"]`. |
+| "Which card should I play?" | `recommend_play(game, state)`; `best()`, `cards[name].metrics`. |
+| "How often does calling with ≥ 3 trumps and a bower succeed?" | `query.call_success_rate(run_id, decision_role="non_dealer", trumps_hearts=(3, None), right_hearts=1)`. For "the hand's best suit", filter on `best_strength_suit` or work with `load_run` + pandas. |
+| "How often should the non-dealer pass?" | `uv run cardsim summarize RUN_ID --json` → `roles.non_dealer.best_action_counts`, `call_rate`. |
+| "How good is the heuristic agent?" | `summarize` → `heuristic_matches_best`, `heuristic_ev_loss`. |
+| "What studies exist?" | `query.list_runs()` / `uv run cardsim list-runs --json`. |
+| "How do these rules play out between agents?" | `uv run cardsim simulate --n 10000 --agents heuristic,random --json`. |
+| A question the stored data can't answer | Run a targeted study: `uv run cardsim study --n N --samples S --pass-mode ... --run-id ...`, then query it. |
+
+When reporting numbers, include the sample size and standard error, and mention the
+relevant bias: `pass_mode` for pass values, strategy fusion for play and bid values (see
+the README's Methodology section, or the `notes` field in results and manifests).
+
+## How to add a new game
+
+1. Write a frozen config dataclass of rule options with validation in `__post_init__`.
+2. Implement the `Game` protocol (`src/cardsim/core/game.py`) with immutable states and
+   int actions. For PIMC, also implement `determinize`, and optionally `count_worlds` and
+   `enumerate_worlds` for exhaustive mode. Add `summary(state)` if `run_many` should
+   record game-specific fields.
+3. Register it in the game package's `__init__.py`:
+   `register_game("my_game", MyConfig, MyGame)`, and import that package from
+   `src/cardsim/games/__init__.py`.
+4. Add `configs/my_game.toml` (`game = "my_game"` and a `[rules]` table).
+5. Add tests in `tests/`: rules, random-play invariants, determinization consistency,
+   and the generic `Minimax` against any fast solver you write.
+
+Euchre variants (3- and 4-handed) should reuse `games/euchre/rules.py`.
+
+## Conventions
+
+- **uv** for everything; **ruff** for lint and format (rules `E,F,I,B,UP,NPY,D,SIM,RUF`,
+  line length 100).
+- **numpy-style docstrings** on every public object (tests are exempt).
+- Keep hot paths on int bitmasks. Keep the pure-Python solver as the reference whenever
+  you add a compiled one, and test that they agree.
+- **Gitflow**: `main` and `develop`; one `feature/*` branch and one PR into `develop` per
+  section. Stack branches when a section depends on an unmerged one.
+- **No AI attribution** in commit messages or PR bodies (no `Co-Authored-By`, no
+  "Generated with" lines).
+- Merge a feature branch only after the full test suite and ruff pass on it.
+- Study outputs go to `results/` (gitignored). Bump `SCHEMA_VERSION` in
+  `analysis/study.py` and update `docs/results_schema.md` when the records layout changes.
