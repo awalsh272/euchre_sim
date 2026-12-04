@@ -181,3 +181,7 @@ cython_debug/
 .cursorindexingignore
 # Study outputs
 results/
+
+# Claude Code local state (skills and launch.json are tracked)
+.claude/worktrees/
+.claude/settings.local.json

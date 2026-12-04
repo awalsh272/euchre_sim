@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "play-web",
+      "runtimeExecutable": "uv",
+      "runtimeArgs": ["run", "cardsim", "play-web", "--no-browser", "--seed", "3", "--port", "8765"],
+      "port": 8765
+    }
+  ]
+}
