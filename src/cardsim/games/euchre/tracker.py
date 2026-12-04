@@ -292,9 +292,9 @@ class TableTracker:
         -------
         list of str
             Bids (``"pass"``, suit names) or card names; empty if it is not the
-            player's turn.
+            player's turn or a turned-up card has not been given yet.
         """
-        if self.state.to_act != self.seat:
+        if self.state.to_act != self.seat or self._unconfirmed:
             return []
         out = []
         for a in self.game.legal_actions(self.state):
@@ -313,7 +313,8 @@ class TableTracker:
         -------
         dict
             Phase, seats, trump, caller, the player's hand and both tables (hidden
-            face-down cards shown as ``"??"``), the trick, tricks won, who is to act,
+            face-down cards shown as ``"/??"``; a card that has turned up but not been
+            given yet as ``"??"``), the trick, tricks won, who is to act,
             legal moves and pending reveals.
         """
         s = self.state
@@ -325,6 +326,8 @@ class TableTracker:
             for i in range(_N_STACKS):
                 top = obs.up[p][i]
                 label = n(top) if top != NO_CARD else "--"
+                if (p, i) in self._unconfirmed:
+                    label = "??"  # turned up, but the player has not said what it is
                 if obs.hidden_down[p][i]:
                     label += "/??"
                 out.append(label)
