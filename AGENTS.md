@@ -10,7 +10,8 @@ uv sync                       # install (Python >= 3.12)
 uv run pytest                 # tests
 uv run ruff check .           # lint
 uv run ruff format .          # format
-uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs)
+uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard)
+uv run cardsim dashboard      # rebuild results/dashboard.html after any new study
 ```
 
 ## Architecture map
@@ -33,6 +34,7 @@ uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, l
 | `src/cardsim/analysis/play.py` | `recommend_play`. |
 | `src/cardsim/analysis/features.py` | `hand_features` (visible-card features per candidate trump). |
 | `src/cardsim/analysis/study.py` | `run_study` writes `results/<run_id>/manifest.json` + `records.csv`. |
+| `src/cardsim/analysis/dashboard.py` | `dashboard_data(results_dir)` (JSON-safe summaries of every finished run) and the self-contained HTML dashboard written by `cardsim dashboard`. |
 | `src/cardsim/analysis/query.py` | `list_runs`, `load_run`, `load_manifest`, `apply_filters`, `call_success_rate`, `hand_state`, `best_call_for`. |
 | `src/cardsim/cli.py` | The `cardsim` command. |
 | `configs/` | TOML rule sets (`two_handed_euchre.toml` = house rules, `two_handed_euchre_chellman.toml` = per-trick scoring). |
@@ -49,6 +51,7 @@ uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, l
 | "How often does calling with ≥ 3 trumps and a bower succeed?" | `query.call_success_rate(run_id, decision_role="non_dealer", trumps_hearts=(3, None), right_hearts=1)`. For "the hand's best suit", filter on `best_strength_suit` or work with `load_run` + pandas. |
 | "How often should the non-dealer pass?" | `uv run cardsim summarize RUN_ID --json` → `roles.non_dealer.best_action_counts`, `call_rate`. |
 | "How good is the heuristic agent?" | `summarize` → `heuristic_matches_best`, `heuristic_ev_loss`. |
+| "Show me the results" / "Update the dashboard" | `uv run cardsim dashboard` → `results/dashboard.html`; for data, `dashboard_data("results")`. |
 | "What studies exist?" | `query.list_runs()` / `uv run cardsim list-runs --json`. |
 | "How do these rules play out between agents?" | `uv run cardsim simulate --n 10000 --agents heuristic,random --json`. |
 | A question the stored data can't answer | Run a targeted study: `uv run cardsim study --n N --samples S --pass-mode ... --run-id ...`, then query it. |

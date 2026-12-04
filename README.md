@@ -26,7 +26,11 @@ uv run cardsim analyze-deal --hand "JH JD AH 9C" --up "KH TS QD 9S" --opp-up "AS
 uv run cardsim study --n 2000 --samples 200 --run-id pilot   # batch study -> results/pilot/
 uv run cardsim summarize pilot
 uv run cardsim list-runs
+uv run cardsim dashboard                   # rebuild results/dashboard.html from every finished study
 ```
+
+Rerun `cardsim dashboard` after each `cardsim study`: it rebuilds a self-contained HTML
+dashboard (no server needed) of every finished run in `results/`.
 
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).
@@ -173,7 +177,7 @@ configs/                 TOML rule sets
 src/cardsim/core/        game-agnostic: cards/bitmasks, Game protocol, registry, config, agents, simulate
 src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solvers
 src/cardsim/solvers/     generic minimax and PIMC
-src/cardsim/analysis/    bidding, play, features, study, query
+src/cardsim/analysis/    bidding, play, features, study, query, dashboard
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```
