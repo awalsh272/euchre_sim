@@ -39,6 +39,7 @@ __all__ = [
     "DoubleDummySolver",
     "PlayMetrics",
     "evaluate_play",
+    "make_solver",
     "play_metrics",
     "with_call",
 ]
@@ -391,8 +392,48 @@ def play_metrics(game: TwoHandedEuchre, caller: int, player: int, caller_tricks:
     )
 
 
+BACKENDS = ("numba", "python")
+
+
+def make_solver(state: TwoHandedState, backend: str = "numba", prune_equivalent: bool = True):
+    """Build a double-dummy solver for ``state`` with the chosen backend.
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        Fully known play-phase state.
+    backend : {"numba", "python"}, default "numba"
+        ``"numba"`` uses the compiled solver in
+        :mod:`cardsim.games.euchre.dd_numba` (about 10x faster); ``"python"`` uses
+        :class:`DoubleDummySolver`. Both give identical results.
+    prune_equivalent : bool, default True
+        Search only one card of each run of equivalent cards.
+
+    Returns
+    -------
+    DoubleDummySolver or NumbaDoubleDummySolver
+        A solver with ``caller_tricks``, ``remaining_caller_tricks`` and
+        ``action_values`` methods.
+
+    Raises
+    ------
+    ValueError
+        If ``backend`` is unknown.
+    """
+    if backend == "python":
+        return DoubleDummySolver(state, prune_equivalent)
+    if backend == "numba":
+        from cardsim.games.euchre.dd_numba import NumbaDoubleDummySolver
+
+        return NumbaDoubleDummySolver(state, prune_equivalent)
+    raise ValueError(f"backend must be one of {BACKENDS}")
+
+
 def evaluate_play(
-    game: TwoHandedEuchre, world: TwoHandedState, player: int | None = None
+    game: TwoHandedEuchre,
+    world: TwoHandedState,
+    player: int | None = None,
+    backend: str = "numba",
 ) -> dict[int, dict[str, float]]:
     """Return double-dummy metrics for every legal card in a fully known world.
 
@@ -407,6 +448,8 @@ def evaluate_play(
         Play-phase state with every card known.
     player : int, optional
         Seat whose net points are ``ev``; defaults to the player to act.
+    backend : {"numba", "python"}, default "numba"
+        Solver backend (see :func:`make_solver`).
 
     Returns
     -------
@@ -415,7 +458,7 @@ def evaluate_play(
     """
     if player is None:
         player = world.to_act
-    values = DoubleDummySolver(world).action_values()
+    values = make_solver(world, backend).action_values()
     return {
         card: play_metrics(game, world.caller, player, tricks).to_dict()
         for card, tricks in values.items()

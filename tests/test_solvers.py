@@ -5,7 +5,14 @@ import pytest
 
 from cardsim.games.euchre.agents import HeuristicAgent
 from cardsim.games.euchre.config import TwoHandedEuchreConfig
-from cardsim.games.euchre.dd import DoubleDummySolver, evaluate_play, play_metrics, with_call
+from cardsim.games.euchre.dd import (
+    DoubleDummySolver,
+    evaluate_play,
+    make_solver,
+    play_metrics,
+    with_call,
+)
+from cardsim.games.euchre.dd_numba import NumbaDoubleDummySolver
 from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
 from cardsim.solvers.minimax import Minimax
 from cardsim.solvers.pimc import pimc
@@ -92,6 +99,49 @@ def test_play_metrics():
     assert (m.ev, m.make, m.march, m.euchred) == (2.0, 0.0, 0.0, 1.0)
     m = play_metrics(game, caller=1, player=1, caller_tricks=8)
     assert m.ev == 1.0 and m.caller_tricks == 8.0
+
+
+# --------------------------------------------------------------------- numba
+@pytest.mark.parametrize("seed", range(40))
+def test_numba_matches_python(seed):
+    game = TwoHandedEuchre()
+    st = random_endgame(game, seed, tricks_left=12 - seed % 12)
+    py = DoubleDummySolver(st)
+    for prune in (True, False):
+        nb = NumbaDoubleDummySolver(st, prune_equivalent=prune)
+        assert nb.caller_tricks() == py.caller_tricks()
+        assert nb.remaining_caller_tricks() == py.remaining_caller_tricks()
+    assert NumbaDoubleDummySolver(st).action_values() == py.action_values()
+
+
+@pytest.mark.parametrize("seed", range(20))
+def test_numba_matches_minimax_on_endgames(seed):
+    game = TwoHandedEuchre()
+    st = random_endgame(game, 500 + seed, tricks_left=3)
+    ref, ref_actions = minimax_caller_tricks(game, st)
+    nb = NumbaDoubleDummySolver(st)
+    assert nb.caller_tricks() == ref
+    assert nb.action_values() == ref_actions
+
+
+def test_interleaved_numba_solvers_stay_independent():
+    # Solvers share one cache table; interleaving them must not change results.
+    game = TwoHandedEuchre()
+    states = [random_endgame(game, s, tricks_left=10) for s in range(6)]
+    expected = [DoubleDummySolver(st).caller_tricks() for st in states]
+    solvers = [NumbaDoubleDummySolver(st) for st in states]
+    for _ in range(2):
+        assert [sv.caller_tricks() for sv in solvers] == expected
+
+
+def test_make_solver_backends():
+    game = TwoHandedEuchre()
+    st = random_endgame(game, 7, tricks_left=6)
+    assert isinstance(make_solver(st, "python"), DoubleDummySolver)
+    assert isinstance(make_solver(st), NumbaDoubleDummySolver)
+    assert evaluate_play(game, st, backend="python") == evaluate_play(game, st)
+    with pytest.raises(ValueError):
+        make_solver(st, "fortran")
 
 
 # ------------------------------------------------------------------- minimax
