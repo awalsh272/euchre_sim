@@ -51,6 +51,14 @@ Released **0.2.0** (tag `v0.2.0`). Since then on `develop`:
   finished hand's points), within the current hand; `WebGame.undo`, `/api/undo`. The coach
   conversation restarts after an undo.
 
+- `feature/app-guides`: the dashboard shows pooled runs (same settings, disjoint
+  deals; `pilot_2k_w200+ext_8k_w200` is the default view) and, for runs of 1,000+ deals,
+  player guides: the call/pass point count with its gain at each total and out-of-fold
+  gain over the current agent, cautious/aggressive thresholds, the trump x bower chart and
+  the suit-choice weights. The fitting code moved to `cardsim.analysis.guides` (the
+  scripts' output is unchanged). The coach has an effort setting: `--effort` on
+  `assistant` and `play-web`, and a selector in the coach panel.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -74,16 +82,15 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Coach
 
-- An `--effort` flag for `play-web` and `assistant`; let the coach report
-  `pass_mode=omniscient` advice alongside the default.
+- Let the coach report `pass_mode=omniscient` advice alongside the default.
 - Known model slips at low effort: speaking as the player and rules misstatements. The
   prompt now covers the bower order and plain wording for the analysis bias; watch for
   others.
 
 ### Web app
 
-- A stronger opponent: a PIMC play bot (being built for the playout study) as an option.
-- Show the pooled 10k results and the player guides (point count, chart) on the dashboard.
+- A stronger opponent: `PIMCAgent` (on `feature/playout-rules`, not yet merged) as a
+  `--bot pimc` option once that branch lands; a bidder using the point count.
 - An auto-hint toggle, match history, saved practice setups.
 
 ### Later phases

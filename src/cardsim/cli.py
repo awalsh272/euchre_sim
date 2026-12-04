@@ -33,7 +33,7 @@ from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
 from cardsim.assistant.agent import Assistant
-from cardsim.assistant.backends import BACKENDS, make_backend
+from cardsim.assistant.backends import BACKENDS, EFFORTS, make_backend
 from cardsim.assistant.tools import TableSession
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
@@ -382,7 +382,8 @@ def cmd_assistant(args: argparse.Namespace) -> None:
                                      pass_mode=args.pass_mode,
                                      results_dir=args.results_dir)  # fmt: skip
     try:
-        backend = make_backend(args.backend, model=args.model, base_url=args.base_url)
+        backend = make_backend(args.backend, model=args.model, base_url=args.base_url,
+                           effort=args.effort)  # fmt: skip
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
     bot = Assistant(session, backend, on_tool=None if args.quiet else _show_tool)
@@ -431,10 +432,12 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     if args.backend != "none":
 
         def factory() -> Any:
-            return make_backend(args.backend, model=args.model, base_url=args.base_url)
+            return make_backend(args.backend, model=args.model, base_url=args.base_url,
+                                effort=args.effort)  # fmt: skip
 
     game = WebGame(_game(args.config), human=args.seat, seed=args.seed, samples=args.samples,
-                   backend_factory=factory, results_dir=args.results_dir)  # fmt: skip
+                   backend_factory=factory, results_dir=args.results_dir,
+                   coach_effort=args.effort)  # fmt: skip
     serve(game, args.host, args.port, open_browser=not args.no_browser)
 
 
@@ -538,6 +541,8 @@ def build_parser() -> argparse.ArgumentParser:
                     "endpoint, e.g. a local Ollama)")  # fmt: skip
     sp.add_argument("--model", help="model id (default: claude-haiku-5-5 / $OPENAI_MODEL)")
     sp.add_argument("--base-url", help="openai: endpoint (default $OPENAI_BASE_URL or Ollama)")
+    sp.add_argument("--effort", choices=EFFORTS, default="low",
+                    help="anthropic: reasoning effort (higher is slower and dearer)")  # fmt: skip
     sp.add_argument("--samples", type=int, default=200, help="worlds per advice call")
     sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
     sp.add_argument("--results-dir", default="results", help="study results for stats")
@@ -556,6 +561,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="coach model provider, or none to hide the coach")  # fmt: skip
     sp.add_argument("--model", help="coach model id")
     sp.add_argument("--base-url", help="openai: endpoint")
+    sp.add_argument("--effort", choices=EFFORTS, default="low",
+                    help="anthropic: coach reasoning effort (changeable in the page)")  # fmt: skip
     sp.add_argument("--results-dir", default="results")
     sp.add_argument("--no-browser", action="store_true", help="do not open a browser")
     sp.set_defaults(func=cmd_play_web)

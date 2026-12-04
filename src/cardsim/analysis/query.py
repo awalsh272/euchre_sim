@@ -44,6 +44,7 @@ __all__ = [
     "hand_state",
     "list_runs",
     "load_manifest",
+    "load_pooled",
     "load_run",
 ]
 
@@ -89,6 +90,25 @@ def list_runs(results_dir: str | Path = DEFAULT_RESULTS) -> pd.DataFrame:
         )
     df = pd.DataFrame(rows)
     return df.sort_values("created_at", ascending=False, ignore_index=True) if rows else df
+
+
+def load_pooled(spec: str, results_dir: str | Path = DEFAULT_RESULTS) -> pd.DataFrame:
+    """Load runs joined with ``+`` as one table, dropping repeated (seed, role) rows.
+
+    Parameters
+    ----------
+    spec : str
+        A run id, or several joined with ``+`` (e.g. ``"pilot_2k_w200+ext_8k_w200"``).
+    results_dir : str or Path, default "results"
+        Directory holding run folders.
+
+    Returns
+    -------
+    pandas.DataFrame
+        The concatenated records.
+    """
+    df = pd.concat([load_run(r, results_dir) for r in spec.split("+")], ignore_index=True)
+    return df.drop_duplicates(subset=["seed", "decision_role"]).reset_index(drop=True)
 
 
 def load_manifest(run_id: str, results_dir: str | Path = DEFAULT_RESULTS) -> dict[str, Any]:

@@ -228,3 +228,20 @@ def test_undo_survives_a_practice_detour(server):
     assert back["undo_points"] == marks
     status, body = call(server + "/api/undo", {"to": 0})
     assert status == 200 and json.loads(body)["state"]["undo_points"] == []
+
+
+def test_coach_effort_setting():
+    class Fake(ScriptedBackend):
+        effort = "low"
+
+    script = Fake(["one", "two"])
+    g = WebGame(seed=2, samples=10, backend_factory=lambda: script, coach_effort="medium")
+    assert g.view()["coach_effort"] == "medium"
+    g.chat("hi")
+    assert script.effort == "medium"
+    g.chat("again", effort="high")
+    assert script.effort == "high" and g.view()["coach_effort"] == "high"
+    with pytest.raises(ValueError):
+        g.chat("x", effort="extreme")
+    with pytest.raises(ValueError):
+        WebGame(coach_effort="extreme")

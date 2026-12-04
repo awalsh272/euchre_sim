@@ -17,7 +17,8 @@ path                  method  body / result
 ``/api/undo``         POST    ``{"to": i}`` (optional): take back your moves in
                               this hand, see :meth:`WebGame.undo`
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
-``/api/chat``         POST    ``{"message": text}`` -> ``{"reply", "tools"}``
+``/api/chat``         POST    ``{"message": text, "effort": "low"}`` (effort optional)
+                              -> ``{"reply", "tools"}``
 ====================  ======  ==============================================
 
 The model key, if any, stays in the server process; the page never sees it.
@@ -41,7 +42,7 @@ import numpy as np
 from cardsim.analysis.advice import advise
 from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.assistant.agent import Assistant
-from cardsim.assistant.backends import Backend
+from cardsim.assistant.backends import EFFORTS, Backend
 from cardsim.assistant.tools import TableSession
 from cardsim.games.euchre.agents import HeuristicAgent
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
@@ -83,6 +84,9 @@ class WebGame:
         called on the first chat message. ``None`` disables the coach.
     results_dir : str, default "results"
         Study results the coach may quote.
+    coach_effort : str, default "low"
+        Reasoning effort for the coach's model (Anthropic backends only); the page can
+        change it per message.
     """
 
     def __init__(
@@ -94,6 +98,7 @@ class WebGame:
         samples: int = 200,
         backend_factory: Callable[[], Backend] | None = None,
         results_dir: str = "results",
+        coach_effort: str = "low",
     ) -> None:
         self.game = game or TwoHandedEuchre()
         self.human = human
@@ -104,6 +109,9 @@ class WebGame:
         self.lock = threading.Lock()
         self.backend_factory = backend_factory
         self.results_dir = results_dir
+        if coach_effort not in EFFORTS:
+            raise ValueError(f"unknown effort {coach_effort!r}; choose from {EFFORTS}")
+        self.coach_effort = coach_effort
         self.session = TableSession(game=self.game, samples=samples, read_only=True,
                                     results_dir=results_dir)  # fmt: skip
         self.assistant: Assistant | None = None
@@ -369,6 +377,7 @@ class WebGame:
             match_over=self.match_over,
             coach=self.backend_factory is not None,
             coach_error=self.assistant_error,
+            coach_effort=self.coach_effort,
             practice=self.practice,
             setup=self.setup,
             undo_points=[{"to": i, "log_index": len(p["log"])} for i, p in enumerate(self.history)],
@@ -380,14 +389,28 @@ class WebGame:
         n = max(10, min(int(samples or self.samples), 2000))
         return advise(self.tracker, n_samples=n, seed=self.hand_no)
 
-    def chat(self, message: str) -> dict[str, Any]:
+    def chat(self, message: str, effort: str | None = None) -> dict[str, Any]:
         """Ask the coach; returns ``reply`` and the ``tools`` it called.
+
+        Parameters
+        ----------
+        message : str
+            The player's question.
+        effort : str, optional
+            New reasoning effort for this and later messages (one of
+            :data:`~cardsim.assistant.backends.EFFORTS`; Anthropic backends only).
 
         Raises
         ------
+        ValueError
+            If ``effort`` is unknown.
         RuntimeError
             If no coach is configured or its backend cannot be built.
         """
+        if effort:
+            if effort not in EFFORTS:
+                raise ValueError(f"unknown effort {effort!r}; choose from {EFFORTS}")
+            self.coach_effort = effort
         if self.backend_factory is None:
             raise RuntimeError("the coach is off; start the server with a --backend")
         if self.assistant is None:
@@ -397,6 +420,8 @@ class WebGame:
                 self.assistant_error = str(exc)
                 raise RuntimeError(f"cannot start the coach: {exc}") from exc
             self.assistant = Assistant(self.session, backend)
+        if hasattr(self.assistant.backend, "effort"):
+            self.assistant.backend.effort = self.coach_effort
         calls: list[dict[str, Any]] = []
         self.assistant.on_tool = lambda n, a, r: calls.append(
             {"name": n, "args": a, "ok": "error" not in r}
@@ -529,7 +554,7 @@ def make_server(game: WebGame, host: str = "127.0.0.1", port: int = 8765) -> Thr
                     elif self.path == "/api/hint":
                         out = {"advice": game.hint(body.get("samples"))}
                     elif self.path == "/api/chat":
-                        out = game.chat(str(body.get("message", "")))
+                        out = game.chat(str(body.get("message", "")), body.get("effort"))
                     else:
                         self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                         return

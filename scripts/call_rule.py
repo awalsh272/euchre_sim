@@ -55,6 +55,9 @@ from study_common import (
     suit_features,
 )
 
+from cardsim.analysis import guides
+from cardsim.analysis.guides import COUNT_COLS
+
 ap = argparse.ArgumentParser()
 ap.add_argument("runs", help="run id, or several joined with +")
 ap.add_argument("--results", default="results")
@@ -109,21 +112,9 @@ def oof_points(gain: np.ndarray) -> np.ndarray:
     return out
 
 
-COUNT_COLS = ["trumps", "right", "left", "off_aces", "voids", "opp_trumps"]
-
-
 def count_rule(frame: pd.DataFrame) -> tuple[np.ndarray, int]:
-    """Integer point count from a linear fit of the gain (one trump = ``--count-unit``).
-
-    The threshold is the integer total that maximizes EV on ``frame``.
-    """
-    coef = fit_linear(frame, COUNT_COLS, "gain")
-    weights = np.round(coef[1:] / (coef[1] / args.count_unit)).astype(int)
-    total = frame[COUNT_COLS].to_numpy(float) @ weights
-    gain = frame["gain"].to_numpy()
-    cands = np.arange(int(total.min()), int(total.max()) + 2)
-    best = max(cands, key=lambda t: gain[total >= t].sum())
-    return weights, int(best)
+    """Integer point count (one trump = ``--count-unit``) and its best threshold."""
+    return guides.count_rule(frame, args.count_unit)
 
 
 def oof_count(gain: np.ndarray) -> np.ndarray:
