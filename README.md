@@ -87,7 +87,11 @@ One local app with three pages:
 - **Play:** a match to 10 against the heuristic bot. **Hint** runs the same analysis as
   `cardsim advise` on your view of the table and highlights the best move. The **Coach**
   panel chats with the assistant, which reads the live hand and can run the analysis and
-  look up study results; it cannot see hidden cards or change the game.
+  look up study results; it cannot see hidden cards or change the game. **Undo** (or
+  ⌘/Ctrl+Z) takes back your last move and the bot's replies; click any of your moves in
+  the **Log** to go back to just before it, then ask for a hint or try another line.
+  Undo works until the next hand is dealt, so a finished hand's points come off the
+  score; the bot plays deterministically, so replaying the same moves gives the same hand.
 - **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
   cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
   face-down card, is dealt at random. The practice hand is played on the Play page with

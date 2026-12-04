@@ -46,7 +46,7 @@
   .trick .who { font-size: 12px; color: #cfe3d8; text-align: center; margin-top: 4px; }
   .lasttrick { font-size: 12px; color: #cfe3d8; text-align: center; }
   .bids button, .btn { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
-           background: #fff; color: var(--ink); cursor: pointer; }
+           background: #fff; color: var(--ink); cursor: pointer; white-space: nowrap; }
   .bids button:hover, .btn:hover { border-color: var(--accent); }
   .bids button.best { border: 2px solid #68d391; }
   .bids button.suit-red { color: var(--red-suit); }
@@ -76,6 +76,9 @@
   .chatform input { flex: 1; font: inherit; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--line); }
   .log { max-height: 180px; overflow-y: auto; font-size: 12.5px; color: #39414a; }
   .log div { padding: 1px 0; }
+  .log div.rewind { cursor: pointer; border-radius: 4px; padding-left: 3px; margin-left: -3px; }
+  .log div.rewind:hover { background: #ebf4ff; color: var(--accent); }
+  .log div.rewind:hover::after { content: "  ↶ go back to here"; color: var(--muted); font-size: 11.5px; }
   .spin { display: inline-block; width: 12px; height: 12px; border: 2px solid var(--line);
           border-top-color: var(--accent); border-radius: 50%; animation: r .8s linear infinite; vertical-align: middle; }
   @keyframes r { to { transform: rotate(360deg); } }
@@ -108,6 +111,7 @@
   <span class="meta" id="meta"></span>
   <span class="practice" id="practice" hidden>practice deal</span>
   <span style="flex:1"></span>
+  <button class="btn" id="undo" title="Take back your last move (Ctrl/⌘+Z)">↶ Undo</button>
   <button class="btn" id="newmatch">New match</button>
 </header>
 <div class="wrap">
@@ -140,7 +144,8 @@
         <button class="btn" id="chatbtn">Send</button>
       </form>
     </div>
-    <div class="panel"><h2>Log</h2><div class="log" id="log"></div></div>
+    <div class="panel"><h2>Log</h2><div class="log" id="log"></div>
+      <div class="note" id="lognote" hidden>Click one of your moves to go back to just before it.</div></div>
   </aside>
 </div>
 </div>
@@ -278,8 +283,21 @@ function render() {
   }
   $("status").textContent = status;
   $("practice").hidden = !s.practice;
-  $("log").innerHTML = s.log.map(l => `<div>${l}</div>`).join("");
+  const undoAt = Object.fromEntries(s.undo_points.map(p => [p.log_index, p.to]));
+  $("log").innerHTML = "";
+  s.log.forEach((l, i) => {
+    const d = document.createElement("div");
+    d.textContent = l;
+    if (i in undoAt) {
+      d.className = "rewind";
+      d.title = "Go back to just before this move";
+      d.onclick = () => undo(undoAt[i]);
+    }
+    $("log").appendChild(d);
+  });
   $("log").scrollTop = 1e6;
+  $("lognote").hidden = !s.undo_points.length;
+  $("undo").disabled = busy || !s.undo_points.length;
   $("hintbtn").disabled = busy || s.to_act !== "you";
   $("chatbtn").disabled = busy || !s.coach;
   $("chatin").disabled = !s.coach;
@@ -295,6 +313,16 @@ async function act(move) {
   busy = true; setErr("");
   try { S = (await api("/api/act", {move})).state; bestMove = null; clearHint(); }
   catch (e) { setErr(e.message); }
+  busy = false; render();
+}
+
+async function undo(to) {
+  if (busy || !S || !S.undo_points.length) return;
+  busy = true; setErr("");
+  try {
+    S = (await api("/api/undo", to === undefined ? {} : {to})).state; bestMove = null; clearHint();
+    if (S.coach && $("chatlog").children.length) addMsg("sys", "went back: the coach starts fresh from here");
+  } catch (e) { setErr(e.message); }
   busy = false; render();
 }
 
@@ -458,6 +486,13 @@ async function chat(ev) {
 }
 
 $("hintbtn").onclick = hint;
+$("undo").onclick = () => undo();
+document.addEventListener("keydown", ev => {
+  if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key === "z" && !$("playview").hidden
+      && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement.tagName)) {
+    ev.preventDefault(); undo();
+  }
+});
 $("newmatch").onclick = () => { if (confirm("Start a new match? Scores reset.")) newHand(true); };
 $("chatform").onsubmit = chat;
 refresh().then(route).catch(e => setErr(e.message));
