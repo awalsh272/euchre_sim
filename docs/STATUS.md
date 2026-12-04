@@ -79,6 +79,17 @@ Released **0.3.0** (tag `v0.3.0`): the web app, ready to host for friends
   `COACH_ENABLED` switch, "N questions left today" in the page. `Dockerfile` +
   `fly.toml` + [docs/deploy.md](deploy.md); the image has not been built yet (no Docker
   on the dev machine). Plain `play-web` is unchanged for local development.
+- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
+  tested against a brute force) is an expectiminimax solver that keeps both hands known
+  but draws face-down cards at random when they are revealed. Measured in
+  [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
+  bid's uncertainty is the face-down layout, so stratifying over the 495 opponent hands
+  gains only about 1.25× (dropped). With 6–8 tricks left, today's double-dummy PIMC picks a
+  different card in 4–14% of decisions, costing about 0.002–0.006 points each, with no
+  bias in reported values. The exact solve costs 6–8× more per extra trick, out of reach
+  at the bid. Cheaper variants (`chance_depth`, `chance_samples`) don't beat today's
+  method: they either lose more to their own approximation or cost as much as the exact
+  solve.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -100,6 +111,12 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
   against the current agent, so strategy fusion is out of the comparison.
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
+
+### Chance flips (face-down cards as chance, not known)
+
+- Phase 0 recommends keeping double-dummy PIMC (see the findings page). Revisit only with
+  a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
+  hand and the bid.
 
 ### Coach
 
