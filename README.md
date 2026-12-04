@@ -141,8 +141,20 @@ With `--public`:
   referrer). Cookies are `Secure` except on `localhost`, so serve it behind HTTPS.
 - `/healthz` answers `ok` without an invite, for a host's health check.
 
-`--public` does not yet cap coach spending; until it does, give the coach its own
-Anthropic workspace and API key with a spend limit, or run with `--backend none`.
+- **Capped coach.** A daily dollar budget for everyone (`--coach-daily-budget`, $1),
+  `--coach-per-friend` questions per friend per day (30) and 4 a minute, questions up
+  to `--coach-max-chars` (1000), `--coach-max-tokens` per model call (2000), the last
+  `--coach-history` questions kept in the conversation (6), at most 6 model calls per
+  question, and effort fixed at `--effort` (the page's selector is hidden). Costs come
+  from each response's token counts and the prices in
+  `cardsim.assistant.backends.PRICES`; the day's spending and counts persist in
+  `--state-dir` (default `$CARDSIM_STATE_DIR` or `.cardsim-state`), so a restart does
+  not reset them. `COACH_ENABLED=false` turns the coach off. The page shows
+  "N questions left today". The hard cap is still the spend limit on the API key's
+  workspace in the Anthropic Console.
+
+To put it online, see [docs/deploy.md](docs/deploy.md) (Fly.io, with the repository's
+`Dockerfile` and `fly.toml`).
 
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).

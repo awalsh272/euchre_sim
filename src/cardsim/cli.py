@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
@@ -427,28 +428,34 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    from cardsim.web.server import WebGame, serve
+    from cardsim.web.server import WebGame, serve, warm_up
 
+    public = args.public
     factory = None
     if args.backend != "none":
 
         def factory() -> Any:
+            # Shared servers keep each answer and the resent history small.
+            limits = {"max_tokens": args.coach_max_tokens,
+                      "max_history_turns": args.coach_history} if public else {}  # fmt: skip
             return make_backend(args.backend, model=args.model, base_url=args.base_url,
-                                effort=args.effort)  # fmt: skip
+                                effort=args.effort, **limits)  # fmt: skip
 
     rules = _game(args.config)
 
     def new_game() -> WebGame:
         return WebGame(rules, human=args.seat, seed=args.seed, samples=args.samples,
                        backend_factory=factory, results_dir=args.results_dir,
-                       coach_effort=args.effort, bot=args.bot)  # fmt: skip
+                       coach_effort=args.effort, bot=args.bot,
+                       coach_max_steps=6 if public else 8, lock_effort=public)  # fmt: skip
 
     if not args.public:
         serve(new_game(), args.host, args.port, open_browser=not args.no_browser)
         return
     import logging
+    from pathlib import Path
 
-    from cardsim.web.hosting import HostConfig, Invites, SessionStore
+    from cardsim.web.hosting import CoachGuard, HostConfig, Invites, SessionStore
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     try:
@@ -460,8 +467,23 @@ def cmd_play_web(args: argparse.Namespace) -> None:
                          "--invites FILE (make entries with `cardsim invite NAME`)")  # fmt: skip
     store = SessionStore(new_game, max_sessions=args.max_sessions,
                          idle_seconds=60 * args.idle_minutes)  # fmt: skip
-    hosting = HostConfig(invites=invites, max_hint_samples=args.max_hint_samples)
-    print(f"{len(invites.tokens)} invite(s): {', '.join(invites.tokens)}")
+    coach_on = os.environ.get("COACH_ENABLED", "true").strip().lower() not in (
+        "0", "false", "no", "off")  # fmt: skip
+    state_dir = Path(args.state_dir)
+    state_dir.mkdir(parents=True, exist_ok=True)
+    guard = CoachGuard(daily_budget=args.coach_daily_budget,
+                       per_friend_daily=args.coach_per_friend, max_chars=args.coach_max_chars,
+                       enabled=coach_on and factory is not None,
+                       state_path=str(state_dir / "coach_usage.json"))  # fmt: skip
+    hosting = HostConfig(invites=invites, max_hint_samples=args.max_hint_samples, coach=guard)
+    print("warming up the solvers...", flush=True)
+    warm_up(WebGame(rules, seed=0, bot=args.bot))
+    print(f"{len(invites.tokens)} invite(s): {', '.join(invites.tokens)}", flush=True)
+    print(
+        f"coach: {'on' if guard.enabled else 'off'}, ${guard.daily_budget:.2f}/day, "
+        f"{guard.per_friend_daily} questions per friend per day",
+        flush=True,
+    )
     serve(store, args.host, args.port, open_browser=False, hosting=hosting,
           results_dir=args.results_dir)  # fmt: skip
 
@@ -624,8 +646,39 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument(
         "--idle-minutes", type=float, default=120, help="--public: drop a game unused this long"
     )
-    sp.add_argument("--max-hint-samples", type=int, default=300,
-                    help="--public: most worlds one hint may sample")  # fmt: skip
+    sp.add_argument(
+        "--max-hint-samples",
+        type=int,
+        default=300,
+        help="--public: most worlds one hint may sample",
+    )
+    sp.add_argument(
+        "--coach-daily-budget",
+        type=float,
+        default=1.0,
+        help="--public: US dollars the coach may spend per day (UTC), all friends",
+    )
+    sp.add_argument(
+        "--coach-per-friend",
+        type=int,
+        default=30,
+        help="--public: coach questions per friend per day",
+    )
+    sp.add_argument(
+        "--coach-max-chars", type=int, default=1000, help="--public: longest coach question"
+    )
+    sp.add_argument(
+        "--coach-max-tokens", type=int, default=2000, help="--public: output cap per model call"
+    )
+    sp.add_argument(
+        "--coach-history",
+        type=int,
+        default=6,
+        help="--public: questions kept in the coach's conversation",
+    )
+    sp.add_argument("--state-dir", default=os.environ.get("CARDSIM_STATE_DIR", ".cardsim-state"),
+                    help="--public: where the coach's daily spending is kept "
+                         "(default $CARDSIM_STATE_DIR or .cardsim-state)")  # fmt: skip
     sp.set_defaults(func=cmd_play_web)
 
     sp = sub.add_parser("invite", help="make an invite link for play-web --public")

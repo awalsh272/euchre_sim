@@ -11,12 +11,20 @@ right on your own machine. Hosted for friends it needs three more things, all he
   kept at once is capped, so memory stays bounded.
 - :class:`HostConfig`: the limits a public server applies (request size, hint samples,
   concurrent analyses, error detail).
+- :class:`CoachGuard`: what the coach may spend: a daily dollar budget for everyone,
+  a daily and per-minute message limit per friend, a question length cap and an off
+  switch. Spending and counts persist in a small JSON file, so a restart does not reset
+  them. (The hard cap is the spend limit on the API key's workspace; this keeps a
+  day's use well under it.)
 """
 
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import hmac
+import json
+import logging
 import os
 import re
 import secrets
@@ -31,7 +39,9 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from cardsim.web.server import WebGame
 
-__all__ = ["HostConfig", "Invites", "SessionStore", "new_token"]
+__all__ = ["CoachGuard", "HostConfig", "Invites", "SessionStore", "new_token"]
+
+log = logging.getLogger("cardsim.web")
 
 _NAME = re.compile(r"^[A-Za-z0-9_.-]{1,40}$")
 _TOKEN = re.compile(r"^[A-Za-z0-9_-]{16,128}$")
@@ -253,6 +263,8 @@ class HostConfig:
         Seconds a request waits for a slot before the server answers "busy".
     detailed_errors : bool, default False
         Send exception details to the page (otherwise they only go to the log).
+    coach : CoachGuard, optional
+        Limits on the coach; ``None`` leaves it unlimited (local use).
     """
 
     invites: Invites | None = None
@@ -261,7 +273,138 @@ class HostConfig:
     compute_slots: int = 2
     compute_wait: float = 30.0
     detailed_errors: bool = False
+    coach: CoachGuard | None = None
     slots: threading.BoundedSemaphore = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         self.slots = threading.BoundedSemaphore(self.compute_slots)
+
+
+class CoachGuard:
+    """Limits on the coach for a shared server: budget, per-friend quotas, length.
+
+    Parameters
+    ----------
+    daily_budget : float, default 1.0
+        US dollars the coach may spend per day (UTC) across all friends. Checked before
+        each question, so the last question of a day can overshoot by one answer.
+    per_friend_daily : int, default 30
+        Questions each friend may ask per day.
+    per_friend_per_minute : int, default 4
+        Questions each friend may ask in any 60 seconds.
+    max_chars : int, default 1000
+        Longest question accepted.
+    enabled : bool, default True
+        ``False`` turns the coach off for everyone (the game keeps working).
+    state_path : str, optional
+        JSON file keeping today's spending and counts across restarts; ``None`` keeps
+        them in memory only.
+    clock : callable, default time.time
+        Time source (tests replace it).
+    """
+
+    def __init__(
+        self,
+        *,
+        daily_budget: float = 1.0,
+        per_friend_daily: int = 30,
+        per_friend_per_minute: int = 4,
+        max_chars: int = 1000,
+        enabled: bool = True,
+        state_path: str | None = None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
+        self.daily_budget = daily_budget
+        self.per_friend_daily = per_friend_daily
+        self.per_friend_per_minute = per_friend_per_minute
+        self.max_chars = max_chars
+        self.enabled = enabled
+        self.state_path = Path(state_path) if state_path else None
+        self.clock = clock
+        self._lock = threading.Lock()
+        self._recent: dict[str, list[float]] = {}
+        self.day, self.spent, self.asked = self._today(), 0.0, {}
+        self._load()
+
+    def _today(self) -> str:
+        return dt.datetime.fromtimestamp(self.clock(), dt.UTC).date().isoformat()
+
+    def _load(self) -> None:
+        if self.state_path is None or not self.state_path.exists():
+            return
+        try:
+            data = json.loads(self.state_path.read_text("utf-8"))
+        except (OSError, ValueError):
+            log.warning("could not read %s; starting the day's coach counts at zero",
+                        self.state_path)  # fmt: skip
+            return
+        if data.get("day") == self.day:
+            self.spent = float(data.get("spent", 0.0))
+            self.asked = {str(k): int(v) for k, v in data.get("asked", {}).items()}
+
+    def _save(self) -> None:
+        if self.state_path is None:
+            return
+        tmp = self.state_path.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"day": self.day, "spent": round(self.spent, 6),
+                                   "asked": self.asked}), "utf-8")  # fmt: skip
+        tmp.replace(self.state_path)
+
+    def _roll(self) -> None:
+        today = self._today()
+        if today != self.day:
+            self.day, self.spent, self.asked = today, 0.0, {}
+
+    def admit(self, who: str, message: str) -> str | None:
+        """Count a question against the limits, or say why it is refused.
+
+        Parameters
+        ----------
+        who : str
+            The friend asking (their invite name).
+        message : str
+            The question.
+
+        Returns
+        -------
+        str or None
+            ``None`` if the question may go to the model (it is then counted), else a
+            message for the player.
+        """
+        if not self.enabled:
+            return "The coach is switched off right now."
+        if len(message) > self.max_chars:
+            return f"That question is too long; keep it under {self.max_chars} characters."
+        now = self.clock()
+        with self._lock:
+            self._roll()
+            if self.spent >= self.daily_budget:
+                return "The coach is resting until tomorrow (today's budget is used up)."
+            if self.asked.get(who, 0) >= self.per_friend_daily:
+                return f"You've asked the coach {self.per_friend_daily} questions today; " \
+                       "it'll be back tomorrow."  # fmt: skip
+            recent = [t for t in self._recent.get(who, []) if now - t < 60]
+            if len(recent) >= self.per_friend_per_minute:
+                return "Slow down a little: wait a minute before the next question."
+            self._recent[who] = [*recent, now]
+            self.asked[who] = self.asked.get(who, 0) + 1
+            self._save()
+        return None
+
+    def charge(self, who: str, cost: float) -> None:
+        """Add a question's cost (US dollars) to today's spending."""
+        with self._lock:
+            self._roll()
+            self.spent += cost
+            self._save()
+            spent = self.spent
+        log.info("coach: %s spent $%.5f (today $%.4f of $%.2f)", who, cost, spent,
+                 self.daily_budget)  # fmt: skip
+
+    def status(self, who: str) -> dict[str, object]:
+        """Return what the page shows: whether the coach is on and questions left today."""
+        with self._lock:
+            self._roll()
+            left = max(0, self.per_friend_daily - self.asked.get(who, 0))
+            open_ = self.enabled and self.spent < self.daily_budget
+        return {"enabled": open_, "left_today": left if open_ else 0}

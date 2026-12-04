@@ -69,7 +69,7 @@ from cardsim.games.euchre.two_handed import (
 )
 from cardsim.web.hosting import HostConfig, SessionStore
 
-__all__ = ["WebGame", "make_server", "serve"]
+__all__ = ["WebGame", "make_server", "serve", "warm_up"]
 
 
 def _name(action: int) -> str:
@@ -114,6 +114,10 @@ class WebGame:
         change it per message.
     bot : str, default "heuristic"
         Opponent, a key of :data:`BOTS` (``cardsim play-web`` defaults to ``"pimc"``).
+    coach_max_steps : int, default 8
+        Model calls the coach may make per question.
+    lock_effort : bool, default False
+        Ignore effort changes from the page (a shared server fixes it).
     """
 
     def __init__(
@@ -127,6 +131,8 @@ class WebGame:
         results_dir: str = "results",
         coach_effort: str = "low",
         bot: str = "heuristic",
+        coach_max_steps: int = 8,
+        lock_effort: bool = False,
     ) -> None:
         self.game = game or TwoHandedEuchre()
         self.human = human
@@ -140,6 +146,9 @@ class WebGame:
         if coach_effort not in EFFORTS:
             raise ValueError(f"unknown effort {coach_effort!r}; choose from {EFFORTS}")
         self.coach_effort = coach_effort
+        self.coach_max_steps = coach_max_steps
+        self.lock_effort = lock_effort
+        self.last_chat_cost = 0.0
         self.session = TableSession(game=self.game, samples=samples, read_only=True,
                                     results_dir=results_dir)  # fmt: skip
         self.assistant: Assistant | None = None
@@ -423,6 +432,7 @@ class WebGame:
             coach=self.backend_factory is not None,
             coach_error=self.assistant_error,
             coach_effort=self.coach_effort,
+            coach_effort_locked=self.lock_effort,
             bot=self.bot_name,
             bots=BOT_LABELS,
             practice=self.practice,
@@ -446,6 +456,10 @@ class WebGame:
         effort : str, optional
             New reasoning effort for this and later messages (one of
             :data:`~cardsim.assistant.backends.EFFORTS`; Anthropic backends only).
+            Ignored when ``lock_effort`` is set.
+
+        Afterwards :attr:`last_chat_cost` holds what the question cost in US dollars
+        (from the backend's token counts; 0 if it reports none), even if it failed.
 
         Raises
         ------
@@ -454,7 +468,8 @@ class WebGame:
         RuntimeError
             If no coach is configured or its backend cannot be built.
         """
-        if effort:
+        self.last_chat_cost = 0.0
+        if effort and not self.lock_effort:
             if effort not in EFFORTS:
                 raise ValueError(f"unknown effort {effort!r}; choose from {EFFORTS}")
             self.coach_effort = effort
@@ -466,15 +481,39 @@ class WebGame:
             except Exception as exc:
                 self.assistant_error = str(exc)
                 raise RuntimeError(f"cannot start the coach: {exc}") from exc
-            self.assistant = Assistant(self.session, backend)
+            self.assistant = Assistant(self.session, backend, max_steps=self.coach_max_steps)
         if hasattr(self.assistant.backend, "effort"):
             self.assistant.backend.effort = self.coach_effort
         calls: list[dict[str, Any]] = []
         self.assistant.on_tool = lambda n, a, r: calls.append(
             {"name": n, "args": a, "ok": "error" not in r}
         )
-        reply = self.assistant.ask(message)
+        backend = self.assistant.backend
+        usage = getattr(backend, "usage", None)
+        before = usage.copy() if usage is not None else None
+        try:
+            reply = self.assistant.ask(message)
+        finally:
+            if usage is not None:
+                self.last_chat_cost = usage.minus(before).cost(getattr(backend, "model", ""))
         return {"reply": reply, "tools": calls}
+
+
+def warm_up(game: WebGame) -> None:
+    """Play one throwaway hand with a hint, so numba compiles before the first visitor.
+
+    Parameters
+    ----------
+    game : WebGame
+        A game to use up (it is left finished).
+    """
+    hinted = False
+    while game.state.phase != Phase.DONE:
+        moves = game.tracker.legal_moves()
+        if not hinted:
+            game.hint(10)
+            hinted = True
+        game.act(moves[0])
 
 
 # --------------------------------------------------------------------- HTTP
@@ -601,6 +640,7 @@ def make_server(
         results_dir = results_dir or "results"
     dashboard = _Dashboard(results_dir)
     invites = hosting.invites
+    guard = hosting.coach
 
     class Handler(BaseHTTPRequestHandler):
         timeout = 60  # seconds a client may stall mid-request
@@ -714,7 +754,7 @@ def make_server(
             elif path == "/api/state":
                 g = self._game()
                 with g.lock:
-                    self._json(g.view())
+                    self._json(self._view(g))
             else:
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
 
@@ -756,7 +796,9 @@ def make_server(
                 g = self._game()
                 with g.lock:
                     if path == "/api/chat":
-                        out = g.chat(str(body.get("message", "")), body.get("effort"))
+                        out = self._chat(g, str(body.get("message", "")), body.get("effort"))
+                        if out is None:
+                            return
                     else:
                         if not hosting.slots.acquire(timeout=hosting.compute_wait):
                             self._json({"error": "the server is busy; try again in a moment"},
@@ -774,6 +816,34 @@ def make_server(
                 return
             self._json(out)
 
+        def _who(self) -> str:
+            name = invites.check_cookie(self._cookies().get(AUTH_COOKIE)) if invites else None
+            return name or "local"
+
+        def _view(self, g: WebGame) -> dict[str, Any]:
+            v = g.view()
+            if guard is not None and v["coach"]:
+                quota = guard.status(self._who())
+                v["coach_quota"] = quota
+                v["coach"] = quota["enabled"]
+            return v
+
+        def _chat(self, g: WebGame, message: str, effort: Any) -> dict[str, Any] | None:
+            if guard is None:
+                return g.chat(message, effort)
+            who = self._who()
+            refused = guard.admit(who, message)
+            if refused is not None:
+                self._json({"error": refused, "coach_quota": guard.status(who)},
+                           HTTPStatus.TOO_MANY_REQUESTS)  # fmt: skip
+                return None
+            try:
+                out = g.chat(message, effort)
+            finally:
+                guard.charge(who, g.last_chat_cost)
+            out["coach_quota"] = guard.status(who)
+            return out
+
         def _compute(self, g: WebGame, path: str, body: dict[str, Any]) -> dict[str, Any]:
             if path == "/api/new":
                 setup = body.get("setup")
@@ -790,7 +860,7 @@ def make_server(
             else:  # /api/hint
                 samples = min(int(body.get("samples") or g.samples), hosting.max_hint_samples)
                 return {"advice": g.hint(samples)}
-            return {"state": g.view()}
+            return {"state": self._view(g)}
 
     return ThreadingHTTPServer((host, port), Handler)
 
@@ -824,7 +894,9 @@ def serve(
     server = make_server(game, host, port, hosting=hosting, results_dir=results_dir)
     url = f"http://{host}:{server.server_address[1]}/"
     gated = hosting is not None and hosting.invites is not None
-    print(f"euchre at {url}{'  (invite links only)' if gated else ''}  (Ctrl-C to stop)")
+    print(
+        f"euchre at {url}{'  (invite links only)' if gated else ''}  (Ctrl-C to stop)", flush=True
+    )
     if open_browser:
         import webbrowser
 
