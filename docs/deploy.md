@@ -20,7 +20,7 @@ app").
   a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) is deployed from a clean
   checkout of `main`. `fly deploy` uploads the folder it runs in, uncommitted changes
   included, so never deploy from a checkout with local edits. Nothing deploys on its
-  own: there is no CI or GitHub Action.
+  own: CI only runs the checks on PRs; no GitHub Action deploys.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY` and
   `CARDSIM_INVITES`, optionally `COACH_ENABLED`. Never in the repo, the image or a chat.
   The owner sets them.

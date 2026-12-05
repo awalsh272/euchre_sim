@@ -30,8 +30,10 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-05)
 
-Released **0.3.1** (tag `v0.3.1`): the deployment guide and Fly progress notes, on top
-of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
+Released **0.4.0** (tag `v0.4.0`): the chance-flips study, bots that call on a point
+count, CI, and study data for the hosted Dashboard (listed under "In 0.4.0" below), on
+top of **0.3.1** (tag `v0.3.1`, the deployment guide and Fly progress notes) and
+**0.3.0** (tag `v0.3.0`), the web app ready to host for friends
 ([docs/deploy.md](deploy.md)). Everything below went into 0.3.0 since 0.2.0:
 
 - `feature/coach-live-fixes`: the first run of the coach against a live model
@@ -104,7 +106,7 @@ of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
   cloud sandbox (no Docker on the dev machine). Plain `play-web` is unchanged for local
   development.
 
-Since 0.3.1 on `develop` (not yet released):
+In 0.4.0 (since 0.3.1):
 
 - `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
   tested against a brute force) is an expectiminimax solver that keeps both hands known
@@ -127,6 +129,9 @@ Since 0.3.1 on `develop` (not yet released):
   day: schema 1.1 records the rule in the manifest (`heuristic_rule`; older manifests are
   read as `suit_strength>=6`), the dashboard shows it, and runs with different rules don't
   pool. `scripts/playout_rules.py` pins the strength rule it was run against.
+- `feature/ci`: a GitHub Actions `check` job (ruff and pytest) on every PR, pre-commit
+  ruff hooks, a PR template, and a ruleset that requires CI on `develop` and `main`, so
+  merges go through PRs only.
 - `feature/hosted-dashboard`: the hosted image reads study runs from the Fly volume
   (`--results-dir /data/results`) and caches the rendered Dashboard on disk, so the
   Dashboard and the coach's study lookups work when hosted (see "Sharing the web app").
