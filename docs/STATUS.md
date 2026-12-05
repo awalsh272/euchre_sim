@@ -136,6 +136,20 @@ In 0.4.0 (since 0.3.1):
   (`--results-dir /data/results`) and caches the rendered Dashboard on disk, so the
   Dashboard and the coach's study lookups work when hosted (see "Sharing the web app").
 
+Since 0.4.0 on `develop` (not yet released):
+
+- `feature/invite-file`: invites live in a file the server re-reads when it changes
+  (`InviteFile`; `--invites FILE` or `$CARDSIM_INVITES_FILE`, in the image
+  `/data/access/invites.txt`), so adding or revoking a friend takes effect at once with
+  no restart and no copy of the list kept elsewhere (the owner found the secret-based
+  list error-prone: a printed link didn't work until the secret was re-set in full).
+  `cardsim invite NAME` adds to the file and prints the link (base from `--url` or
+  `$CARDSIM_URL`, set in `fly.toml`), `--list` and `--revoke NAME` manage it; hosted,
+  they run over `fly ssh console`. The entrypoint keeps the file's folder root-owned and
+  group-readable, so the app reads invites but cannot change them. A file that stops
+  parsing keeps the last good list. `CARDSIM_INVITES` still works for a fixed list
+  (setting both is an error).
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -252,11 +266,12 @@ config, deploy guide, study data on the volume. Left:
     `https://cardsim-euchre.fly.dev`. Released 0.4.0 to `main` (the `hosting`
     worktree is on it). Volume `cardsim_data` recreated 2026-12-05 (1 GB, `iad`,
     `vol_vjyjwzymyg9ydqov`).
-  - Next: one invite per friend and one for the owner
-    (`uv run cardsim invite NAME --url https://cardsim-euchre.fly.dev`); set
-    `ANTHROPIC_API_KEY` and `CARDSIM_INVITES` (`fly secrets import`, so the key stays
-    out of shell history); `fly deploy --ha=false` (the first build of the image); check
-    `fly logs` and that the site shows the invite-only page without an invite; copy the
+  - Next: release 0.4.1 (invites on the volume, below) and update the `hosting`
+    worktree to it; set `ANTHROPIC_API_KEY` (`fly secrets import`, so the key stays out
+    of shell history; no `CARDSIM_INVITES` any more); `fly deploy --ha=false` (the first
+    build of the image); check `fly logs` and the invite-only page; invite the owner
+    (`fly ssh console -C "cardsim invite me"`, which also checks that the ssh shell sees
+    the image's `CARDSIM_INVITES_FILE` and `CARDSIM_URL`) and open the link; copy the
     study data to the volume (the guide's "Study data").
   - Checked 2026-12-05: the image builds and runs (health check, invite gate, a game,
     unprivileged user, study data on the volume, dashboard cache surviving a restart),

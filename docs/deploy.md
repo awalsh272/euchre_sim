@@ -21,9 +21,14 @@ app").
   checkout of `main`. `fly deploy` uploads the folder it runs in, uncommitted changes
   included, so never deploy from a checkout with local edits. Nothing deploys on its
   own: CI only runs the checks on PRs; no GitHub Action deploys.
-- **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY` and
-  `CARDSIM_INVITES`, optionally `COACH_ENABLED`. Never in the repo, the image or a chat.
-  The owner sets them.
+- **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY`, optionally
+  `COACH_ENABLED`. Never in the repo, the image or a chat. The owner sets them.
+- **Invites live on the volume**, in `/data/access/invites.txt`, and are edited on the
+  machine with `cardsim invite` over `fly ssh console` (see "Day to day"). The server
+  re-reads the file when it changes: a new link works as soon as it is printed and a
+  revoke ends that friend's access at once, with no restart. Only Fly account holders
+  can reach the machine's shell, so turn on two-factor sign-in for the Fly account. The
+  folder is root's; the app can read the invites but not change them.
 - **Spending has two caps.** The `euchre-sim` workspace in the Anthropic Console has a
   $10 monthly spend limit, which no bug can pass. The app's own coach budget, $0.30 a
   day (about $9.30 a month at most), runs out first so friends see "the coach is resting
@@ -56,15 +61,8 @@ checkout of another branch.
    fly volumes create cardsim_data --size 1
    ```
 
-5. **Invites and secrets.** Make one invite per friend, and one for yourself to test:
-
-   ```bash
-   uv run cardsim invite alice --url https://cardsim-euchre.fly.dev
-   ```
-
-   Each prints `alice=<token>` and her link. Then set the secrets with
-   `fly secrets import`, which reads the lines you paste (finish with Ctrl-D) and keeps
-   the key out of your shell history:
+5. **The API key.** Set it with `fly secrets import`, which reads the lines you paste
+   (finish with Ctrl-D) and keeps the key out of your shell history:
 
    ```bash
    fly secrets import
@@ -72,19 +70,22 @@ checkout of another branch.
 
    ```text
    ANTHROPIC_API_KEY=sk-ant-...
-   CARDSIM_INVITES="alice=<token>,bob=<token>,me=<token>"
    ```
 
 6. **Deploy** (the first deploy also builds the image for the first time) and check it:
 
    ```bash
    fly deploy --ha=false
-   fly logs        # "warming up the solvers...", then the invite and coach summary
+   fly logs        # "warming up the solvers...", "0 invite(s)", then the coach summary
    ```
 
-   Open `https://cardsim-euchre.fly.dev`: without an invite you should see the
-   invite-only page. Open your own link to check you get in, then send each friend
-   theirs.
+   Open `https://cardsim-euchre.fly.dev`: you should see the invite-only page. Then
+   invite yourself (it prints your link; keep it private) and open it to check you get
+   in:
+
+   ```bash
+   fly ssh console -C "cardsim invite me"
+   ```
 
 7. **Study data.** Copy the bid-study runs to the volume, as in "Study data" below.
 
@@ -118,9 +119,18 @@ Dashboard page says there are no runs.
   v0.3.0`, say) and run `fly deploy --ha=false` from it.
 - **A deploy or restart ends games in progress**, and so does the machine stopping when
   nobody is playing. Coach spending and counts survive both.
-- **Add or remove a friend:** set `CARDSIM_INVITES` again with the full list (it replaces
-  the old value; `fly secrets import` as above). The app restarts; a removed or changed
-  token stops working at once, cookie included.
+- **Add, list or remove friends** (each takes effect at once, no restart; the machine
+  starts for the command if it was stopped):
+
+  ```bash
+  fly ssh console -C "cardsim invite alice"           # prints her link to send her
+  fly ssh console -C "cardsim invite --list"
+  fly ssh console -C "cardsim invite --revoke alice"  # her link and sign-in stop working
+  ```
+
+  Running `cardsim invite alice` again prints her existing link. If the shell does not
+  see the image's settings, give them in full: `/app/.venv/bin/cardsim invite alice
+  --file /data/access/invites.txt --url https://cardsim-euchre.fly.dev`.
 - **Turn the coach off:** `fly secrets set COACH_ENABLED=false` (back on with `true`).
 - **Change limits:** edit the `CMD` in the `Dockerfile`, adding `play-web` options such
   as `--coach-daily-budget`, `--coach-per-friend` or `--max-hint-samples`, then release
@@ -143,10 +153,11 @@ fly volumes list           # note the volume id
 fly volumes destroy <id> --yes
 ```
 
-The volume holds the coach's counts for the current day and the copy of the study
-results. To resume, recreate the volume (step 4), deploy (step 6) and copy the study
-data again (step 7); the secrets stay set. To stop the coach spending
-without taking the game down, use `COACH_ENABLED=false` instead.
+The volume holds the coach's counts for the current day, the invites and the copy of
+the study results. To resume, recreate the volume (step 4), deploy (step 6), invite
+everyone again (they get new links) and copy the study data again (step 7); the
+secrets stay set. To stop the coach spending without taking the game down, use
+`COACH_ENABLED=false` instead.
 
 ## What the image contains
 
