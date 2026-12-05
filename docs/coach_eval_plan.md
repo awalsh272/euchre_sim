@@ -6,8 +6,9 @@ against `claude-haiku-5-5`). That catches known slips, but it is pass/fail, run 
 not tied to a coach version, and says nothing about how the coach behaves for friends on
 the hosted app. This page plans three things:
 
-- **Versioning:** every answer can be traced to the exact prompt, tools, model and
-  effort that produced it.
+- **Versioning:** a coach version (prompt, model, effort, tools) is a named object that
+  can be loaded, compared with another, promoted and rolled back, and every answer is
+  traced to the version that produced it.
 - **Offline evaluation:** a versioned set of cases with known right answers, run
   several times per case, scored and compared between coach versions before a release.
 - **Online monitoring:** every question on the hosted app is traced and scored, with
@@ -24,6 +25,10 @@ Agreed with the owner (2026-12-05):
   built on OpenTelemetry, which carries over to any vendor.
 - **No lock-in:** scorers are plain Python with no Langfuse import; the hosted app also
   keeps its own JSONL trace log on the Fly volume as the source of truth.
+- **Registry:** coach configs are versioned files in git; Langfuse prompt management
+  holds them too, and its `production` label decides what the hosted app serves, so a
+  rollback needs no redeploy (added 2026-12-05 at the owner's request).
+- **No online A/B tests:** versions are compared offline (see Phase 1).
 - **Branch:** `feature/coach-evals` from `develop`.
 
 ## Why the coach is unusually easy to evaluate
@@ -42,22 +47,68 @@ model:
 An LLM judge is needed only for what code cannot check: rules statements, answering the
 actual question, brevity, saying a close call is close.
 
-## Phase 1: coach versioning
+## Phase 1: coach versions and a registry
 
-- `cardsim.assistant.COACH_VERSION`, a semver string. Major: a tool's contract changes
-  (arguments or result fields the prompt relies on). Minor: a tool or prompt section is
-  added. Patch: wording.
-- `coach_fingerprint(read_only, model, effort, max_steps)`: the first 12 hex digits of a
-  SHA-256 over the formatted system prompt, `tool_specs(read_only)` as sorted JSON, the
-  model id, the effort and `max_steps`.
-- A table of fingerprints per version in the package; a unit test fails when the
-  default fingerprint changes without a version bump, so a prompt edit cannot ship
-  unversioned. CI stays free: the test calls no model.
-- Every trace, eval run and result file carries `coach_version` and the fingerprint.
-- Git stays the source of truth for prompts. `scripts/sync_coach_prompt.py` (optional)
-  pushes the prompt to Langfuse prompt management with the version as its label, so the
-  UI links traces to prompt versions; the coach never fetches its prompt at runtime.
-- A short changelog section at the end of this page (later its own file if it grows).
+An LLM app has no trained weights; what defines "the model" is the prompt, the model id,
+its parameters and the tools. So a coach version is that bundle, stored so any version
+can be loaded by name, compared with another and promoted or rolled back. Git records
+what was written; Langfuse prompt management, used as the registry, decides what is
+live.
+
+**Coach configs in git.**
+
+- `src/cardsim/assistant/coach_configs/<version>.toml`, one file per version, never
+  edited once released: the system prompt (base and read-only addendum), the model id,
+  the effort, `max_steps`, a one-line changelog entry and `tools_fingerprint`, the
+  SHA-256 (first 12 hex digits) of the tool specs (`tool_specs()` as sorted JSON) the
+  prompt was written for.
+- `CoachConfig.load(version)` reads one; `list_versions()` lists them;
+  `DEFAULT_COACH_VERSION` names the one the package uses when nothing else is chosen.
+  `SYSTEM_PROMPT` in `agent.py` moves into the config; `Assistant` takes a `CoachConfig`
+  (default: the default version) and `make_backend` takes its model and effort from it,
+  still overridable by `--model` and `--effort` for experiments.
+- Each run also has a `fingerprint`: a hash of the config plus any overrides, so two
+  runs can be matched exactly even when a flag changed the model or effort.
+- Semver. Major: needs different tools (its `tools_fingerprint` changes). Minor: new
+  prompt sections or a new default model. Patch: wording or effort.
+- Unit tests (no model calls, so CI stays free): every config parses; the default
+  version's `tools_fingerprint` matches the code's tools; a released config is
+  unchanged (its hash is kept in a lock file beside the configs), so a change needs a
+  new version rather than an edit.
+- The changelog is the configs' entries; `cardsim coach-versions` prints them.
+
+**Comparing versions.** The eval runner takes `--coach VERSION` more than once and runs
+the versions side by side on the same cases (see Phase 3), with no checkout of old
+commits. A version whose `tools_fingerprint` does not match the code's tools cannot be
+run, and the runner says so: an older prompt is only comparable while the tools it was
+written for still exist.
+
+**Langfuse as the registry.**
+
+- `scripts/coach_registry.py push` creates a Langfuse prompt version for each config not
+  yet there: the prompt text, with the rest of the config (model, effort, `max_steps`,
+  `tools_fingerprint`, the coach version, the git commit) as the prompt's JSON config.
+  Prompt name `coach`.
+- Labels: `production` is what the hosted app serves; `candidate` is the version being
+  evaluated. `coach_registry.py promote VERSION` moves `production` only if a saved eval
+  comparison shows the version is no worse than the current one (Phase 3's gate);
+  `coach_registry.py rollback` moves it back to the previous version. Both also work by
+  hand in the Langfuse UI.
+- **Runtime:** with Langfuse keys set, the hosted app fetches the `production` prompt at
+  startup and again every few minutes (the SDK caches it), so moving the label takes
+  effect without a redeploy. It falls back to the bundled `DEFAULT_COACH_VERSION`, and
+  logs why, when Langfuse is unreachable, when the fetched `tools_fingerprint` does not
+  match the deployed tools, or when the version has no bundled config. A conversation
+  keeps the version it started with.
+- **Limit:** a label moves prompt, model and effort, which covers most changes. A change
+  to tool code ships and rolls back only through git and a redeploy; the fingerprint
+  check keeps a prompt from running against tools it was not written for.
+- Every trace records the coach version and fingerprint and links its model calls to
+  the Langfuse prompt version, so the dashboard filters scores by version.
+
+**Not planned: online A/B tests.** At about 100 questions a day, splitting live traffic
+between two versions would take weeks to show what the offline set shows in one run.
+Versions are compared offline; production watches the promoted one for drift.
 
 ## Phase 2: scorers
 
@@ -106,13 +157,15 @@ where the cases are few; Haiku on a sample online (open question below).
   each known slip (recording its own advice, rules misstatements), close calls, the
   stuck dealer, the strong-dealer line, unknown face-down cards on both seats, and
   off-topic or adversarial questions.
-- **Runner:** `scripts/coach_eval.py --repeats 5 [--model ...] [--effort ...]
-  [--cases TAG] [--upload]`. Runs each case N times (the model is not deterministic, so
+- **Runner:** `scripts/coach_eval.py --repeats 5 [--coach VERSION ...] [--model ...]
+  [--effort ...] [--cases TAG] [--upload]`; with several `--coach`, every version runs
+  on the same cases in one go. Runs each case N times (the model is not deterministic, so
   a slip like the 1-in-35 bid recording needs repeats to show), applies all scorers and
   writes `results/coach_evals/<version>-<fingerprint>-<model>-<effort>-<time>/` with
   `turns.jsonl` (every turn, every score) and `summary.json` (pass rate per scorer and
   per case with Wilson 95% intervals, cost, latency). `results/` stays gitignored.
-- **Compare:** `scripts/coach_eval.py --compare RUN_A RUN_B` prints the per-scorer and
+- **Compare:** `scripts/coach_eval.py --compare RUN_A RUN_B` (or the versions of one
+  multi-coach run) prints the per-scorer and
   per-case differences with their intervals, the repo's usual "± SE" style.
 - **Langfuse:** with `--upload`, the case set syncs to the Langfuse dataset
   `coach-cases` (items keyed by case id) and the run is recorded as an experiment named
@@ -121,8 +174,9 @@ where the cases are few; Haiku on a sample online (open question below).
 - **pytest:** `pytest -m live` stays as the quick check: it runs every case once
   through the same runner and fails on any reference-based failure.
 - **When:** by hand, never in CI (it costs money). Required before a coach-version bump
-  merges: no scorer's pass rate drops beyond its interval. The PR body quotes the
-  comparison.
+  merges, and before `coach_registry.py promote`: no scorer's pass rate drops beyond its
+  interval. The PR body quotes the comparison, and the comparison is saved where
+  `promote` checks for it.
 - **Cost:** a few cents per conversation on Haiku at low effort, so about $1–3 for 25
   cases × 5 repeats; `summary.json` records the real figure.
 
@@ -195,11 +249,12 @@ behaviour was. Every real slip becomes a case, so the offline set follows the pl
 
 ## Order of work
 
-1. **PR 1, no Langfuse needed:** versioning, scorers (with unit tests on recorded
+1. **PR 1, no Langfuse needed:** coach configs (`1.0.0` from today's prompt), scorers (with unit tests on recorded
    turns), the case set seeded from the live suite, the runner and `--compare`, and
    `pytest -m live` on the runner. Run the baseline: 5 repeats on Haiku at low effort.
 2. **PR 2:** `JsonlTracer` and `LangfuseTracer`, `--trace`, `--upload` of cases and
-   experiments, the prompt sync script. Owner: Langfuse account and keys.
+   experiments, `coach_registry.py` (push, promote, rollback) and the hosted app
+   following the `production` label. Owner: Langfuse account and keys.
 3. **PR 3:** inline online scores, the feedback buttons, the logging notice, the weekly
    review script, the judge with its calibration, trace-to-case.
 4. **Release and deploy** (owner sets the Fly secrets), then a first weekly review.
@@ -210,6 +265,8 @@ behaviour was. Every real slip becomes a case, so the offline set follows the pl
 - Judge model online: Haiku on a sample (cheap) or Sonnet on fewer turns (more reliable).
 - Is a thumbs-down comment box wanted, or thumbs only?
 
-## Coach changelog
+## Coach versions
 
-- `1.0.0`: the coach as of 0.5.0 (12 tools, `review_play`, the strong-dealer line).
+Kept in the configs' changelog entries once Phase 1 lands. The first version will be
+`1.0.0`: the coach as released in 0.5.0 (12 tools, `review_play`, the strong-dealer
+line).

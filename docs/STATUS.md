@@ -257,8 +257,11 @@ Left:
 Plan agreed with the owner 2026-12-05: [docs/coach_eval_plan.md](coach_eval_plan.md),
 on `feature/coach-evals`. Langfuse Cloud (Hobby plan, free) for traces, experiments and
 feedback, built on OpenTelemetry; scorers are plain Python with no vendor import; the
-hosted app also keeps a JSONL trace log on the Fly volume. Nothing built yet. Order:
-versioning, scorers, a case set seeded from the 12 live conversations and an eval
+hosted app also keeps a JSONL trace log on the Fly volume. Coach versions are config
+files in git (prompt, model, effort, tools fingerprint), loadable by name and compared
+side by side offline; Langfuse prompt labels act as the registry, so `production` can be
+promoted or rolled back without a redeploy. No online A/B tests. Nothing built yet. Order:
+coach configs, scorers, a case set seeded from the 12 live conversations and an eval
 runner (PR 1, no Langfuse needed); tracing and experiment upload (PR 2); online
 scores, feedback buttons, weekly judge review and trace-to-case (PR 3). Open for the
 owner: Langfuse region, the online judge model, a feedback comment box.
