@@ -304,7 +304,11 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-05: 0.4.1 is live at `https://cardsim-euchre.fly.dev`**
+- **Deployed 2026-12-05: 0.5.0 is live at `https://cardsim-euchre.fly.dev`**
+  (machine version 2, image 253 MB; checked after the deploy: `/healthz` 200, the site
+  and a bad invite 403, the API 401 without an invite, `cardsim.__version__` 0.5.0 on
+  the machine, the invite file kept across the restart, coach on). The health check
+  fails for about 15 s at start while the solvers warm up; that is expected.
   ([docs/deploy.md](deploy.md); how deploys work is at its top). Run every `fly`
   command from a clean checkout of `main` (the `hosting` worktree,
   `.claude/worktrees/hosting`).
