@@ -103,7 +103,7 @@ class LoggingPIMC:
 
         ranked = sorted(rec.result.actions, key=key, reverse=True)
         choice = ranked[0].action
-        did = f"{self.seed}-{self.tag}-{len(self.decisions)}"
+        did = f"{self.seed}-{self.tag}-{p}-{len(self.decisions)}"
         feats = decision_features(state, p, tricks_to_make=self.to_make)
         best_ev = ranked[0].metrics["ev"].mean
         second = ranked[1].metrics["ev"].mean
@@ -204,6 +204,7 @@ def cmd_run(a: argparse.Namespace) -> None:
         "n_deals": len(seeds),
         "worlds": a.worlds,
         "workers": a.workers,
+        "heuristic_rule": HeuristicAgent().rule_name,
         **_git(),
         "notes": [
             "both seats bid with HeuristicAgent; the contract is the same in all four playouts",
@@ -236,6 +237,41 @@ def cmd_run(a: argparse.Namespace) -> None:
 
 
 # --------------------------------------------------------------------- analyse
+def load_log(out: Path) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Read a run's deals, decisions and candidates, with unique decision ids.
+
+    Runs logged before December 2026 gave both PIMC seats of a ``pp`` playout the same
+    ids (``seed-playout-i``). Candidate rows follow the decision rows in file order,
+    ``n_legal`` rows each, so ids are rebuilt as ``seed-playout-player-i`` from the
+    decisions file and repeated onto the candidates.
+
+    Parameters
+    ----------
+    out : pathlib.Path
+        Run directory.
+
+    Returns
+    -------
+    tuple of pandas.DataFrame
+        ``deals``, ``decisions`` and ``candidates`` (only finished deals).
+    """
+    deals = pd.read_csv(out / "deals.csv")
+    dec = pd.read_csv(out / "decisions.csv", keep_default_na=False)
+    cand = pd.read_csv(out / "candidates.csv", keep_default_na=False)
+    if len(cand) != dec["n_legal"].sum():
+        raise ValueError(f"{out}: candidates do not line up with decisions")
+    parts = dec["decision"].str.split("-")
+    if parts.str.len().eq(3).all():  # old ids: add the player
+        dec["decision"] = (parts.str[0] + "-" + parts.str[1] + "-" + dec["player"].astype(str)
+                           + "-" + parts.str[2])  # fmt: skip
+    cand["decision"] = np.repeat(dec["decision"].to_numpy(), dec["n_legal"].to_numpy())
+    if dec["decision"].duplicated().any():
+        raise ValueError(f"{out}: duplicate decision ids")
+    dec = dec[dec["seed"].isin(deals["seed"])]
+    cand = cand[cand["decision"].isin(dec["decision"])]
+    return deals, dec, cand
+
+
 def _table(rows: list[list], headers: list[str]) -> str:
     from tabulate import tabulate
 
@@ -250,11 +286,7 @@ def _rate(x: pd.Series) -> str:
 def cmd_analyse(a: argparse.Namespace) -> None:
     """Print the pilot tables."""
     out = Path(a.results) / a.run_id
-    deals = pd.read_csv(out / "deals.csv")
-    dec = pd.read_csv(out / "decisions.csv", keep_default_na=False)
-    cand = pd.read_csv(out / "candidates.csv", keep_default_na=False)
-    dec = dec[dec["seed"].isin(deals["seed"])]
-    cand = cand[cand["decision"].isin(dec["decision"])]
+    deals, dec, cand = load_log(out)
     n = len(deals)
     print(f"{n} deals, {len(dec)} logged decisions, {len(cand)} candidate cards\n")
 

@@ -64,6 +64,7 @@ def test_opponent_odds_and_shown_out(game, hearts):
     o = opponent_trump_odds(hearts, 1)
     assert o["p_opp_trump"] == pytest.approx(1 - comb(8, 4) / comb(12, 4))
     assert o["exp_opp_trumps"] == pytest.approx(4 * 4 / 12)
+    assert (o["opp_allowed"], o["opp_allowed_trumps"]) == (12, 4)
     # seat 1 leads JH; seat 0 has no trump in hand or up, so plays off and shows out
     s = game.apply(hearts, cards("JH")[0])
     s = game.apply(s, game.legal_actions(s)[0])

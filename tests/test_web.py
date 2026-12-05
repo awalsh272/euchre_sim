@@ -256,7 +256,8 @@ def test_pimc_opponent_plays_a_hand():
         g.act(g.view()["legal_moves"][0])
     assert g.result is not None
     g.set_bot("heuristic")
-    assert g.view()["bot"] == "heuristic" and set(g.view()["bots"]) == {"pimc", "heuristic"}
+    assert g.view()["bot"] == "heuristic"
+    assert set(g.view()["bots"]) == {"pimc", "rules", "heuristic"}
     with pytest.raises(ValueError):
         g.set_bot("oracle")
 

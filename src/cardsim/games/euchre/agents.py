@@ -7,7 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cardsim.analysis.play import recommend_play
-from cardsim.core.cards import iter_bits
+from cardsim.core.cards import iter_bits, popcount
 from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
 from cardsim.games.euchre.two_handed import (
     CALL_BASE,
@@ -17,7 +17,22 @@ from cardsim.games.euchre.two_handed import (
     TwoHandedState,
 )
 
-__all__ = ["COUNT_WEIGHTS", "HeuristicAgent", "PIMCAgent", "call_count", "suit_strength"]
+__all__ = [
+    "COUNT_WEIGHTS",
+    "DEFAULT_PLAY_RULES",
+    "PLAY_RULES",
+    "SOURCE_ORDERS",
+    "HeuristicAgent",
+    "PIMCAgent",
+    "PlayView",
+    "RulePlayAgent",
+    "call_count",
+    "play_fallback",
+    "rule_caller_leads_trump",
+    "rule_lead_off_suit",
+    "rule_pull_trump",
+    "suit_strength",
+]
 
 _ACE = 5
 
@@ -257,3 +272,259 @@ class PIMCAgent:
             return (a.metrics["ev"].mean, sign * a.metrics["caller_tricks"].mean, -a.action)
 
         return max(rec.result.actions, key=key).action
+
+
+# ---------------------------------------------------------------------------- rule play
+SOURCE_ORDERS: dict[str, tuple[str, ...]] = {
+    "covered": ("covered", "bare", "hand"),
+    "bare": ("bare", "covered", "hand"),
+    "hand": ("hand", "covered", "bare"),
+}
+"""dict: Source tie-break orders for :class:`RulePlayAgent` (first is preferred)."""
+
+
+@dataclass(frozen=True)
+class PlayView:
+    """What a play rule sees: the player's own view of one play decision.
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        Play-phase state (only the player's view is used).
+    player : int
+        Seat to act.
+    legal : tuple of int
+        Legal cards.
+    source_order : tuple of str
+        Preferred card sources, best first (see :data:`SOURCE_ORDERS`).
+    """
+
+    state: TwoHandedState
+    player: int
+    legal: tuple[int, ...]
+    source_order: tuple[str, ...] = SOURCE_ORDERS["covered"]
+
+    @property
+    def tables(self):
+        """Return the lookup tables for the trump suit."""
+        return trump_tables(self.state.trump)
+
+    @property
+    def lead(self) -> int | None:
+        """Return the card led to this trick, or ``None`` when leading."""
+        return self.state.trick[0] if self.state.trick else None
+
+    def is_trump(self, card: int) -> bool:
+        """Return whether ``card`` is a trump (the left bower included)."""
+        t = self.tables
+        return t.eff_suit[card] == t.trump
+
+    def is_boss(self, card: int) -> bool:
+        """Return whether no unplayed card the player cannot see or play beats ``card``."""
+        s, t = self.state, self.tables
+        others = t.suit_masks[t.eff_suit[card]] & ~s.played & ~s.available(self.player)
+        return all(t.strength[c] < t.strength[card] for c in iter_bits(others))
+
+    def source_rank(self, card: int) -> int:
+        """Return the position of ``card``'s source in :attr:`source_order` (0 is best)."""
+        s, p = self.state, self.player
+        if s.hands[p] >> card & 1:
+            src = "hand"
+        else:
+            i = s.up[p].index(card)
+            src = "covered" if s.down[p][i] != -1 else "bare"
+        return self.source_order.index(src)
+
+    def lowest(self, cards) -> int:
+        """Return the lowest card by strength, ties broken by source preference."""
+        t = self.tables
+        return min(cards, key=lambda c: (t.strength[c], self.source_rank(c), c))
+
+    def highest(self, cards) -> int:
+        """Return the highest card by strength, ties broken by source preference."""
+        t = self.tables
+        return min(cards, key=lambda c: (-t.strength[c], self.source_rank(c), c))
+
+    def suit_length(self, card: int) -> int:
+        """Return how many cards of ``card``'s effective suit the player can play."""
+        t = self.tables
+        return popcount(self.state.available(self.player) & t.suit_masks[t.eff_suit[card]])
+
+    def opp_shows_higher(self, card: int) -> bool:
+        """Return whether the opponent has a face-up card of ``card``'s suit that beats it."""
+        t, opp = self.tables, 1 - self.player
+        same = self.state.up_mask(opp) & t.suit_masks[t.eff_suit[card]]
+        return any(t.strength[c] > t.strength[card] for c in iter_bits(same))
+
+    def opp_may_hold_trump(self) -> bool:
+        """Return whether the opponent's hand can still hold a trump, from the player's view.
+
+        False once every unseen trump is ruled out: none left unplayed outside the
+        player's view, or the opponent has shown out of trump.
+        """
+        s, t = self.state, self.tables
+        opp = 1 - self.player
+        if s.shown_out[opp] >> t.trump & 1:
+            return False
+        unseen = s.hands[opp] | s.down_mask(0) | s.down_mask(1)
+        return bool(unseen & t.trump_mask)
+
+
+def rule_pull_trump(v: PlayView) -> int | None:
+    """Lead trump with two boss trumps.
+
+    Holding two or more boss trumps (trumps no card you cannot see beats), lead your
+    highest trump while the opponent's hand may still hold one.
+    """
+    if v.lead is not None:
+        return None
+    bosses = [c for c in v.legal if v.is_trump(c) and v.is_boss(c)]
+    if len(bosses) >= 2 and v.opp_may_hold_trump():
+        return v.highest(bosses)
+    return None
+
+
+def rule_caller_leads_trump(v: PlayView) -> int | None:
+    """As caller, lead trump with the top trump and another trump.
+
+    If you called, hold the highest trump left and at least one more trump, lead your
+    highest trump while the opponent's hand may still hold one.
+    """
+    if v.lead is not None or v.state.caller != v.player:
+        return None
+    trumps = [c for c in v.legal if v.is_trump(c)]
+    if len(trumps) >= 2 and v.is_boss(v.highest(trumps)) and v.opp_may_hold_trump():
+        return v.highest(trumps)
+    return None
+
+
+def rule_lead_off_suit(v: PlayView) -> int | None:
+    """Otherwise lead off-suit, but not into the opponent's face-up cards.
+
+    Lead an off-suit card (keep your trumps): first one the opponent shows no higher
+    face-up card against, then one from a stack with a face-down card under it, then
+    the lowest. Low cards go before your off-suit bosses.
+    """
+    if v.lead is not None:
+        return None
+    off = [c for c in v.legal if not v.is_trump(c)]
+    if not off:
+        return None
+    t = v.tables
+    return min(off, key=lambda c: (v.opp_shows_higher(c), v.source_rank(c), t.strength[c], c))
+
+
+def play_fallback(v: PlayView) -> int:
+    """``HeuristicAgent``'s play, with ties between equal cards broken by source.
+
+    Following: win as cheaply as possible, else throw the lowest card. Leading: the
+    highest trump while holding the top remaining trump, else an off-suit ace, else the
+    lowest card.
+    """
+    t, legal = v.tables, v.legal
+    if v.lead is not None:
+        winners = [c for c in legal if t.beats(v.lead, c)]
+        return v.lowest(winners) if winners else v.lowest(legal)
+    trumps = [c for c in legal if v.is_trump(c)]
+    if trumps:
+        top = v.highest(trumps)
+        if v.is_boss(top):
+            return top
+    aces = [c for c in legal if not v.is_trump(c) and EUCHRE_SPEC.rank(c) == _ACE]
+    if aces:
+        return v.lowest(aces)
+    return v.lowest(legal)
+
+
+PLAY_RULES = {
+    "pull_trump": rule_pull_trump,
+    "caller_leads_trump": rule_caller_leads_trump,
+    "lead_off_suit": rule_lead_off_suit,
+}
+"""dict: The play rules :class:`RulePlayAgent` can use, by name (scripts may add more)."""
+
+DEFAULT_PLAY_RULES = ("pull_trump", "caller_leads_trump", "lead_off_suit")
+"""tuple of str: The rules :class:`RulePlayAgent` applies by default, in order.
+
+Chosen by playouts against ``HeuristicAgent`` and ``PIMCAgent``
+(``docs/findings/play_rules.md``).
+"""
+
+
+@dataclass
+class RulePlayAgent:
+    """Two-handed euchre player that plays by a short list of readable rules.
+
+    At each play decision the first rule in ``rules`` that applies picks the card
+    (see :data:`PLAY_RULES`; each rule's docstring is its wording in the player guide);
+    if none applies, :func:`play_fallback` (``HeuristicAgent``'s play) does. Equal
+    cards from different sources (hand, a face-up card with a face-down card under it,
+    or a bare face-up card) are broken by ``source``. Bids like ``bidder``.
+
+    Parameters
+    ----------
+    rules : tuple of str, default DEFAULT_PLAY_RULES
+        Rule names, in priority order.
+    source : {"covered", "bare", "hand"}, default "covered"
+        Which source to prefer between otherwise equal cards (:data:`SOURCE_ORDERS`).
+    bidder : Agent, optional
+        Policy for the bidding phase; defaults to ``HeuristicAgent()``.
+    """
+
+    rules: tuple[str, ...] = DEFAULT_PLAY_RULES
+    source: str = "covered"
+    bidder: object | None = None
+
+    def __post_init__(self) -> None:
+        unknown = [r for r in self.rules if r not in PLAY_RULES]
+        if unknown:
+            raise ValueError(f"unknown play rules: {unknown}")
+        if self.source not in SOURCE_ORDERS:
+            raise ValueError(f"source must be one of {sorted(SOURCE_ORDERS)}")
+
+    def choose(self, state: TwoHandedState, legal: list[int]) -> tuple[int, str]:
+        """Return the card to play and the name of the rule that chose it.
+
+        Parameters
+        ----------
+        state : TwoHandedState
+            Play-phase state.
+        legal : list of int
+            Legal cards.
+
+        Returns
+        -------
+        tuple of (int, str)
+            The card, and the rule name (``"fallback"`` if no rule applied).
+        """
+        v = PlayView(state, state.to_act, tuple(legal), SOURCE_ORDERS[self.source])
+        for name in self.rules:
+            card = PLAY_RULES[name](v)
+            if card is not None:
+                return card, name
+        return play_fallback(v), "fallback"
+
+    def act(self, game: TwoHandedEuchre, state: TwoHandedState, rng: np.random.Generator) -> int:
+        """Choose an action.
+
+        Parameters
+        ----------
+        game : TwoHandedEuchre
+            The game.
+        state : TwoHandedState
+            Current state. Only what the player to act can see is used.
+        rng : numpy.random.Generator
+            Passed to the bidder.
+
+        Returns
+        -------
+        int
+            A legal action.
+        """
+        if state.phase != Phase.PLAY:
+            bidder = self.bidder if self.bidder is not None else HeuristicAgent()
+            return bidder.act(game, state, rng)
+        legal = game.legal_actions(state)
+        if len(legal) == 1:
+            return legal[0]
+        return self.choose(state, legal)[0]

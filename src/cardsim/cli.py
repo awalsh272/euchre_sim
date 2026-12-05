@@ -40,13 +40,14 @@ from cardsim.assistant.tools import TableSession
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
-from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent
+from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent, RulePlayAgent
 from cardsim.games.euchre.tracker import TableTracker
 from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre
 
 __all__ = ["build_parser", "main"]
 
-_AGENTS = {"heuristic": HeuristicAgent, "pimc": PIMCAgent, "random": RandomAgent}
+_AGENTS = {"heuristic": HeuristicAgent, "pimc": PIMCAgent, "rules": RulePlayAgent,
+           "random": RandomAgent}  # fmt: skip
 
 
 def _game(path: str | None) -> TwoHandedEuchre:
@@ -526,7 +527,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--n", type=int, default=1000, help="hands to play")
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--agents", default="heuristic,heuristic",
-                    help="comma-separated agents per seat: heuristic, pimc, random")  # fmt: skip
+                    help="comma-separated agents per seat: heuristic, rules, pimc, "
+                         "random")  # fmt: skip
     sp.add_argument("--hands", action="store_true", help="include every hand in --json output")
     sp.set_defaults(func=cmd_simulate)
 
@@ -618,8 +620,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
     sp.add_argument("--seat", type=int, choices=(0, 1), default=0, help="your seat")
-    sp.add_argument("--bot", choices=("pimc", "heuristic"), default="pimc",
-                    help="opponent: pimc (stronger) or heuristic (fast)")  # fmt: skip
+    sp.add_argument("--bot", choices=("pimc", "rules", "heuristic"), default="pimc",
+                    help="opponent: pimc (strongest), rules (the play guide's rules, "
+                         "instant) or heuristic (simplest)")  # fmt: skip
     sp.add_argument("--seed", type=int, help="deal seed (default random)")
     sp.add_argument("--samples", type=int, default=200, help="default worlds per hint")
     sp.add_argument("--backend", choices=(*BACKENDS, "none"), default="anthropic",

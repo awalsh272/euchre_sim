@@ -121,8 +121,10 @@ def opponent_trump_odds(state: TwoHandedState, player: int) -> dict[str, float]:
     -------
     dict
         ``unseen`` (cards ``player`` cannot see), ``unseen_trumps``, ``opp_hand``
-        (cards in the opponent's hand), ``p_opp_trump`` (chance of at least one trump
-        in their hand) and ``exp_opp_trumps`` (expected trumps in their hand).
+        (cards in the opponent's hand), ``opp_allowed`` (unseen cards their hand can
+        hold, after shown-out suits), ``opp_allowed_trumps``, ``p_opp_trump`` (chance
+        of at least one trump in their hand) and ``exp_opp_trumps`` (expected trumps in
+        their hand).
     """
     t = trump_tables(state.trump)
     opp = 1 - player
@@ -140,6 +142,8 @@ def opponent_trump_odds(state: TwoHandedState, player: int) -> dict[str, float]:
         "unseen": popcount(unknown),
         "unseen_trumps": popcount(unknown & t.trump_mask),
         "opp_hand": k,
+        "opp_allowed": a,
+        "opp_allowed_trumps": u,
         "p_opp_trump": 1.0 - p_none,
         "exp_opp_trumps": k * u / a if a else 0.0,
     }
