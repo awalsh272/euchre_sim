@@ -164,6 +164,7 @@
       <form class="chatform" id="chatform">
         <input id="chatin" placeholder="Ask the coach, e.g. why hearts?" autocomplete="off">
         <button class="btn" id="chatbtn">Send</button>
+        <button class="btn" type="button" id="chatclear" title="Clear the conversation (or type /clear); the coach starts fresh on this hand">Clear</button>
       </form>
     </div>
     <div class="panel"><h2>Log</h2><div class="log" id="log"></div>
@@ -348,6 +349,7 @@ function render() {
   $("undo").disabled = busy || !s.undo_points.length;
   $("hintbtn").disabled = busy || s.to_act !== "you";
   $("chatbtn").disabled = busy || !s.coach;
+  $("chatclear").disabled = busy || !$("chatlog").children.length;
   $("chatin").disabled = !s.coach;
   $("effort").disabled = !s.coach;
   $("effort").hidden = !!s.coach_effort_locked;  // a shared server fixes the effort
@@ -562,6 +564,7 @@ async function chat(ev) {
   const text = $("chatin").value.trim();
   if (!text || busy) return;
   $("chatin").value = "";
+  if (text === "/clear") return clearChat();
   addMsg("you", text);
   const wait = addMsg("sys", "thinking…");
   busy = true; render();
@@ -579,7 +582,16 @@ async function chat(ev) {
   busy = false; render();
 }
 
+async function clearChat() {
+  if (busy) return;
+  busy = true; setErr("");
+  try { S = (await api("/api/chat/clear", {})).state; $("chatlog").replaceChildren(); }
+  catch (e) { setErr(e.message); }
+  busy = false; render();
+}
+
 $("hintbtn").onclick = hint;
+$("chatclear").onclick = clearChat;
 $("trick").onclick = () => { if (shownTrick) clearShownTrick(); };
 $("undo").onclick = () => undo();
 document.addEventListener("keydown", ev => {

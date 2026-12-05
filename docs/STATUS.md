@@ -168,6 +168,10 @@ In 0.5.0 (since 0.4.1):
   for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
+- `feature/coach-clear`: a **Clear** button in the web coach panel (or `/clear` typed in
+  the chat box) empties the chat and starts the coach afresh on the same hand
+  (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
+  `cardsim assistant` takes `/clear` as well as `/reset`.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,

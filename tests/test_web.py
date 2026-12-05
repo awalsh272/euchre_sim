@@ -73,6 +73,20 @@ def test_hint_and_chat():
     assert g.view()["coach_error"] == "no key"
 
 
+def test_clear_chat_forgets_the_conversation():
+    g = WebGame(seed=2, samples=10)
+    g.clear_chat()  # coach off or not started yet: nothing to clear
+    script = ScriptedBackend(["one", "two"])
+    g = WebGame(seed=2, samples=10, backend_factory=lambda: script)
+    g.chat("hi")
+    assert script.transcript
+    hand = g.view()
+    g.clear_chat()
+    assert script.transcript == [] and script.system  # fresh conversation, same prompt
+    assert g.view() == hand  # the hand is untouched
+    assert g.chat("again")["reply"] == "two"
+
+
 @pytest.fixture
 def server():
     script = ScriptedBackend(["Hello from the coach."])
@@ -106,6 +120,8 @@ def test_http_api(server):
     assert status == 400 and "not legal" in json.loads(body)["error"]
     status, body = call(server + "/api/chat", {"message": "hi"})
     assert json.loads(body)["reply"] == "Hello from the coach."
+    status, body = call(server + "/api/chat/clear", {})
+    assert status == 200 and json.loads(body)["state"]["coach"] is True
     status, body = call(server + "/api/new", {"reset": True})
     assert json.loads(body)["state"]["scores"] == {"you": 0.0, "bot": 0.0}
     status, body = call(server + "/api/hint", {"samples": 10})

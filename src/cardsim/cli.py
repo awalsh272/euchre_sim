@@ -396,7 +396,7 @@ def cmd_assistant(args: argparse.Namespace) -> None:
         return
     where = "tracking " + args.table if session.tracker else f"no hand yet ({args.table})"
     print(f"euchre coach ({backend.name}: {getattr(backend, 'model', '')}), {where}.")
-    print("Type a question or what happened. /table shows the hand, /reset clears the chat, "
+    print("Type a question or what happened. /table shows the hand, /clear clears the chat, "
           "/quit exits.")  # fmt: skip
     while True:
         try:
@@ -408,7 +408,7 @@ def cmd_assistant(args: argparse.Namespace) -> None:
             continue
         if line in ("/quit", "/exit"):
             return
-        if line == "/reset":
+        if line in ("/clear", "/reset"):
             bot.reset()
             print("(conversation cleared)")
             continue

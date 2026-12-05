@@ -72,8 +72,8 @@ uv run cardsim assistant --backend openai --model llama3.1                 # fre
 uv run cardsim assistant --backend openai --base-url https://openrouter.ai/api/v1 --model <model>   # with OPENAI_API_KEY
 ```
 
-In the chat, `/table` shows the hand, `/reset` clears the conversation and `/quit`
-exits. The hand lives in `table.json`, the same file `cardsim table` and `cardsim advise`
+In the chat, `/table` shows the hand, `/clear` (or `/reset`) clears the conversation
+and `/quit` exits. The hand lives in `table.json`, the same file `cardsim table` and `cardsim advise`
 use, so you can switch between them. The tools are listed in
 [AGENTS.md](AGENTS.md). Haiku 5.5 at low effort costs a fraction of a cent per question;
 `--effort medium|high|max` makes it think harder (slower, dearer), and the web app's coach
@@ -96,7 +96,8 @@ One local app with three pages:
   with the heuristic: call the strongest visible suit at a point count of 11 or more.
   **Hint** runs the same analysis as `cardsim advise` on your view of the table and highlights the best move. The **Coach**
   panel chats with the assistant, which reads the live hand and can run the analysis and
-  look up study results; it cannot see hidden cards or change the game. **Undo** (or
+  look up study results; it cannot see hidden cards or change the game. **Clear** (or
+  typing `/clear`) starts a fresh conversation about the same hand. **Undo** (or
   ⌘/Ctrl+Z) takes back your last move and the bot's replies; click any of your moves in
   the **Log** to go back to just before it, then ask for a hint or try another line.
   Undo works until the next hand is dealt, so a finished hand's points come off the
