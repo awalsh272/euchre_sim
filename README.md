@@ -116,18 +116,24 @@ Plain `play-web` is for your own machine: anyone who can reach the port shares o
 To put it online for friends, run it with `--public`:
 
 ```bash
-uv run cardsim invite alice --url https://your-app.example   # prints alice=<token> and her link
-CARDSIM_INVITES="alice=<token>,bob=<token>" \
-  uv run cardsim play-web --public --host 0.0.0.0 --port 8080
+export CARDSIM_INVITES_FILE=invites.txt CARDSIM_URL=https://your-app.example
+uv run cardsim play-web --public --host 0.0.0.0 --port 8080
+uv run cardsim invite alice        # (same variables set) adds alice, prints her link
+uv run cardsim invite --list       # who is invited
+uv run cardsim invite --revoke alice
 ```
 
 With `--public`:
 
 - **Invite links only.** Each friend opens their own `/join/<token>` link once; it sets a
   signed, HttpOnly cookie and everything else needs it. Anyone else gets a short
-  "this game is invite-only" page. To revoke a friend, remove or change their token and
-  restart (their cookie is signed with the token, so it stops working too). Invites come
-  from `CARDSIM_INVITES` or `--invites FILE` (`name=token` per line, `#` comments).
+  "this game is invite-only" page. Invites live in a file (`--invites FILE` or
+  `$CARDSIM_INVITES_FILE`, `name=token` per line) that the server re-reads when it
+  changes, so `cardsim invite NAME` and `cardsim invite --revoke NAME` take effect at
+  once, no restart. Revoking also ends the friend's sign-in (their cookie is signed with
+  their token). A file that stops parsing keeps the last good list. A fixed list in
+  `CARDSIM_INVITES` (`name=token,...`; `cardsim invite NAME` without a file just prints
+  an entry) still works, but changing it means a restart.
 - **One game per browser.** Each visitor gets their own match, coach conversation and
   undo history. Idle games are dropped after `--idle-minutes` (120) and at most
   `--max-sessions` (50) are kept.

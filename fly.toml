@@ -12,6 +12,7 @@ primary_region = 'iad'
 [build]
 [env]
   CARDSIM_STATE_DIR = '/data'
+  CARDSIM_URL = 'https://cardsim-euchre.fly.dev'  # base of the links `cardsim invite` prints
 
 [[mounts]]
   source = 'cardsim_data'

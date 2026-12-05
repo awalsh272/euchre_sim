@@ -12,7 +12,7 @@ table         Track a real hand from your seat in a JSON file (new, bid, play, r
 advise        Analyze your current decision in a tracked hand.
 assistant     Chat with the LLM coach about a tracked hand (needs ``--extra agent``).
 play-web      Play against the bot in the browser, with hints and the coach.
-invite        Make an invite link for ``play-web --public``.
+invite        Add, list or revoke invites for ``play-web --public``.
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -456,16 +456,25 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     import logging
     from pathlib import Path
 
-    from cardsim.web.hosting import CoachGuard, HostConfig, Invites, SessionStore
+    from cardsim.web.hosting import CoachGuard, HostConfig, InviteFile, Invites, SessionStore
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    try:
-        invites = Invites.load(args.invites)
-    except (OSError, ValueError) as exc:
-        raise SystemExit(f"play-web --public: {exc}") from exc
+    invite_file = args.invites or os.environ.get("CARDSIM_INVITES_FILE")
+    invites: Invites | InviteFile | None
+    if invite_file and os.environ.get("CARDSIM_INVITES"):
+        raise SystemExit("play-web --public: both an invite file and CARDSIM_INVITES are set; "
+                         "use one (the file is the one you can change while it runs)")  # fmt: skip
+    if invite_file:
+        invites = InviteFile(invite_file)
+    else:
+        try:
+            invites = Invites.load()
+        except ValueError as exc:
+            raise SystemExit(f"play-web --public: {exc}") from exc
     if invites is None:
-        raise SystemExit("play-web --public needs invites: set CARDSIM_INVITES or pass "
-                         "--invites FILE (make entries with `cardsim invite NAME`)")  # fmt: skip
+        raise SystemExit("play-web --public needs invites: pass --invites FILE (or set "
+                         "CARDSIM_INVITES_FILE) and add friends with "
+                         "`cardsim invite NAME --file FILE`, or set CARDSIM_INVITES")  # fmt: skip
     store = SessionStore(new_game, max_sessions=args.max_sessions,
                          idle_seconds=60 * args.idle_minutes)  # fmt: skip
     coach_on = os.environ.get("COACH_ENABLED", "true").strip().lower() not in (
@@ -479,7 +488,10 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     hosting = HostConfig(invites=invites, max_hint_samples=args.max_hint_samples, coach=guard)
     print("warming up the solvers...", flush=True)
     warm_up(WebGame(rules, seed=0, bot=args.bot))
-    print(f"{len(invites.tokens)} invite(s): {', '.join(invites.tokens)}", flush=True)
+    print(f"{len(invites.tokens)} invite(s): {', '.join(invites.tokens) or 'none yet'}", flush=True)
+    if isinstance(invites, InviteFile):
+        print(f"invites are read from {invites.path} as it changes "
+              "(`cardsim invite NAME` adds one)", flush=True)  # fmt: skip
     print(
         f"coach: {'on' if guard.enabled else 'off'}, ${guard.daily_budget:.2f}/day, "
         f"{guard.per_friend_daily} questions per friend per day",
@@ -490,19 +502,50 @@ def cmd_play_web(args: argparse.Namespace) -> None:
 
 
 def cmd_invite(args: argparse.Namespace) -> None:
-    """Run ``invite``: print a new invite entry and its link.
+    """Run ``invite``: add, list or revoke invites for ``play-web --public``.
+
+    With an invite file (``--file`` or ``$CARDSIM_INVITES_FILE``) the change is made
+    there and a running server picks it up at once; without one, a new ``name=token``
+    entry is only printed, for ``CARDSIM_INVITES``.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed arguments.
     """
-    from cardsim.web.hosting import Invites, new_token
+    from cardsim.web.hosting import InviteFile, Invites, new_token
 
-    token = new_token()
-    Invites({args.name: token})  # validate the name
-    print(f"{args.name}={token}")
-    print(f"link: {args.url.rstrip('/')}/join/{token}")
+    base = (args.url or os.environ.get("CARDSIM_URL") or "http://localhost:8765").rstrip("/")
+    if args.list or args.revoke:
+        if not args.file:
+            raise SystemExit("invite: --list and --revoke need an invite file "
+                             "(--file FILE or CARDSIM_INVITES_FILE)")  # fmt: skip
+        if args.name:
+            raise SystemExit("invite: give a NAME to add, or --list / --revoke NAME, not both")
+    elif not args.name:
+        raise SystemExit("invite: give a NAME to add (or --list, or --revoke NAME)")
+    if not args.file:
+        token = new_token()
+        Invites({args.name: token})  # validate the name
+        print(f"{args.name}={token}")
+        print(f"link: {base}/join/{token}")
+        return
+    invites = InviteFile(args.file)
+    try:
+        if args.list:
+            names = invites.names()
+            print("\n".join(names) if names else "nobody is invited yet")
+        elif args.revoke:
+            if invites.revoke(args.revoke):
+                print(f"revoked {args.revoke}: their link and sign-in stop working now")
+            else:
+                print(f"{args.revoke} was not invited")
+        else:
+            token, new = invites.add(args.name)
+            print(f"{'invited' if new else 'already invited'} {args.name}; their link:")
+            print(f"{base}/join/{token}")
+    except ValueError as exc:
+        raise SystemExit(f"invite: {exc}") from exc
 
 
 # ----------------------------------------------------------------------- parser
@@ -640,8 +683,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.add_argument(
         "--invites",
-        help="--public: file of name=token lines "
-        "(default: the CARDSIM_INVITES environment variable)",
+        help="--public: invite file, re-read when it changes (default "
+        "$CARDSIM_INVITES_FILE; else the CARDSIM_INVITES variable)",
     )
     sp.add_argument(
         "--max-sessions", type=int, default=50, help="--public: most games kept at once"
@@ -684,9 +727,15 @@ def build_parser() -> argparse.ArgumentParser:
                          "(default $CARDSIM_STATE_DIR or .cardsim-state)")  # fmt: skip
     sp.set_defaults(func=cmd_play_web)
 
-    sp = sub.add_parser("invite", help="make an invite link for play-web --public")
-    sp.add_argument("name", help="who it is for (letters, digits, _ . -)")
-    sp.add_argument("--url", default="http://localhost:8765", help="the app's public address")
+    sp = sub.add_parser("invite", help="add, list or revoke invites for play-web --public")
+    sp.add_argument("name", nargs="?", help="who to invite (letters, digits, _ . -)")
+    sp.add_argument("--url", help="the app's public address "
+                    "(default $CARDSIM_URL or http://localhost:8765)")  # fmt: skip
+    sp.add_argument("--file", default=os.environ.get("CARDSIM_INVITES_FILE"),
+                    help="invite file to edit (default $CARDSIM_INVITES_FILE); without one "
+                         "the new entry is only printed, for CARDSIM_INVITES")  # fmt: skip
+    sp.add_argument("--list", action="store_true", help="list who is invited")
+    sp.add_argument("--revoke", metavar="NAME", help="remove NAME's invite")
     sp.set_defaults(func=cmd_invite)
     return p
 
