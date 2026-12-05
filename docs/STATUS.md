@@ -198,6 +198,9 @@ In order of expected payoff. Details are in the sections below.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
+6. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1 done
+   (configs, scorers, cases, runner, baseline); PR 2 (Langfuse) and PR 3 left. Not
+   ranked against the others by the owner yet.
 
 ### Card play
 
@@ -249,6 +252,34 @@ Left:
 - Phase 0 recommends keeping double-dummy PIMC (see the findings page). Revisit only with
   a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
   hand and the bid.
+
+### Coach evaluation
+
+Plan agreed with the owner 2026-12-05: [docs/coach_eval_plan.md](coach_eval_plan.md),
+on `feature/coach-evals`. Langfuse Cloud (Hobby plan, free) for traces, experiments and
+feedback, built on OpenTelemetry; scorers are plain Python with no vendor import; the
+hosted app also keeps a JSONL trace log on the Fly volume. Coach versions are config
+files in git (prompt, model, effort, tools fingerprint), loadable by name and compared
+side by side offline; Langfuse prompt labels act as the registry, so `production` can be
+promoted or rolled back without a redeploy. No online A/B tests.
+
+Done on `feature/coach-evals-pr1` (PR 1, no Langfuse): coach version `1.0.0` in
+`assistant/coach_configs/` (locked; `scripts/new_coach_version.py`), `Assistant(coach=)`,
+scorers (`assistant/scorers.py`), the 12 live conversations as eval cases
+(`evals/coach/cases.toml`), the runner (`assistant/evals.py`, `scripts/coach_eval.py`:
+repeats, several `--coach` at once, `--compare`, `--rescore`), and `pytest -m live` on
+the same cases. **Baseline on Haiku, low effort: 55/60 case runs pass (91.7%), $0.08
+for the whole run.** The failures are real slips: recording the bid it just
+recommended (about 13% of setup turns) and once skipping `review_play` in the web
+coach. Details in the plan's "Baseline" section.
+
+Left: PR 2 (JSONL and Langfuse tracing, `coach_registry.py` push/promote/rollback, the
+hosted app following the `production` label, `--upload`; the owner creates the
+Langfuse project and keys), PR 3 (online scores, feedback buttons, logging notice,
+weekly judge review with its calibration, trace-to-case). Grow the cases toward 25.
+A tool spec change now needs a new major coach version (a test fails until there is
+one). Open for the owner: Langfuse region, the online judge model, a feedback comment
+box, and whether to fix the own-advice slip next (a confirm step before `record_bid`).
 
 ### Coach
 
