@@ -10,7 +10,7 @@ can read the message and correct itself.
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -18,7 +18,8 @@ from typing import Any
 from cardsim.analysis.advice import advise
 from cardsim.analysis.features import hand_features
 from cardsim.analysis.query import DEFAULT_RESULTS, call_success_rate, list_runs, load_manifest
-from cardsim.games.euchre.tracker import TableTracker
+from cardsim.games.euchre.rules import EUCHRE_SPEC
+from cardsim.games.euchre.tracker import TableTracker, parse_card
 from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
 
 __all__ = ["RULES_TEXT", "TOOL_SPECS", "TableSession", "ToolError", "run_tool", "tool_specs"]
@@ -145,15 +146,62 @@ def undo(session: TableSession) -> dict[str, Any]:
     return {"removed": removed, "table": session.tracker.summary()}
 
 
+def _n_samples(session: TableSession, samples: int | None) -> int:
+    n = int(samples) if samples else session.samples
+    return max(10, min(n, 2000))
+
+
+def _analyze(session: TableSession, tracker: TableTracker, n: int) -> dict[str, Any]:
+    """Run :func:`advise` and add ``close_call`` and, where it helps, ``strong_dealer``.
+
+    ``strong_dealer`` is added for a non-dealer bid valued with the default heuristic
+    dealer when passing is best or within two standard errors of the best call (the
+    call-or-pass choice is close): the same analysis with
+    ``pass_mode="omniscient"`` (a dealer who picks the best suit seeing every card).
+    The two pass values bracket a real dealer's: the heuristic flatters passing, the
+    omniscient dealer is harsher than any real one.
+    """
+    a = advise(tracker, n_samples=n, pass_mode=session.pass_mode)
+    margin = a["margin_in_se"]
+    a["close_call"] = margin is not None and margin < 2
+    opts = a["options"]
+    pass_in_play = False
+    if tracker.state.phase == Phase.BID_NON_DEALER and "pass" in opts:
+        best = opts[a["best"]]
+        pass_in_play = best["ev"] - opts["pass"]["ev"] < 2 * best["ev_se"]
+    if pass_in_play and session.pass_mode == "heuristic":
+        o = advise(tracker, n_samples=n, pass_mode="omniscient")
+        a["strong_dealer"] = {
+            "pass": o["options"]["pass"],
+            "best": o["best"],
+            "ranked": o["ranked"],
+            "meaning": "the same worlds, but after a pass the dealer picks the best suit "
+            "seeing every card: harsher on passing than any real dealer. The default "
+            "(dealer picks by visible strength) flatters passing, so a real dealer's "
+            "pass value lies between the two.",
+        }
+    return a
+
+
 def get_advice(session: TableSession, samples: int | None = None) -> dict[str, Any]:
     """Analyze the player's current decision."""
     t = session.need_tracker()
-    n = int(samples) if samples else session.samples
-    n = max(10, min(n, 2000))
-    a = advise(t, n_samples=n, pass_mode=session.pass_mode)
-    margin = a["margin_in_se"]
-    a["close_call"] = margin is not None and margin < 2
-    return a
+    return _analyze(session, t, _n_samples(session, samples))
+
+
+def _replays(t: TableTracker) -> Iterator[tuple[dict[str, Any], TableTracker]]:
+    """Replay the tracked events one at a time.
+
+    Yields
+    ------
+    tuple
+        ``(event, before)`` for every event in order, where ``before`` is a new
+        tracker holding only the events before it (safe to analyze).
+    """
+    data = t.to_dict()
+    events = data["events"]
+    for i, e in enumerate(events):
+        yield e, TableTracker.from_dict({**data, "events": events[:i]})
 
 
 def review_bid(session: TableSession, samples: int | None = None) -> dict[str, Any]:
@@ -164,31 +212,72 @@ def review_bid(session: TableSession, samples: int | None = None) -> dict[str, A
     hand itself is not changed.
     """
     t = session.need_tracker()
-    data = t.to_dict()
-    events = data["events"]
-    cut = None
-    for i, e in enumerate(events):
+    found = None
+    for e, before in _replays(t):
         if e["type"] != "bid":
             break
-        before = TableTracker.from_dict({**data, "events": events[:i]})
         if before.state.to_act == t.seat:
-            cut, your_bid = i, e["bid"]
+            found = before, e["bid"]
             break
-    if cut is None:
+    if found is None:
         s = t.state
         if s.phase in (Phase.BID_NON_DEALER, Phase.BID_DEALER):
             raise ToolError("you have not bid yet; use get_advice for the current decision")
         raise ToolError("you did not bid this hand: the opponent called before your turn")
-    n = int(samples) if samples else session.samples
-    n = max(10, min(n, 2000))
-    a = advise(before, n_samples=n, pass_mode=session.pass_mode)
+    before, your_bid = found
+    a = _analyze(session, before, _n_samples(session, samples))
     opts = a["options"]
     a["your_bid"] = your_bid
     a["your_bid_was_best"] = your_bid == a["best"]
     a["ev_lost"] = round(opts[a["best"]]["ev"] - opts[your_bid]["ev"], 3)
-    margin = a["margin_in_se"]
-    a["close_call"] = margin is not None and margin < 2
     a["seen_at_bid"] = before.summary()
+    return a
+
+
+def review_play(
+    session: TableSession,
+    trick: int | None = None,
+    card: str | None = None,
+    samples: int | None = None,
+) -> dict[str, Any]:
+    """Re-run the play analysis for a card the player played, as the hand stood then.
+
+    Names the play by ``trick`` (1-12) or ``card``; with neither, the player's most
+    recent play. The tracked hand is replayed up to just before that play, so the
+    analysis sees only what was visible then (no cards turned up or played later).
+    The tracked hand itself is not changed.
+    """
+    t = session.need_tracker()
+    if trick is not None and card is not None:
+        raise ToolError("give trick or card, not both")
+    plays = []  # (trick number, card, led?, tracker before the play)
+    for e, before in _replays(t):
+        s = before.state
+        if e["type"] == "play" and s.to_act == t.seat:
+            plays.append((sum(s.tricks_won) + 1, e["card"], not s.trick, before))
+    if not plays:
+        raise ToolError("you have not played a card yet this hand")
+    if trick is not None:
+        chosen = [p for p in plays if p[0] == int(trick)]
+        if not chosen:
+            raise ToolError(f"you have played in tricks {[p[0] for p in plays]}, not {trick}")
+    elif card is not None:
+        name = EUCHRE_SPEC.name(parse_card(card))
+        chosen = [p for p in plays if p[1] == name]
+        if not chosen:
+            raise ToolError(f"you have not played {name}; you played {[p[1] for p in plays]}")
+    else:
+        chosen = plays[-1:]
+    number, your_card, led, before = chosen[0]
+    a = _analyze(session, before, _n_samples(session, samples))
+    opts = a["options"]
+    a["trick"] = number
+    a["you_led"] = led
+    a["your_card"] = your_card
+    a["forced"] = len(opts) == 1
+    a["your_play_was_best"] = opts[your_card]["ev"] >= opts[a["best"]]["ev"]
+    a["ev_lost"] = round(opts[a["best"]]["ev"] - opts[your_card]["ev"], 3)
+    a["seen_at_play"] = before.summary()
     return a
 
 
@@ -274,7 +363,9 @@ RULES_TEXT = {
         "each world with perfect play (double-dummy). ev = your expected net points for the "
         "hand; ev_se its standard error; p_make/p_march/p_euchred describe the caller; "
         "caller_tricks = mean tricks of the caller. margin_in_se = EV gap between the best "
-        "two options in standard errors; under 2 is a close call."
+        "two options in standard errors; under 2 is a close call. strong_dealer (bids "
+        "only) values a pass against a dealer who sees every card; the default dealer "
+        "picks by visible strength, so the two pass values bracket a real dealer's."
     ),
     "biases": (
         "Known biases: (1) strategy fusion - the solver assumes both players play as if "
@@ -311,7 +402,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "name": "get_advice",
         "description": "Analyze the player's current decision (bid or card) and return every "
         "option's expected points and odds, best first. Only works when it is the player's "
-        "turn and no reveal is pending. Takes a few seconds.",
+        "turn and no reveal is pending. For the non-dealer, when passing is best or close "
+        "to the best call, it adds strong_dealer: the same analysis with a "
+        "dealer who picks the best suit seeing every card. Takes a few seconds.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -331,7 +424,8 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "right suit?', 'should I have passed?'). Re-analyzes the bid using only what was "
         "visible when they bid, and returns every option's expected points, best first, "
         "plus your_bid, your_bid_was_best and ev_lost (expected points given up vs the "
-        "best option). Works any time after the player has bid. Takes a few seconds.",
+        "best option), and strong_dealer as in get_advice. Works any time after the player "
+        "has bid. Takes a few seconds.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -339,6 +433,34 @@ TOOL_SPECS: list[dict[str, Any]] = [
                     "type": "integer",
                     "description": "Worlds to sample (default from settings).",
                 }
+            },
+            "additionalProperties": False,
+        },
+        "mutates": False,
+    },
+    {
+        "name": "review_play",
+        "description": "Look back at a card the player already played this hand (e.g. "
+        "'should I have led trump there?', 'was my last card right?'). Re-analyzes that "
+        "play using only what was visible just before it, and returns every legal card's "
+        "expected points, best first, plus trick, you_led, your_card, your_play_was_best, "
+        "ev_lost (expected points given up vs the best card), forced (only one legal card) "
+        "and close_call. Name the play by trick number (1-12) or by card; with neither, "
+        "the player's most recent play. Takes a few seconds.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "trick": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 12,
+                    "description": "Trick the player played in (1 = first trick).",
+                },
+                "card": {"type": "string", "description": "The card they played. " + _CARDS},
+                "samples": {
+                    "type": "integer",
+                    "description": "Worlds to sample (default from settings).",
+                },
             },
             "additionalProperties": False,
         },
@@ -373,8 +495,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "record_bid",
-        "description": "Record the bid of whoever is to act (player or opponent): a suit "
-        "(clubs/diamonds/hearts/spades or C/D/H/S) or 'pass'.",
+        "description": "Record a bid the player says was made, by whoever is to act (player "
+        "or opponent): a suit (clubs/diamonds/hearts/spades or C/D/H/S) or 'pass'. Never "
+        "record a bid you recommended or one the player only asked about.",
         "parameters": {
             "type": "object",
             "properties": {"bid": {"type": "string"}},
@@ -385,8 +508,9 @@ TOOL_SPECS: list[dict[str, Any]] = [
     },
     {
         "name": "record_play",
-        "description": "Record the card played by whoever is to act (player or opponent). "
-        + _CARDS,
+        "description": "Record a card the player says was played, by whoever is to act "
+        "(player or opponent). Never record a card you recommended or one the player only "
+        "asked about. " + _CARDS,
         "parameters": {
             "type": "object",
             "properties": {"card": {"type": "string"}},
@@ -475,6 +599,7 @@ _FUNCS: dict[str, Callable[..., dict[str, Any]]] = {
     "show_table": show_table,
     "get_advice": get_advice,
     "review_bid": review_bid,
+    "review_play": review_play,
     "start_hand": start_hand,
     "record_bid": record_bid,
     "record_play": record_play,

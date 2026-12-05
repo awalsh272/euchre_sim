@@ -174,12 +174,11 @@ In order of expected payoff. Details are in the sections below.
    hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
    count, worlds where the opponent would not have bid as they did can be rejected.
    Improves both the bot and the coach's advice.
-3. **Coach tools for card play:** `play_guide`, `read_opponent` and a `review_play`
-   like `review_bid` (see "Coach").
+3. **Coach tools for card play:** `play_guide` and `read_opponent`, once the study
+   lands (see "Coach"; `review_play` is done).
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
-5. **More live coach tests:** grow `pytest -m live` beyond its 3 conversations.
-6. **Finish the deployment** (see "Sharing the web app"); only commands are left.
+5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
 
 ### Card play
 
@@ -225,6 +224,33 @@ Left:
 
 ### Coach
 
+Done on `feature/coach-review-play` (2026-12-05):
+
+- `review_play` looks back at a card the player played ("should I have led trump
+  there?"), like `review_bid`: it replays the hand to just before that play and reports
+  `your_play_was_best`, `ev_lost`, the best card, `close_call`, `forced` and `you_led`.
+  The model names the play by trick number or card; with neither, the most recent play.
+  It is read-only, so the web coach has it too.
+- `strong_dealer`: for the non-dealer's bid, when passing is best or within 2 SE of the
+  best call, `get_advice` and `review_bid` also run `pass_mode=omniscient` on the same
+  worlds and add its pass value and best option. The prompt has the coach add one line
+  after the default figures (a real dealer falls between the two). This costs a second
+  analysis only on those bids. Ask the owner if it should be more or less prominent.
+- The live suite (`pytest -m live`) has 12 conversations: setup and advice, unknown
+  turned-up cards (yours, and both seats at once), hypothetical moves, `review_bid`,
+  `review_play` (most recent and an earlier trick, and the read-only web coach), the
+  left bower, one-round bidding, not guessing a face-down card, and speaking as "you".
+  All run at `low` effort (`CARDSIM_LIVE_EFFORT` to change). All 12 passed twice
+  against `claude-haiku-5-5` on 2026-12-05.
+- A known slip the suite can trip on: after "set up this hand", Haiku sometimes records
+  the bid it just recommended, as if the player had made it. Measured on the setup turn
+  alone: 1 in 35 runs on `develop`, 4 in 40 on this branch after the prompt and the
+  `record_bid`/`record_play` descriptions were told never to record the coach's own
+  advice (not a significant difference). Expect an occasional live failure from it; a
+  confirm step before recording the player's own bid would remove it.
+
+Left:
+
 - **Card-play strategy** (face-up versus hand, trump versus high off-suits, reading the
   opponent): no coach knowledge yet; the coach only answers from the model's own euchre
   knowledge, which is mostly about the four-handed game. Study on `feature/play-strategy`
@@ -232,16 +258,9 @@ Left:
 - Card-play tools once the study lands: `play_guide` (the guide's rules that apply to the
   current position, with their measured gains), `read_opponent` (visible trumps, suits
   shown out of, chance the opponent's hand holds trump, corrected for their bid).
-- `review_play`: a look back at a card the player played ("should I have led trump?"),
-  like `review_bid` for bids. Today the coach can only analyse the move in front of the
-  player.
-- Grow the live suite (`pytest -m live`, 3 conversations today) to about a dozen scripted
-  questions, including rules traps and unrevealed face-down cards, to catch low-effort
-  slips before friends see them.
-- Let the coach report `pass_mode=omniscient` advice alongside the default.
-- Known model slips at low effort: speaking as the player and rules misstatements. The
-  prompt now covers the bower order and plain wording for the analysis bias; watch for
-  others.
+- Known model slips at low effort: speaking as the player, rules misstatements and
+  recording its own advice. The prompt covers each and the live suite checks them; add a
+  live test for any new slip.
 
 ### Web app
 
