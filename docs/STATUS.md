@@ -106,6 +106,13 @@ top of **0.3.1** (tag `v0.3.1`, the deployment guide and Fly progress notes) and
   cloud sandbox (no Docker on the dev machine). Plain `play-web` is unchanged for local
   development.
 
+Since 0.4.0 (on `develop`, not yet released):
+
+- `feature/trick-winner-animation`: in the web game a finished trick stays on the board
+  for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
+  trick" banner, before the bot's next lead appears. Your cards are not playable during
+  the pause; a click on the trick skips it. Undo and a new hand clear it.
+
 In 0.4.0 (since 0.3.1):
 
 - `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
