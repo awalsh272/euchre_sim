@@ -2,6 +2,10 @@
 # with friends"). Secrets come from the host at run time, never from the image:
 #   ANTHROPIC_API_KEY  key of a workspace with a monthly spend limit
 #   COACH_ENABLED      optional; "false" turns the coach off
+#   LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_HOST
+#                      optional; the coach then follows the Langfuse `production`
+#                      label, and `--trace langfuse|both` sends traces there
+#   CARDSIM_TRACE_SALT optional; salt for hashed player ids (else /data/trace_salt)
 # Invites are not a secret: they live in /data/access/invites.txt on the volume, edited
 # on the machine with `cardsim invite NAME` (via `fly ssh console`), and the server
 # re-reads the file when it changes.
@@ -15,10 +19,10 @@ WORKDIR /app
 
 # Dependencies first (cached until uv.lock changes), then the project itself.
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --extra agent --no-install-project
+RUN uv sync --frozen --no-dev --extra agent --extra trace --no-install-project
 COPY src ./src
 COPY configs ./configs
-RUN uv sync --frozen --no-dev --extra agent
+RUN uv sync --frozen --no-dev --extra agent --extra trace
 
 # The server runs as an unprivileged user (uid 1000). The entrypoint starts as root only
 # to give that user the /data volume, which keeps the coach's daily spending across
