@@ -279,7 +279,14 @@ Langfuse project and keys), PR 3 (online scores, feedback buttons, logging notic
 weekly judge review with its calibration, trace-to-case). Grow the cases toward 25.
 A tool spec change now needs a new major coach version (a test fails until there is
 one). Open for the owner: Langfuse region, the online judge model, a feedback comment
-box, and whether to fix the own-advice slip next (a confirm step before `record_bid`).
+box.
+
+Done on `feature/coach-bid-guard`: **coach 1.1.0, the bid guard**, now the default.
+`record_bid` accepts only a bid the player's current message names. On 10 runs of every
+case it lifts cases passed from 95.0% to 99.2% (+4.2 ± 2.2), with no regressions; the
+own-advice slip is gone (the guard blocked it in 6 of 60 setup turns, and the coach then
+asked what was bid). The remaining slip: sometimes answering a look-back without
+`review_play` (1 in 10 runs of a review case). Details in the plan's "Coach versions".
 
 ### Coach
 
@@ -305,8 +312,8 @@ Done on `feature/coach-review-play` (2026-12-05):
   the bid it just recommended, as if the player had made it. Measured on the setup turn
   alone: 1 in 35 runs on `develop`, 4 in 40 on this branch after the prompt and the
   `record_bid`/`record_play` descriptions were told never to record the coach's own
-  advice (not a significant difference). Expect an occasional live failure from it; a
-  confirm step before recording the player's own bid would remove it.
+  advice (not a significant difference). Fixed in coach 1.1.0 by a code guard rather
+  than the prompt (see "Coach evaluation").
 
 Left:
 

@@ -301,5 +301,18 @@ fixes below; fingerprint `be45d941fbb3`).
 
 ## Coach versions
 
-Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`). `1.0.0`
-is the coach as released in 0.5.0 (12 tools, `review_play`, the strong-dealer line).
+Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
+
+- `1.0.0`: the coach as released in 0.5.0 (12 tools, `review_play`, the strong-dealer
+  line). Baseline above.
+- `1.1.0` (default since 2026-12-05): **bid guard**. `record_bid` accepts only a bid
+  the player's current message names (`TableSession.player_message`,
+  `tools.bid_named`); otherwise it returns an error telling the coach to ask. Prompt
+  and tools unchanged, so the comparison isolates the guard. Against 1.0.0 on the same
+  12 cases, 10 runs each on Haiku at low effort (run
+  `20261205T234055Z-1.0.0-vs-1.1.0`): **cases passed 95.0% → 99.2% (+4.2 ± 2.2)**,
+  `expect.events` 92% → 100% (+8.0 ± 3.8), `expect.state` 95% → 100%; no regressions.
+  The guard blocked 6 attempts in the 60 setup turns (10%, matching the slip's earlier
+  rate), and each time the coach said it had recorded nothing and asked what the player
+  bid. The one 1.1.0 failure is the other known slip: answering "should I have led
+  trump?" without calling `review_play`. Cost $0.15 per 120 conversations.

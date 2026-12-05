@@ -114,7 +114,11 @@ the README's Methodology section, or the `notes` field in results and manifests)
   few words a correct reply must contain.
 - **The coach's prompt lives in versioned configs** (`assistant/coach_configs/`).
   A released config never changes (a test checks `lock.json`): copy it to a new
-  version with `scripts/new_coach_version.py`, and change `DEFAULT_COACH_VERSION`.
+  version with `scripts/new_coach_version.py` (`--set bid_guard=true` and the like
+  change a field), lock it with `--lock`, and only then change `DEFAULT_COACH_VERSION`:
+  the package loads the default at import, so naming a missing version breaks every
+  import, the script included. Fields added after 1.0.0 (`LATER_FIELDS`, so far
+  `bid_guard`) default to off and stay out of the fingerprint when off.
   Changing a tool spec changes the tools fingerprint, so the default version's test
   fails until a new major version is made for the new tools.
   Run it after any change to the system prompt, tool descriptions or tool results.
