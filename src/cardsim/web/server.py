@@ -52,6 +52,7 @@ from typing import Any
 
 import numpy as np
 
+from cardsim import __version__
 from cardsim.analysis.advice import advise
 from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.assistant.agent import Assistant
@@ -542,26 +543,59 @@ def _page() -> bytes:
 
 
 class _Dashboard:
-    """The dashboard page, rebuilt only when the set of finished runs changes."""
+    """The dashboard page, rebuilt only when the set of finished runs changes.
+
+    The page is also saved in ``results_dir/.dashboard-cache/`` with the key it was
+    built for, so a restarted server (a hosted machine that stopped when idle) serves it
+    at once instead of fitting the player guides again. A folder that cannot be written
+    just means no cache.
+    """
+
+    CACHE = ".dashboard-cache"
 
     def __init__(self, results_dir: str) -> None:
         self.results_dir = Path(results_dir)
-        self.key: tuple | None = None
+        self.key: list | None = None
         self.html = b""
         self.lock = threading.Lock()
 
-    def _key(self) -> tuple:
+    def _key(self) -> list:
         files = sorted(self.results_dir.glob("*/manifest.json"))
-        return tuple((str(f), f.stat().st_mtime_ns) for f in files)
+        runs = [[str(f.relative_to(self.results_dir)), f.stat().st_mtime_ns] for f in files]
+        return [__version__, runs]
+
+    def _load_cache(self, key: list) -> bytes | None:
+        d = self.results_dir / self.CACHE
+        try:
+            if json.loads((d / "key.json").read_text()) == key:
+                return (d / "page.html").read_bytes()
+        except (OSError, ValueError):
+            pass
+        return None
+
+    def _save_cache(self, key: list, html: bytes) -> None:
+        d = self.results_dir / self.CACHE
+        try:
+            d.mkdir(exist_ok=True)
+            tmp = d / "page.html.tmp"
+            tmp.write_bytes(html)
+            tmp.replace(d / "page.html")
+            (d / "key.json").write_text(json.dumps(key))
+        except OSError as exc:
+            log.warning("dashboard cache not saved: %s", exc)
 
     def page(self) -> bytes:
         with self.lock:
             key = self._key()
             if key != self.key:
-                nav = NAV.replace('href="/dashboard"', 'href="/dashboard" class="active"')
-                nav = nav.replace(" data-spa", "")  # plain links: this page has no router
-                data = dashboard_data(self.results_dir)
-                self.html, self.key = render_html(data, nav=nav).encode(), key
+                html = self._load_cache(key)
+                if html is None:
+                    nav = NAV.replace('href="/dashboard"', 'href="/dashboard" class="active"')
+                    nav = nav.replace(" data-spa", "")  # plain links: this page has no router
+                    html = render_html(dashboard_data(self.results_dir), nav=nav).encode()
+                    if key[1]:  # no runs: nothing worth saving (the folder may not exist)
+                        self._save_cache(key, html)
+                self.html, self.key = html, key
             return self.html
 
 

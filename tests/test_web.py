@@ -266,3 +266,36 @@ def test_bot_switch_over_http(server):
     assert status == 200 and json.loads(body)["state"]["bot"] == "pimc"
     status, body = call(server + "/api/bot", {"bot": "nope"})
     assert status == 400 and "unknown bot" in json.loads(body)["error"]
+
+
+def test_dashboard_page_is_cached_on_disk(tmp_path, monkeypatch):
+    from cardsim.web import server
+
+    run = tmp_path / "r1"
+    run.mkdir()
+    (run / "manifest.json").write_text("{}")
+    calls = []
+
+    def fake_data(results_dir):
+        calls.append(results_dir)
+        return {}
+
+    monkeypatch.setattr(server, "dashboard_data", fake_data)
+    monkeypatch.setattr(server, "render_html", lambda data, nav: f"page {len(calls)}")
+    assert server._Dashboard(str(tmp_path)).page() == b"page 1"
+    assert (tmp_path / ".dashboard-cache" / "page.html").read_bytes() == b"page 1"
+    # A restarted server serves the saved page without rebuilding it...
+    assert server._Dashboard(str(tmp_path)).page() == b"page 1" and len(calls) == 1
+    # ...until a run is added or changed.
+    (tmp_path / "r2").mkdir()
+    (tmp_path / "r2" / "manifest.json").write_text("{}")
+    assert server._Dashboard(str(tmp_path)).page() == b"page 2"
+
+
+def test_dashboard_without_writable_folder_still_serves(tmp_path, monkeypatch):
+    from cardsim.web import server
+
+    monkeypatch.setattr(server, "dashboard_data", lambda d: {})
+    monkeypatch.setattr(server, "render_html", lambda data, nav: "page")
+    (tmp_path / ".dashboard-cache").write_text("not a folder")
+    assert server._Dashboard(str(tmp_path)).page() == b"page"

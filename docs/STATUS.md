@@ -100,8 +100,9 @@ of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
   daily dollar budget from response token counts (persisted), per-friend daily and
   per-minute limits, length cap, smaller `max_tokens`, trimmed history, fixed effort,
   `COACH_ENABLED` switch, "N questions left today" in the page. `Dockerfile` +
-  `fly.toml` + [docs/deploy.md](deploy.md); the image has not been built yet (no Docker
-  on the dev machine). Plain `play-web` is unchanged for local development.
+  `fly.toml` + [docs/deploy.md](deploy.md); the image was first built 2026-12-05 in a
+  cloud sandbox (no Docker on the dev machine). Plain `play-web` is unchanged for local
+  development.
 
 Since 0.3.1 on `develop` (not yet released):
 
@@ -126,6 +127,9 @@ Since 0.3.1 on `develop` (not yet released):
   day: schema 1.1 records the rule in the manifest (`heuristic_rule`; older manifests are
   read as `suit_strength>=6`), the dashboard shows it, and runs with different rules don't
   pool. `scripts/playout_rules.py` pins the strength rule it was run against.
+- `feature/hosted-dashboard`: the hosted image reads study runs from the Fly volume
+  (`--results-dir /data/results`) and caches the rendered Dashboard on disk, so the
+  Dashboard and the coach's study lookups work when hosted (see "Sharing the web app").
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -176,7 +180,7 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 The owner wants a link friends can open, safe for the owner, with AI spending capped.
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
-config, deploy guide. Left:
+config, deploy guide, study data on the volume. Left:
 
 - **Deployment, paused 2026-12-04 partway through [docs/deploy.md](deploy.md)** (the
   guide's "First deployment"; how deploys work from then on is at its top). Run every
@@ -193,13 +197,21 @@ config, deploy guide. Left:
     (`uv run cardsim invite NAME --url https://cardsim-euchre.fly.dev`); set
     `ANTHROPIC_API_KEY` and `CARDSIM_INVITES` (`fly secrets import`, so the key stays
     out of shell history); `fly deploy --ha=false` (the first build of the image); check
-    `fly logs` and that the site shows the invite-only page without an invite.
+    `fly logs` and that the site shows the invite-only page without an invite; copy the
+    study data to the volume (the guide's "Study data").
+  - Checked 2026-12-05: the image builds and runs (health check, invite gate, a game,
+    unprivileged user, study data on the volume, dashboard cache surviving a restart),
+    tested in a sandbox on a stand-in base image because `ghcr.io` was blocked there.
   - What bills while paused: nothing. The app has no machines, volumes, IPs or secrets,
     and the API key is unused.
-- **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
-  hide the page in public mode.
+- **Dashboard when hosted:** decided 2026-12-05 (owner picked this over Postgres, a
+  static page, or hiding it): the study runs are copied onto the Fly volume and the
+  image runs with `--results-dir /data/results`, so the Dashboard page and the coach's
+  study lookups both work. The rendered page is cached in
+  `/data/results/.dashboard-cache/`, so it is built once per data change (~10 s) rather
+  than on every cold start. Copy steps: [docs/deploy.md](deploy.md), "Study data".
 - Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2), and a CI job
-  that builds the Docker image, which has never been built.
+  that builds the Docker image (so far built only once, by hand in a sandbox).
 
 ### Later phases
 
