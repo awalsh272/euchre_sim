@@ -409,6 +409,15 @@ def _tops(labels: list[str]) -> list[str]:
     return [lab.split("/")[0] for lab in labels]
 
 
+EXPECT_KEYS = frozenset({
+    "tools", "tools_in_conversation", "not_tools", "tool_args_any", "tool_args_all",
+    "events_unchanged", "events", "events_count", "last_cards", "state",
+    "pending_reveals", "pending_reveals_include", "reply_matches", "reply_not_matches",
+    "asks_question", "speaks_as_you",
+})  # fmt: skip
+"""frozenset of str: the expectation keys :func:`check_expect` understands."""
+
+
 def check_expect(turn: Turn, expect: dict[str, Any]) -> list[Score]:
     """Check a case's expectations for one turn.
 
@@ -433,6 +442,9 @@ def check_expect(turn: Turn, expect: dict[str, Any]) -> list[Score]:
     list of Score
         One per key, named ``expect.<key>``; all are gates.
     """
+    unknown = set(expect) - EXPECT_KEYS
+    if unknown:
+        raise ValueError(f"unknown expectation {sorted(unknown)}")
     out: list[Score] = []
 
     def add(key: str, ok: bool, why: str = "") -> None:
