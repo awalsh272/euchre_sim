@@ -12,6 +12,7 @@ uv run pytest                 # tests (live-model tests are skipped)
 uv run pytest -m live         # coach against a real model (needs --extra agent + credentials)
 uv run ruff check .           # lint
 uv run ruff format .          # format
+uv run pre-commit install     # once per clone: ruff on every commit
 uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard, table, advise, assistant, play-web, invite)
 uv run cardsim dashboard      # rebuild results/dashboard.html after any new study
 ```
@@ -27,9 +28,10 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/games/euchre/rules.py` | Euchre deck, `trump_tables(trump)` (effective suit, strength, suit masks, `beats`), `legal_follow_mask`. Shared by every euchre variant. |
 | `src/cardsim/games/euchre/two_handed.py` | `TwoHandedEuchre` and `TwoHandedState`. Actions: `0..23` play a card, `24..27` call suit (`CALL_BASE = 24`), `28` pass. `count_worlds` / `determinize` / `enumerate_worlds` handle hidden information. |
 | `src/cardsim/games/euchre/config.py` | `TwoHandedEuchreConfig` rule options and `score()`. |
-| `src/cardsim/games/euchre/agents.py` | `suit_strength` (visible-card heuristic), `HeuristicAgent(call_threshold=6.0)`. |
+| `src/cardsim/games/euchre/agents.py` | `suit_strength` (visible-card heuristic, picks the suit), `call_count` (point count: 3 per trump, +2 right bower, +2 per void, −2 per opponent face-up trump; `COUNT_WEIGHTS`), `HeuristicAgent(call_rule="count", count_threshold=11)` (calls its `suit_strength` suit at count ≥ 11; `call_rule="strength"` is the old `suit_strength >= call_threshold=6.0`; `rule_name` labels it in study manifests), `PIMCAgent(n_worlds=50, bidder=None)` (plays each card by `recommend_play` from its own view; bids with `bidder`, default `HeuristicAgent`). |
 | `src/cardsim/games/euchre/tracker.py` | `TableTracker`: follows a real hand from one seat (`new`, `bid`, `play`, `reveal`, `pending_reveals`, `summary`, `to_dict`/`from_dict`). Unseen cards are placeholders, re-dealt when an event contradicts them, so `tracker.state` works with every analysis function. |
 | `src/cardsim/games/euchre/dd.py` | Pure-Python double-dummy solver (reference), plus `with_call`, `make_solver(backend)`, `play_metrics`, `evaluate_play`. |
+| `src/cardsim/games/euchre/chance.py` | `ChanceSolver`: expectiminimax with both hands known and face-down cards drawn at random when revealed (respects `flip_timing`); expected caller net points per card. Pure Python, exact, practical up to about 7–8 tricks left; `chance_depth` and `chance_samples` give cheaper approximations (measured, not better than double-dummy). |
 | `src/cardsim/games/euchre/dd_numba.py` | Compiled double-dummy solver with the same API (the default backend). |
 | `src/cardsim/solvers/minimax.py` | Generic alpha-beta + transposition table over any `Game`; the test reference. |
 | `src/cardsim/solvers/pimc.py` | Generic PIMC: `pimc(game, state, player, evaluate_actions, mode=...)` returns `PIMCResult`. |
@@ -44,7 +46,7 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/assistant/tools.py` | `TableSession` (tracked hand + settings) and the LLM tools: `show_table`, `get_advice`, `review_bid` (re-analyzes the player's own bid as it stood then), `start_hand`, `record_bid`, `record_play`, `reveal_card`, `undo`, `current_hand_features`, `lookup_study_stats`, `explain_rules`. `tool_specs(read_only)` gives provider-neutral JSON schemas; `run_tool` returns `{"error": ...}` instead of raising. |
 | `src/cardsim/assistant/backends.py` | `AnthropicBackend` (default `claude-haiku-5-5`, effort low), `OpenAICompatBackend` (Ollama/OpenRouter/any compatible URL), `ScriptedBackend` (tests); `make_backend(kind, effort=...)` (`EFFORTS`). SDKs are optional and imported lazily. |
 | `src/cardsim/assistant/agent.py` | `Assistant(session, backend).ask(text)`: the tool-use loop and `SYSTEM_PROMPT`. |
-| `src/cardsim/web/server.py` | `WebGame` (true deal + the human's `TableTracker`, bot moves (`BOTS`: `pimc` = `PIMCAgent`, `heuristic`; `set_bot`, `/api/bot`), match score, log, `hint`, `chat` with a read-only coach, practice deals via `new_hand(setup=...)` that pause the match hand, `undo(to)` back to any of the human's decisions this hand from per-move snapshots in `history`) and `make_server`/`serve`: stdlib HTTP. Pages `/` (play) and `/setup` (deal setup) share `web/static/index.html` (vanilla JS, client-side routing, no build step); `/dashboard` is `render_html` with the shared `NAV` bar, rebuilt when a manifest changes. JSON API `/api/state`, `/api/new` (`reset` or `setup`), `/api/act`, `/api/undo` (`to`), `/api/hint`, `/api/chat`; `/join/<token>`, `/healthz`. `make_server` takes one `WebGame` (local, open) or a `SessionStore`, plus an optional `HostConfig`. |
+| `src/cardsim/web/server.py` | `WebGame` (true deal + the human's `TableTracker`, bot moves (`BOTS`: `pimc` = `PIMCAgent`, `heuristic`; `set_bot`, `/api/bot`), match score, log, `hint`, `chat` with a read-only coach, practice deals via `new_hand(setup=...)` that pause the match hand, `undo(to)` back to any of the human's decisions this hand from per-move snapshots in `history`) and `make_server`/`serve`: stdlib HTTP. Pages `/` (play) and `/setup` (deal setup) share `web/static/index.html` (vanilla JS, client-side routing, no build step); `/dashboard` is `render_html` with the shared `NAV` bar, rebuilt when a manifest changes and cached in `<results-dir>/.dashboard-cache/` so restarts serve it at once (hosted, `--results-dir /data/results` on the Fly volume). JSON API `/api/state`, `/api/new` (`reset` or `setup`), `/api/act`, `/api/undo` (`to`), `/api/hint`, `/api/chat`; `/join/<token>`, `/healthz`. `make_server` takes one `WebGame` (local, open) or a `SessionStore`, plus an optional `HostConfig`. |
 | `src/cardsim/web/hosting.py` | What `play-web --public` adds: `Invites` (name → token; `/join/<token>` sets a cookie HMAC-signed with that token, so changing a token revokes it), `SessionStore` (one `WebGame` per `cardsim_sid` cookie, LRU cap + idle expiry), `HostConfig` (body size, hint-sample cap, a semaphore on concurrent hints/bot moves, error detail, `coach`), `CoachGuard` (daily dollar budget, per-friend daily and per-minute limits, length cap, off switch; persisted to a JSON file in the state dir). Coach cost comes from `Usage` counted by each backend and `PRICES` in `assistant/backends.py`; `trim_history` bounds the resent conversation. Deployment: `Dockerfile`, `deploy/entrypoint.sh`, `fly.toml`, [docs/deploy.md](docs/deploy.md). |
 | `src/cardsim/cli.py` | The `cardsim` command. |
 | `configs/` | TOML rule sets (`two_handed_euchre.toml` = house rules, `two_handed_euchre_chellman.toml` = per-trick scoring). |
@@ -132,6 +134,10 @@ Euchre variants (3- and 4-handed) should reuse `games/euchre/rules.py`.
   section. Stack branches when a section depends on an unmerged one.
 - **No AI attribution** in commit messages or PR bodies (no `Co-Authored-By`, no
   "Generated with" lines).
-- Merge a feature branch only after the full test suite and ruff pass on it.
+- Merge only through a PR whose CI `check` job (`.github/workflows/ci.yml`: ruff check,
+  ruff format --check, pytest) has passed; a ruleset blocks direct pushes to `develop`
+  and `main`. Never bypass it (`gh pr merge --admin` is denied); only the owner may.
+- Fill in `.github/pull_request_template.md` for every PR; delete checklist lines that
+  do not apply rather than ticking them.
 - Study outputs go to `results/` (gitignored). Bump `SCHEMA_VERSION` in
   `analysis/study.py` and update `docs/results_schema.md` when the records layout changes.

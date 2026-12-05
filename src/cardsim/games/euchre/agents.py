@@ -17,7 +17,7 @@ from cardsim.games.euchre.two_handed import (
     TwoHandedState,
 )
 
-__all__ = ["HeuristicAgent", "PIMCAgent", "suit_strength"]
+__all__ = ["COUNT_WEIGHTS", "HeuristicAgent", "PIMCAgent", "call_count", "suit_strength"]
 
 _ACE = 5
 
@@ -58,12 +58,51 @@ def suit_strength(state: TwoHandedState, player: int, trump: int) -> float:
     return mine - 0.6 * theirs
 
 
+COUNT_WEIGHTS = {"trumps": 3, "right": 2, "voids": 2, "opp_trumps": -2}
+"""dict: points per unit in :func:`call_count` (fitted on 10,000 study deals and checked in
+own-view playouts; see docs/findings/bid_10k_w200.md and playouts_6k_w100.md)."""
+
+
+def call_count(state: TwoHandedState, player: int, trump: int) -> int:
+    """Point count for calling ``trump``, from the cards ``player`` can see.
+
+    3 per visible trump of the player's (hand and own face-up, bowers included), +2 for
+    the right bower, +2 per off suit with no visible card of the player's, and -2 per
+    trump on the opponent's face-up cards (see :data:`COUNT_WEIGHTS`).
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        Game state.
+    player : int
+        Seat being evaluated.
+    trump : int
+        Candidate trump suit.
+
+    Returns
+    -------
+    int
+        The count; :class:`HeuristicAgent` calls at 11 or more by default.
+    """
+    t = trump_tables(trump)
+    mine = list(iter_bits(state.available(player)))
+    trumps = sum(t.eff_suit[c] == trump for c in mine)
+    right = int(any(c == t.right_bower for c in mine))
+    present = {int(t.eff_suit[c]) for c in mine}
+    voids = sum(s not in present for s in range(4) if s != trump)
+    opp = sum(t.eff_suit[c] == trump for c in iter_bits(state.up_mask(1 - player)))
+    w = COUNT_WEIGHTS
+    return w["trumps"] * trumps + w["right"] * right + w["voids"] * voids + w["opp_trumps"] * opp
+
+
 @dataclass
 class HeuristicAgent:
     """Simple rule-based two-handed euchre player.
 
-    Bidding: call the strongest suit by :func:`suit_strength` if it reaches
-    ``call_threshold`` (the stuck dealer always calls the strongest suit).
+    Bidding: pick the strongest suit by :func:`suit_strength`. The non-dealer calls it if
+    its :func:`call_count` is at least ``count_threshold`` (``call_rule="count"``, the
+    default) or if its strength is at least ``call_threshold`` (``call_rule="strength"``,
+    the rule before December 2026). The stuck dealer always calls the strongest suit.
 
     Play: lead the highest trump while holding the top remaining trump, else an
     off-suit ace, else the lowest card; when following, win as cheaply as possible
@@ -71,11 +110,29 @@ class HeuristicAgent:
 
     Parameters
     ----------
+    call_rule : {"count", "strength"}, default "count"
+        How the non-dealer decides to call. The count gains about +0.05 points per deal
+        over the strength rule, in the study and in own-view playouts.
+    count_threshold : int, default 11
+        Minimum :func:`call_count` to call (``call_rule="count"``).
     call_threshold : float, default 6.0
-        Minimum :func:`suit_strength` for the non-dealer to call.
+        Minimum :func:`suit_strength` to call (``call_rule="strength"``).
     """
 
+    call_rule: str = "count"
+    count_threshold: int = 11
     call_threshold: float = 6.0
+
+    def __post_init__(self) -> None:
+        if self.call_rule not in ("count", "strength"):
+            raise ValueError("call_rule must be 'count' or 'strength'")
+
+    @property
+    def rule_name(self) -> str:
+        """str: Short description of the bidding rule, for manifests and logs."""
+        if self.call_rule == "count":
+            return f"count>={self.count_threshold} in the suit_strength suit"
+        return f"suit_strength>={self.call_threshold:g}"
 
     def act(self, game: TwoHandedEuchre, state: TwoHandedState, rng: np.random.Generator) -> int:
         """Choose an action.
@@ -103,8 +160,13 @@ class HeuristicAgent:
         p = state.to_act
         scores = {s: suit_strength(state, p, s) for s in range(4)}
         best = max(scores, key=scores.__getitem__)
-        if PASS in legal and scores[best] < self.call_threshold:
-            return PASS
+        if PASS in legal:
+            if self.call_rule == "count":
+                call = call_count(state, p, best) >= self.count_threshold
+            else:
+                call = scores[best] >= self.call_threshold
+            if not call:
+                return PASS
         return CALL_BASE + best
 
     def _play(self, state: TwoHandedState, legal: list[int]) -> int:

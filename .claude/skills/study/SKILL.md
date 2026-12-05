@@ -1,6 +1,6 @@
 ---
 name: study
-description: Run, extend, analyse or write up a cardsim bidding study (call/pass, suit choice, call_threshold, pass_mode, learned call rules) and report card/statistical results for two-handed euchre. Use for any question answered from results/ data or needing a new simulation run, and before writing a docs/findings/ page.
+description: Run, extend, analyse or write up a cardsim bidding study (call/pass, suit choice, call thresholds, pass_mode, learned call rules) and report card/statistical results for two-handed euchre. Use for any question answered from results/ data or needing a new simulation run, and before writing a docs/findings/ page.
 ---
 
 # Running and analysing cardsim studies
@@ -45,7 +45,7 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
 - Suit-choice rules: `uv run --with tabulate python scripts/suit_choice.py RUNS`.
 - Call/pass rules: `uv run --with tabulate --with scikit-learn python scripts/call_rule.py
   RUNS [--suit linear] [--pass-shift 0,0.052]`. Both score fitted rules out of fold
-  (5-fold by seed, `study_common.folds`) and compare to the current agent pairwise.
+  (5-fold by seed, `study_common.folds`) and compare to the run's heuristic pairwise.
 - New one-off analysis: write it as a script under `scripts/` that takes run ids as
   arguments, so the numbers in a findings page can be regenerated. Use `uv run --with X`
   for extra packages (e.g. scikit-learn) rather than adding dependencies.
@@ -60,13 +60,16 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
   it matters only when reading a single deal.
 - **Fitting a rule** (learned call/pass, suit choice, thresholds): fit on one set of
   deals and report on held-out deals (split by seed, e.g. seeds < 8000 fit, ≥ 8000
-  test). Report the gain over the current `HeuristicAgent` / `suit_strength` in EV per
+  test). Report the gain over the run's `HeuristicAgent` (its `heuristic_action`; the manifest's `heuristic_rule` says which rule: count ≥ 11 since schema 1.1, `suit_strength >= 6` before) / `suit_strength` in EV per
   deal, with its paired SE. Prefer simple, readable rules; a player has to use them.
 - **Bias caveats to state wherever they apply:**
   - Pass values depend on `pass_mode`: heuristic overstates passing by about 0.05,
     omniscient understates it by about 0.4, nested lies between them.
   - Play after the bid is double-dummy per world (strategy fusion), which flatters both
-    sides' play and makes early-hand values optimistic.
+    sides' play and makes early-hand values optimistic. Measured against own-view PIMC
+    play in `docs/findings/playouts_6k_w100.md`: the gain of calling is overstated by
+    about 0.06 per deal, 0.15–0.3 on marginal hands (count 9–13). To check a rule in
+    own-view play, use `scripts/playout_rules.py`.
   - PIMC ignores what bids signal about hidden cards.
 
 ## 4. Writing it up
@@ -74,5 +77,5 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
 - Findings pages go in `docs/findings/<run_or_topic>.md`: caveats first, then one
   section per question, tables with n and SE, and the exact commands to reproduce.
 - Update the README "Findings so far" summary and `docs/STATUS.md` (remaining work) in
-  the same PR. If an agent default changes (e.g. `call_threshold`), change the code,
+  the same PR. If an agent default changes (e.g. `count_threshold`), change the code,
   its tests and the docs together.

@@ -10,8 +10,9 @@ or the fitted linear rule from ``suit_choice.py``), then calls it or passes. Eac
 has the solver's EV for that call and for passing, so every rule is scored on the same
 deals. All fitted rules are scored out of fold (K-fold by seed). Rules:
 
-- ``heuristic (current agent)``: ``HeuristicAgent`` as it is (call its suit_strength
-  suit if strength >= 6.0). It is the baseline for "vs heuristic" in both suit modes, so
+- ``heuristic (run's agent)``: the run's ``heuristic_action``, i.e. ``HeuristicAgent`` as
+  it was when the run was made (the manifest's ``heuristic_rule``: ``suit_strength >= 6``
+  before schema 1.1, ``count >= 11`` since). It is the baseline for "vs heuristic" in both suit modes, so
   ``--suit linear`` shows the combined gain of the new suit and call rules.
 - ``trumps >= k``: call with at least k visible trumps in the chosen suit.
 - ``points``: linear regression of the call's gain over passing on the chosen suit's
@@ -199,7 +200,7 @@ def tree(depth: int):
 
 
 heur_call = (nd["heuristic_action"] != "pass").to_numpy()
-# The current agent calls its suit_strength suit, whatever --suit says.
+# The run's agent calls its suit_strength suit, whatever --suit says.
 ev_strength = np.array([nd.at[i, f"ev_{s}"] for i, s in nd["best_strength_suit"].items()])
 print(f"# Non-dealer call/pass rules: {args.runs} ({len(nd)} deals, suit rule: {args.suit})\n")
 if args.suit == "strength":
@@ -212,7 +213,7 @@ for i_shift, shift in enumerate(float(s) for s in args.pass_shift.split(",")):
     better = gain > 0
     w = np.abs(gain)
     rules = {
-        "heuristic (current agent)": heur_call,
+        "heuristic (run's agent)": heur_call,
         "trumps >= 3": X["trumps"].to_numpy() >= 3,
         "trumps >= 4": X["trumps"].to_numpy() >= 4,
         "points (linear)": oof_points(gain),

@@ -1,0 +1,25 @@
+# pre-commit runs these hooks on the staged files each time you `git commit`, so ruff
+# problems are caught before they reach CI. Install the git hook once per checkout:
+#
+#   uv run pre-commit install
+#
+# Run them by hand on every file:   uv run pre-commit run --all-files
+# Skip them for one commit:          git commit --no-verify   (CI still checks)
+#
+# The hooks are "local": they call the ruff that uv.lock pins, so the version here is
+# always the one CI and your editor use. Nothing to keep in sync.
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check (with fixes)
+        entry: uv run ruff check --fix --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true
+      - id: ruff-format
+        name: ruff format
+        entry: uv run ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+        require_serial: true

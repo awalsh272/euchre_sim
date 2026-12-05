@@ -7,9 +7,17 @@ that changes it. For commands, the architecture map and conventions see
 ## Working with the owner
 
 - Ask before big assumptions; the owner likes clarifying questions.
-- Standing permission: commit to `feature/*` branches without asking, and merge a feature
-  branch into `develop` (or a release into `main`) once `uv run pytest`,
-  `uv run ruff check .` and `uv run ruff format --check .` pass on it.
+- Standing permission: commit to `feature/*` branches without asking, push them, open a
+  PR into `develop` (or a release PR into `main`) and merge it with `gh pr merge` once
+  the CI `check` job passes on it.
+- Merges go through PRs only. A ruleset ("Protect develop and main") blocks direct pushes
+  to both branches and requires the `check` job of `.github/workflows/ci.yml` (ruff check,
+  ruff format --check, pytest). Only the owner may bypass it, as repo admin, from the PR
+  page. Claude must never bypass it: `.claude/settings.json` denies `gh pr merge --admin`
+  and API edits to rulesets. "Merge `main` back into `develop`" after a release is a PR too.
+- PR bodies follow `.github/pull_request_template.md`: what and why, how it was checked
+  beyond CI, notes, and a checklist of repo gotchas (delete lines that don't apply).
+- pre-commit runs ruff on each commit (`uv run pre-commit install` once per clone).
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
 - Deploying the web app ([docs/deploy.md](deploy.md)): only releases, from a clean
@@ -20,10 +28,12 @@ that changes it. For commands, the architecture map and conventions see
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-04)
+## Current state (2026-12-05)
 
-Released **0.3.1** (tag `v0.3.1`): the deployment guide and Fly progress notes, on top
-of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
+Released **0.4.0** (tag `v0.4.0`): the chance-flips study, bots that call on a point
+count, CI, and study data for the hosted Dashboard (listed under "In 0.4.0" below), on
+top of **0.3.1** (tag `v0.3.1`, the deployment guide and Fly progress notes) and
+**0.3.0** (tag `v0.3.0`), the web app ready to host for friends
 ([docs/deploy.md](deploy.md)). Everything below went into 0.3.0 since 0.2.0:
 
 - `feature/coach-live-fixes`: the first run of the coach against a live model
@@ -44,8 +54,8 @@ of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
   A linear suit rule gains +0.038 ± 0.002 per deal (non-dealer) and +0.048 ± 0.002 (stuck
   dealer) over `suit_strength`. The point count "3 per trump, +2 right bower, +2 per void,
   −2 per opponent face-up trump, call at 11" gains +0.048 ± 0.003 over `HeuristicAgent`
-  out of fold (+0.056 with the linear suit rule). `call_threshold = 6.0` is still right
-  for the current agent.
+  out of fold (+0.056 with the linear suit rule). `call_threshold = 6.0` was the best
+  strength threshold for the agent of that time.
 
 - `feature/web-app`: `cardsim play-web` is one app with three pages: Play (game, hint,
   coach), Set up a deal (click cards into your hand, both face-up rows and optionally the
@@ -76,6 +86,14 @@ of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
   so the web game can use it. `feature/pimc-opponent`: `play-web` plays against
   `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
   with `--bot` or the Opponent menu; the header wraps on narrow screens.
+- `feature/playout-rules` write-up: `scripts/playout_rules.py` played seeds 0–5999 of the
+  10k study out twice (call / pass) with `PIMCAgent` on both seats, 100 worlds per card
+  (`results/playouts_6k_w100`, 8,350 s on 10 cores), written up in
+  [docs/findings/playouts_6k_w100.md](findings/playouts_6k_w100.md). Under own-view play
+  the point count still beats `HeuristicAgent` (+0.053 ± 0.011 at 11, +0.069 ± 0.013 at
+  12; 12 vs 11 +0.016 ± 0.009). Double-dummy play overstates the gain of calling by
+  0.064 ± 0.017 per deal, concentrated at counts 9–13. Recommended threshold: 11 or 12
+  (not 10).
 
 - `feature/hosting`: `play-web --public` for sharing with friends: invite links
   (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
@@ -84,8 +102,39 @@ of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
   daily dollar budget from response token counts (persisted), per-friend daily and
   per-minute limits, length cap, smaller `max_tokens`, trimmed history, fixed effort,
   `COACH_ENABLED` switch, "N questions left today" in the page. `Dockerfile` +
-  `fly.toml` + [docs/deploy.md](deploy.md); the image has not been built yet (no Docker
-  on the dev machine). Plain `play-web` is unchanged for local development.
+  `fly.toml` + [docs/deploy.md](deploy.md); the image was first built 2026-12-05 in a
+  cloud sandbox (no Docker on the dev machine). Plain `play-web` is unchanged for local
+  development.
+
+In 0.4.0 (since 0.3.1):
+
+- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
+  tested against a brute force) is an expectiminimax solver that keeps both hands known
+  but draws face-down cards at random when they are revealed. Measured in
+  [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
+  bid's uncertainty is the face-down layout, so stratifying over the 495 opponent hands
+  gains only about 1.25× (dropped). With 6–9 tricks left, today's double-dummy PIMC picks a
+  different card in 4–14% of decisions, costing about 0.002–0.006 points each, with no
+  bias in reported values. The exact solve costs 6–8× more per extra trick, out of reach
+  at the bid. Cheaper variants (`chance_depth`, `chance_samples`) don't beat today's
+  method: they either lose more to their own approximation or cost as much as the exact
+  solve.
+- `feature/count-bidder`: the owner chose the point count at 11. `HeuristicAgent` (and so
+  both web bots, and `PIMCAgent`'s default bidder) now calls its `suit_strength` suit
+  when `call_count` (3 per trump, +2 right bower, +2 per void, −2 per opponent face-up
+  trump) is 11 or more; the old rule is `HeuristicAgent(call_rule="strength")`. On 10,000
+  deals it matches the study's count exactly and calls 53.6% of the time (the strength
+  rule: 61.6%). The stuck dealer is unchanged (always calls its `suit_strength` suit), so
+  study pass values are unaffected. A study's `heuristic_action` follows the agent of its
+  day: schema 1.1 records the rule in the manifest (`heuristic_rule`; older manifests are
+  read as `suit_strength>=6`), the dashboard shows it, and runs with different rules don't
+  pool. `scripts/playout_rules.py` pins the strength rule it was run against.
+- `feature/ci`: a GitHub Actions `check` job (ruff and pytest) on every PR, pre-commit
+  ruff hooks, a PR template, and a ruleset that requires CI on `develop` and `main`, so
+  merges go through PRs only.
+- `feature/hosted-dashboard`: the hosted image reads study runs from the Fly volume
+  (`--results-dir /data/results`) and caches the rendered Dashboard on disk, so the
+  Dashboard and the coach's study lookups work when hosted (see "Sharing the web app").
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -94,19 +143,26 @@ table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
 
 Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 `pilot_2k_w200_omni` (omniscient dealer), `pilot_300_w200_nested` (nested dealer),
-`ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`).
+`ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`),
+`playouts_6k_w100` (own-view playouts of seeds 0–5999; `playouts.csv`, not a bid study).
 
 ## Remaining work
 
 ### Studies
 
-- **Decision for the owner:** whether the fitted suit rule and point count replace the
-  `suit_strength` / `HeuristicAgent` defaults. That also changes the stuck dealer's pick
-  and so the pass value in every later study.
-- Validate the point count in real play (`cardsim simulate`) at thresholds 10, 11 and 12
-  against the current agent, so strategy fusion is out of the comparison.
+- **Decision for the owner:** whether the fitted linear suit rule replaces `suit_strength`
+  for choosing the suit (the call/pass count is now the default, see above). That also
+  changes the stuck dealer's pick and so the pass value in every later study.
+- Check the linear suit rule under own-view play (`playout_rules.py` only varies call/pass,
+  always in the `suit_strength` suit), and the stuck dealer's suit choice likewise.
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
+
+### Chance flips (face-down cards as chance, not known)
+
+- Phase 0 recommends keeping double-dummy PIMC (see the findings page). Revisit only with
+  a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
+  hand and the bid.
 
 ### Coach
 
@@ -120,15 +176,16 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Web app
 
-- A stronger bidder for the bots: the point count and linear suit rule (both bots still
-  bid with `HeuristicAgent`).
+- A stronger suit choice for the bots: the linear suit rule (both bots bid with
+  `HeuristicAgent`, which now calls at count ≥ 11 but still picks the `suit_strength`
+  suit).
 - An auto-hint toggle, match history, saved practice setups.
 
 ### Sharing the web app
 
 The owner wants a link friends can open, safe for the owner, with AI spending capped.
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
-config, deploy guide. Left:
+config, deploy guide, study data on the volume. Left:
 
 - **Deployment, paused 2026-12-04 partway through [docs/deploy.md](deploy.md)** (the
   guide's "First deployment"; how deploys work from then on is at its top). Run every
@@ -145,12 +202,21 @@ config, deploy guide. Left:
     (`uv run cardsim invite NAME --url https://cardsim-euchre.fly.dev`); set
     `ANTHROPIC_API_KEY` and `CARDSIM_INVITES` (`fly secrets import`, so the key stays
     out of shell history); `fly deploy --ha=false` (the first build of the image); check
-    `fly logs` and that the site shows the invite-only page without an invite.
+    `fly logs` and that the site shows the invite-only page without an invite; copy the
+    study data to the volume (the guide's "Study data").
+  - Checked 2026-12-05: the image builds and runs (health check, invite gate, a game,
+    unprivileged user, study data on the volume, dashboard cache surviving a restart),
+    tested in a sandbox on a stand-in base image because `ghcr.io` was blocked there.
   - What bills while paused: nothing. The app has no machines, volumes, IPs or secrets,
     and the API key is unused.
-- **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
-  hide the page in public mode.
-- Optional: a GitHub Action that deploys on pushes to `main`.
+- **Dashboard when hosted:** decided 2026-12-05 (owner picked this over Postgres, a
+  static page, or hiding it): the study runs are copied onto the Fly volume and the
+  image runs with `--results-dir /data/results`, so the Dashboard page and the coach's
+  study lookups both work. The rendered page is cached in
+  `/data/results/.dashboard-cache/`, so it is built once per data change (~10 s) rather
+  than on every cold start. Copy steps: [docs/deploy.md](deploy.md), "Study data".
+- Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2), and a CI job
+  that builds the Docker image (so far built only once, by hand in a sandbox).
 
 ### Later phases
 
@@ -166,5 +232,8 @@ config, deploy guide. Left:
 - Bid evaluation: ~17 ms per world for the non-dealer (5 solves).
 - Studies at 200 worlds on 10 cores: ~1.2 s wall per deal for heuristic or omniscient
   pass mode (2k deals ≈ 40 min, 10k ≈ 3.3 h); nested with 20 inner worlds ≈ 9.7 s per deal.
+- Own-view playouts (`playout_rules.py`, `PIMCAgent` on both seats, two hands per deal):
+  ~7 s per deal on one core at 100 worlds per card, ~14 s at 200; ~1 s wall per deal on
+  10 cores at 100 worlds (6k deals ≈ 2.3 h on a shared machine).
 - Bid-time worlds: C(12,4) × 8! = 19,958,400, so bids are always sampled; enumeration
   (`max_exhaustive`, default 2000) only happens late in a hand.

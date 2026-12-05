@@ -13,12 +13,14 @@ app").
   memory, so a second machine would split a friend's requests between two servers.
   Hence `fly deploy --ha=false`.
 - **A 1 GB volume** (`cardsim_data`, mounted at `/data`) keeps the coach's daily
-  spending and counts across restarts.
+  spending and counts across restarts, and holds a copy of the study results in
+  `/data/results` for the Dashboard page and the coach's study lookups (see
+  "Study data" below).
 - **Releases are what get deployed.** Work happens on `develop` and feature branches;
   a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) is deployed from a clean
   checkout of `main`. `fly deploy` uploads the folder it runs in, uncommitted changes
   included, so never deploy from a checkout with local edits. Nothing deploys on its
-  own: there is no CI or GitHub Action.
+  own: CI only runs the checks on PRs; no GitHub Action deploys.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY` and
   `CARDSIM_INVITES`, optionally `COACH_ENABLED`. Never in the repo, the image or a chat.
   The owner sets them.
@@ -84,6 +86,29 @@ checkout of another branch.
    invite-only page. Open your own link to check you get in, then send each friend
    theirs.
 
+7. **Study data.** Copy the bid-study runs to the volume, as in "Study data" below.
+
+## Study data
+
+The site reads study results from `/data/results` on the volume (`--results-dir` in the
+`Dockerfile`'s `CMD`): the Dashboard page and the coach's `lookup_study_stats` use them.
+They are not in the image or the repository (`results/` is gitignored), so copy them over
+by hand after the first deploy and again after any new study. Only bid-study runs
+(`manifest.json` + `records.csv`) are needed. From your main clone, which has `results/`:
+
+```bash
+COPYFILE_DISABLE=1 tar czf /tmp/results.tgz \
+  results/pilot_2k_w200 results/ext_8k_w200 results/pilot_2k_w200_omni results/pilot_300_w200_nested
+fly machine start -a cardsim-euchre                  # if it stopped while idle
+fly ssh sftp put -a cardsim-euchre /tmp/results.tgz /data/results.tgz
+fly ssh console -a cardsim-euchre -C "sh -c 'rm -rf /data/results && tar xzf /data/results.tgz -C /data && rm /data/results.tgz && chown -R 1000:1000 /data/results'"
+```
+
+The next visit to `/dashboard` builds the page (about 10 s at 1 CPU, longer on a shared
+one) and saves it in `/data/results/.dashboard-cache/`, so later visits and restarts
+serve it at once until the runs change. Without the copy, the site works and the
+Dashboard page says there are no runs.
+
 ## Day to day
 
 - **Ship a new version:** cut a release into `main`, then from a clean checkout of
@@ -118,13 +143,14 @@ fly volumes list           # note the volume id
 fly volumes destroy <id> --yes
 ```
 
-The volume holds only the coach's counts for the current day. To resume, recreate the
-volume (step 4) and deploy (step 6); the secrets stay set. To stop the coach spending
+The volume holds the coach's counts for the current day and the copy of the study
+results. To resume, recreate the volume (step 4), deploy (step 6) and copy the study
+data again (step 7); the secrets stay set. To stop the coach spending
 without taking the game down, use `COACH_ENABLED=false` instead.
 
 ## What the image contains
 
 `pyproject.toml`, `uv.lock`, `README.md`, `src/` and `configs/` only (`.dockerignore`),
 with dependencies pinned by `uv.lock`. It runs as an unprivileged user; the entrypoint
-starts as root only to hand the `/data` volume to that user. The dashboard page is empty
-because `results/` is not in the image.
+starts as root only to hand the `/data` volume to that user. Study results are not in
+the image; they go on the volume ("Study data" above).

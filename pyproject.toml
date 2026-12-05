@@ -1,6 +1,6 @@
 [project]
 name = "cardsim"
-version = "0.3.1"
+version = "0.4.0"
 description = "General card-game simulator and solver, starting with two-handed euchre."
 readme = "README.md"
 authors = [
@@ -28,6 +28,7 @@ build-backend = "uv_build"
 
 [dependency-groups]
 dev = [
+    "pre-commit>=4.7.0",
     "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]

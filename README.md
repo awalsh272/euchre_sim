@@ -93,8 +93,8 @@ One local app with three pages:
 - **Play:** a match to 10 against a bot. The default opponent (`--bot pimc`) picks each card by
   sampling the cards it cannot see and solving each sample, so it never peeks; the
   **Opponent** menu (or `--bot heuristic`) switches to the fast rule-based bot. Both bid
-  with the heuristic. **Hint** runs the same analysis as
-  `cardsim advise` on your view of the table and highlights the best move. The **Coach**
+  with the heuristic: call the strongest visible suit at a point count of 11 or more.
+  **Hint** runs the same analysis as `cardsim advise` on your view of the table and highlights the best move. The **Coach**
   panel chats with the assistant, which reads the live hand and can run the analysis and
   look up study results; it cannot see hidden cards or change the game. **Undo** (or
   ⌘/Ctrl+Z) takes back your last move and the bot's replies; click any of your moves in
@@ -282,6 +282,10 @@ difference therefore has a smaller error than the two standard errors suggest.
   after the decision. Play EVs are therefore optimistic, most of all early in the hand.
   Bid values assume double-dummy play by both sides.
 - **Pass approximation.** See `pass_mode` above.
+- **Known face-down cards.** Each world fixes what lies under every face-up card, so
+  both players play as if they knew it. Measured late in the hand, this picks a different
+  card in 4–14% of decisions at about 0.002–0.006 points each and does not bias the values
+  ([chance_flips_phase0.md](docs/findings/chance_flips_phase0.md)).
 - **No inference from actions.** Worlds are uniform apart from shown-out suits. PIMC does
   not reason that, for example, an opponent who passed is probably weak.
 - **Per-hand objective.** Values are expected points for one hand. They do not account
@@ -318,14 +322,26 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   the time. A fitted linear rule picks it 83% of the time and gains +0.04 per deal
   (+0.05 for a stuck dealer). Off-suit aces count heavily for *which* suit to call, but
   barely for *whether* to call: they help a pass as much as a call.
-- **The heuristic's threshold is right.** `HeuristicAgent.call_threshold = 6.0` is
-  within noise of the best value (6.25; 95% interval 6.0–6.5).
+- **The old strength threshold was right.** For the original rule (call if
+  `suit_strength >= 6.0`), 6.0 is within noise of the best value (6.25; 95% interval
+  6.0–6.5). The point count beats it, and `HeuristicAgent` now uses the count (below).
 - **The dealer model barely matters.** Rerunning 300 deals with a dealer that reasons from
   its own view (`pass_mode=nested`) values a pass only 0.05 ± 0.01 lower, and every rule
   above keeps its gain when passing is marked down by that much. A dealer that sees every
   card (`omniscient`) would cut the value of passing by 0.43, but no real dealer plays like
   that.
-- **Caveat.** All values assume double-dummy play after the bid (strategy fusion).
+- **Checked in own-view play.** The study plays each sampled world out double-dummy
+  (strategy fusion). Playing 6,000 true deals out with PIMC players who see only their
+  own cards ([docs/findings/playouts_6k_w100.md](docs/findings/playouts_6k_w100.md)):
+  the count still beats the heuristic (+0.053 ± 0.011 at 11, +0.069 ± 0.013 at 12).
+  Double-dummy play overstates the gain of calling by 0.064 ± 0.017 per deal, mostly at
+  counts 9–13, so the break-even point moves from about 10.5 to 11.5. Call at 11 or 12,
+  not 10. PIMC play is still not equilibrium play.
+- **The bots now call by the count.** `HeuristicAgent` (both web bots, and `PIMCAgent`'s
+  bidder) calls its `suit_strength` suit at a count of 11 or more
+  (`HeuristicAgent(call_rule="strength")` keeps the old rule). Comparisons above against
+  "the heuristic" mean the old strength rule; a study's manifest records which rule its
+  `heuristic_action` used.
 
 ## Project layout
 

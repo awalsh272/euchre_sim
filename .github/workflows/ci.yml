@@ -1,0 +1,66 @@
+# CI: run the same checks you run locally (ruff + pytest) on a clean GitHub machine.
+#
+# A "workflow" is this file. It runs when one of the events under `on:` happens.
+# It has "jobs"; each job gets a fresh Linux virtual machine (a "runner") and runs its
+# "steps" in order. If any step exits non-zero, the job fails and the PR shows a red X.
+#
+# The ruleset on `develop` and `main` requires the job named `check` below to pass
+# before a PR can merge, so renaming the job means updating the ruleset too
+# (Settings -> Rules -> Rulesets).
+
+name: CI
+
+on:
+  # Every PR into develop or main, and every new push to such a PR.
+  pull_request:
+    branches: [develop, main]
+  # After a merge lands, check the result again (catches two PRs that each pass alone
+  # but break together).
+  push:
+    branches: [develop, main]
+  # Adds a "Run workflow" button on the Actions tab, for re-running by hand.
+  workflow_dispatch:
+
+# The token GitHub hands this workflow can only read the repo. Grant more per job only
+# when a job needs it. Good practice for a public repo.
+permissions:
+  contents: read
+
+# If you push again to the same branch while a run is going, cancel the old run:
+# only the newest commit's result matters.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    # A hung test would otherwise hold the runner for GitHub's default of 6 hours.
+    timeout-minutes: 15
+    steps:
+      # `uses:` runs a published, reusable "action"; `run:` runs a shell command.
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      # Installs uv. It reads .python-version, so uv fetches Python 3.12 itself.
+      # The cache keeps downloaded packages between runs, keyed on uv.lock.
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # --locked fails if uv.lock does not match pyproject.toml (you edited
+      # dependencies but forgot to commit the lock). --all-extras installs the
+      # agent backends too, matching a dev checkout.
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Lint (ruff check)
+        run: uv run ruff check .
+
+      - name: Format check (ruff format --check)
+        run: uv run ruff format --check .
+
+      # pyproject.toml's addopts deselects `live` tests, so this never calls an LLM.
+      - name: Tests (pytest)
+        run: uv run pytest

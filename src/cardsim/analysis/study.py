@@ -45,7 +45,7 @@ from cardsim.games.euchre.two_handed import CALL_BASE, PASS, TwoHandedEuchre, Tw
 
 __all__ = ["SCHEMA_VERSION", "StudySpec", "decision_record", "run_study"]
 
-SCHEMA_VERSION = "1.0"
+SCHEMA_VERSION = "1.1"
 """str: Version of the manifest and records layout. Bump on incompatible changes."""
 
 _METRICS = (("ev", "ev"), ("make", "p_make"), ("march", "p_march"), ("euchred", "p_euchred"))
@@ -279,6 +279,7 @@ def run_study(
         "numpy_version": np.__version__,
         "pandas_version": pd.__version__,
         "numba_version": numba.__version__,
+        "heuristic_rule": HeuristicAgent().rule_name,
         "notes": [PASS_MODE_NOTES[spec.pass_mode], *GENERAL_NOTES],
         "columns": list(df.columns),
     }
