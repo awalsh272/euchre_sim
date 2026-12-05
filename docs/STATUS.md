@@ -187,7 +187,7 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployment, paused 2026-12-04 partway through [docs/deploy.md](deploy.md)** (the
+- **Deployment, resumed 2026-12-05, partway through [docs/deploy.md](deploy.md)** (the
   guide's "First deployment"; how deploys work from then on is at its top). Run every
   `fly` command from a clean checkout of `main` with `fly.toml` (the `hosting` worktree,
   `.claude/worktrees/hosting`, switched to `main`).
@@ -195,10 +195,10 @@ config, deploy guide, study data on the volume. Left:
     API key (not stored anywhere yet; the app's coach budget is $0.30 a day, about
     $9.30 a month at most). Fly account and `flyctl` (`~/.fly/bin`). `fly launch` created
     app `cardsim-euchre` in the personal org, region `iad`, address
-    `https://cardsim-euchre.fly.dev`. (A volume was created, then deleted so nothing
-    bills while paused.)
-  - Next: recreate the volume (`fly volumes create cardsim_data --size 1`, answer y to
-    the single-volume warning); one invite per friend and one for the owner
+    `https://cardsim-euchre.fly.dev`. Released 0.4.0 to `main` (the `hosting`
+    worktree is on it). Volume `cardsim_data` recreated 2026-12-05 (1 GB, `iad`,
+    `vol_vjyjwzymyg9ydqov`).
+  - Next: one invite per friend and one for the owner
     (`uv run cardsim invite NAME --url https://cardsim-euchre.fly.dev`); set
     `ANTHROPIC_API_KEY` and `CARDSIM_INVITES` (`fly secrets import`, so the key stays
     out of shell history); `fly deploy --ha=false` (the first build of the image); check
@@ -207,8 +207,9 @@ config, deploy guide, study data on the volume. Left:
   - Checked 2026-12-05: the image builds and runs (health check, invite gate, a game,
     unprivileged user, study data on the volume, dashboard cache surviving a restart),
     tested in a sandbox on a stand-in base image because `ghcr.io` was blocked there.
-  - What bills while paused: nothing. The app has no machines, volumes, IPs or secrets,
-    and the API key is unused.
+  - What bills now: the 1 GB volume (cents a month). No machines, IPs or secrets yet,
+    and the API key is unused. To pause again, see the guide's "Pausing so nothing
+    bills".
 - **Dashboard when hosted:** decided 2026-12-05 (owner picked this over Postgres, a
   static page, or hiding it): the study runs are copied onto the Fly volume and the
   image runs with `--results-dir /data/results`, so the Dashboard page and the coach's
