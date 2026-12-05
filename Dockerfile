@@ -30,4 +30,5 @@ ENV PATH="/app/.venv/bin:$PATH" \
 
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
-CMD ["cardsim", "play-web", "--public", "--host", "0.0.0.0", "--port", "8080"]
+CMD ["cardsim", "play-web", "--public", "--host", "0.0.0.0", "--port", "8080", \
+     "--results-dir", "/data/results"]
