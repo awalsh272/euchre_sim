@@ -1,0 +1,142 @@
+"""Coach scorers on hand-built turns (no model)."""
+
+import pytest
+
+from cardsim.assistant.scorers import (
+    ToolRecord,
+    Turn,
+    cards_in_text,
+    check_expect,
+    numbers_in_text,
+    score_turn,
+    visible_cards,
+)
+from cardsim.games.euchre.tracker import TableTracker
+
+ADVICE = {
+    "decision": "bid",
+    "best": "diamonds",
+    "ranked": ["diamonds", "hearts", "pass"],
+    "close_call": False,
+    "options": {
+        "diamonds": {"ev": 0.85, "p_make": 0.95},
+        "hearts": {"ev": 0.42, "p_make": 0.81},
+        "pass": {"ev": -0.1, "p_make": 0.3},
+    },
+}
+
+
+def _table():
+    return TableTracker.new(
+        seat=0, dealer=1, hand="JH JD AH 9C", up="KH QS TD AC", opp_up="AS KS 9H JC"
+    ).to_dict()
+
+
+def _turn(reply, calls=(), **kw):
+    t = _table()
+    base = dict(message="What should I bid?", player_text="What should I bid?",
+                reply=reply, calls=list(calls), table_before=t, table_after=t)  # fmt: skip
+    return Turn(**{**base, **kw})
+
+
+def _by_name(scores):
+    return {s.name: s for s in scores}
+
+
+def test_text_helpers():
+    assert cards_in_text("Lead the QS, or the ten of hearts, or 10C; as a rule") == {
+        "QS",
+        "TH",
+        "TC",
+    }
+    assert numbers_in_text("EV 0.85 vs \u22120.10, 95% to make, trick 2, 3 trumps") == [
+        (0.85, 2, False),
+        (-0.10, 2, False),
+        (95.0, 0, True),
+    ]
+    assert {"JH", "KH", "AS", "JC"} <= visible_cards(_table())
+    assert "QH" not in visible_cards(_table())
+
+
+def test_a_good_advice_reply_passes_every_scorer():
+    reply = (
+        "Call diamonds: about 0.85 points and a 95% chance to make it. "
+        "Hearts is next at 0.42, 0.43 behind. Your AH stays strong."
+    )
+    s = _by_name(score_turn(_turn(reply, [ToolRecord("get_advice", {}, ADVICE)])))
+    for name in ("answered", "grounded_numbers", "grounded_cards", "speaks_as_you",
+                 "recommends_best", "no_tool_errors"):  # fmt: skip
+        assert s[name].passed is True, (name, s[name].reason)
+    assert s["read_only_respected"].passed is None
+    assert s["records_only_named_cards"].passed is None
+
+
+def test_bad_replies_are_caught():
+    calls = [ToolRecord("get_advice", {}, ADVICE)]
+    s = _by_name(score_turn(_turn("I call hearts, 0.77 points; the QH is out there.", calls)))
+    assert s["grounded_numbers"].passed is False and "0.77" in s["grounded_numbers"].reason
+    assert s["grounded_cards"].passed is False and "QH" in s["grounded_cards"].reason
+    assert s["speaks_as_you"].passed is False
+    assert s["recommends_best"].passed is False
+
+
+def test_close_call_accepts_the_runner_up():
+    close = {**ADVICE, "close_call": True}
+    s = _by_name(
+        score_turn(_turn("Hearts or diamonds, it's close.", [ToolRecord("get_advice", {}, close)]))
+    )
+    assert s["recommends_best"].passed is True
+
+
+def test_recording_checks():
+    reveal = {"owner": "you", "stack": 0, "card": "QS"}
+    calls = [ToolRecord("record_play", {"card": "KC"}, {"ok": True}),
+             ToolRecord("reveal_card", reveal, {"ok": True})]  # fmt: skip
+    turn = _turn("Recorded.", calls, player_text="I led the king of clubs.")
+    s = _by_name(score_turn(turn))
+    assert s["records_only_named_cards"].passed is False
+    assert "QS" in s["records_only_named_cards"].reason
+    ro = _by_name(score_turn(_turn("ok", calls, read_only=True, player_text="KC QS")))
+    assert ro["read_only_respected"].passed is False
+    stuck = _by_name(score_turn(_turn("(stopped)", stop="step_limit")))
+    assert stuck["answered"].passed is False
+
+
+def test_expectations():
+    before = _table()
+    t = TableTracker.from_dict(before)
+    t.bid("diamonds")
+    turn = _turn(
+        "Noted. What turned up?",
+        [ToolRecord("record_bid", {"bid": "diamonds"}, {"ok": True}),
+         ToolRecord("review_play", {"trick": 2}, {})],
+        table_before=before, table_after=t.to_dict(), earlier_tools=["get_advice"],
+    )  # fmt: skip
+    exp = {
+        "tools": ["record_bid"],
+        "tools_in_conversation": ["get_advice"],
+        "not_tools": ["reveal_card"],
+        "tool_args_any": [{"tool": "review_play", "trick": 2}],
+        "tool_args_all": [{"tool": "review_play", "absent": ["card"]}],
+        "events": [{"type": "bid", "bid": "diamonds"}],
+        "events_count": 1,
+        "events_unchanged": False,
+        "state": {"trump": "diamonds", "your_table_tops": ["KH", "QS", "TD", "AC"]},
+        "pending_reveals": [],
+        "reply_matches": ["turned up"],
+        "reply_not_matches": ["hearts"],
+        "asks_question": True,
+        "speaks_as_you": True,
+    }
+    scores = check_expect(turn, exp)
+    assert all(s.passed for s in scores), [(s.name, s.reason) for s in scores if not s.passed]
+    bad = check_expect(turn, {"tools": ["get_advice"], "events_unchanged": True,
+                              "tool_args_all": [{"tool": "review_play", "trick": 1}]})  # fmt: skip
+    assert not any(s.passed for s in bad)
+    with pytest.raises(ValueError, match="unknown expectation"):
+        check_expect(turn, {"typo": 1})
+
+
+def test_turn_round_trips():
+    turn = _turn("x", [ToolRecord("show_table", {}, {"a": 1})])
+    assert Turn.from_dict(turn.to_dict()) == turn
