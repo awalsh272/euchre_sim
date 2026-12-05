@@ -342,13 +342,21 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   (`HeuristicAgent(call_rule="strength")` keeps the old rule). Comparisons above against
   "the heuristic" mean the old strength rule; a study's manifest records which rule its
   `heuristic_action` used.
+- **Card play is worth more than bidding.** PIMC's play beats the heuristic's by
+  +0.64 ± 0.02 points per deal. Three lead rules keep +0.35 ± 0.005 of it (20,000
+  held-out deals, playouts against the heuristic; +0.35 ± 0.02 against PIMC too): lead trump only
+  with two boss trumps, or as caller with the top trump and one more; otherwise lead
+  off-suit, never into a higher face-up card of the opponent's, from a covered stack
+  first. A caller holds about one trump more than the visible cards suggest. Player
+  guide: [docs/play_guide.md](docs/play_guide.md); details:
+  [docs/findings/play_rules.md](docs/findings/play_rules.md).
 
 ## Project layout
 
 ```
 configs/                 TOML rule sets
 src/cardsim/core/        game-agnostic: cards/bitmasks, Game protocol, registry, config, agents, simulate
-src/cardsim/games/euchre rules tables, two-handed game, heuristic agent, DD solvers
+src/cardsim/games/euchre rules tables, two-handed game, heuristic/PIMC/rule agents, DD solvers
 src/cardsim/solvers/     generic minimax and PIMC
 src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
 src/cardsim/assistant/   LLM coach: tools, chat backends, agent loop

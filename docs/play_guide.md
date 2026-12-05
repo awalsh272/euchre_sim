@@ -34,7 +34,7 @@ trump without two bosses.
 
 | Rule | Gain per deal (net points, either seat) |
 |---|---|
-| All three rules, over the heuristic's play | **+0.35 ± 0.005** |
+| All three rules, over the heuristic's play | **+0.35 ± 0.005** (against PIMC: +0.35 ± 0.02) |
 | Lead off-suit (rule 3), of which: | most of it |
 | · not into a higher face-up card | +0.25 ± 0.005 |
 | · from a covered stack first | +0.02 ± 0.004 |
@@ -83,7 +83,7 @@ may still hold it), so leave it out of "unseen cards they could hold".
 
 ## What this guide does not cover yet
 
-- Against a strong player (the PIMC bot) the rules keep part of the gain they show
-  against the heuristic; see the findings page. Which rules matter most against a
+- Against the PIMC bot the three rules gain as much as against the heuristic (+0.35 ±
+  0.02 per deal, 54% of what PIMC's own play gains); which parts matter most against a
   strong player is not yet measured.
 - The bots themselves do not yet use the bid correction when they guess your hand.

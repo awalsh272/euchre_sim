@@ -120,3 +120,12 @@ def test_bad_arguments():
         RulePlayAgent(rules=("nope",))
     with pytest.raises(ValueError):
         RulePlayAgent(source="table")
+
+
+def test_web_rules_bot_plays_a_hand():
+    from cardsim.web.server import WebGame
+
+    g = WebGame(seed=3, bot="rules")
+    assert isinstance(g.bot, RulePlayAgent) and g.view()["bot"] == "rules"
+    while g.result is None:
+        g.act(g.view()["legal_moves"][0])

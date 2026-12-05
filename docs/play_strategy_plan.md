@@ -6,13 +6,17 @@ play from a stack, when to lead trump, what the opponent can still hold. Today t
 can analyse the move in front of the player (`get_advice`), but for general play
 questions it has only the model's own knowledge, which is about the four-handed game.
 
+> **Status (2026-12-05):** phases 1–3 are done; results in
+> [findings/play_rules.md](findings/play_rules.md) and the player guide
+> [play_guide.md](play_guide.md). The coach tools of phase 4 are still open.
+
 This page is the plan. It is agreed with the owner (2026-12-04):
 
 - **Questions:** all four below.
 - **Budget:** a pilot of about an hour of compute first; more only after looking at it.
 - **Deliverables:** a findings page, a player guide, a coach tool and a rule-based bot.
 - **Branch:** `feature/play-strategy`, stacked on `feature/playout-rules` (it needs
-  `PIMCAgent`).
+  `PIMCAgent`); continued on `feature/play-rules` from `develop`.
 
 ## The questions
 
@@ -171,7 +175,7 @@ First reads, not yet findings. PIMC EVs carry strategy fusion; playout gains do 
 - **Leads.** The caller leads trump 24% of the time with no boss trump, 40% with one
   and 65% with two or more. Defenders rarely lead trump (6% with no boss trump) and
   lead an off-suit boss instead (58%). About 70% of leads come from a stack.
-- **Source.** Low off-suit cards go most often from a covered stack (47%). In 11,683
+- **Source.** Low off-suit cards go most often from a covered stack (47%). In 13,022
   of 36,076 decisions a same-class card from another source is within 0.02 EV, so PIMC
   has no opinion there: the A/B playouts must settle it.
 - **Following.** Void in an off-suit lead, PIMC trumps in 54% of the time.
@@ -183,4 +187,4 @@ First reads, not yet findings. PIMC EVs carry strategy fusion; playout gains do 
   same bias affects PIMC itself (it ignores the bid), so fixing it is a candidate
   improvement to the bot too.
 
-Next: phase 1 fits on this log, then phase 2 playouts.
+Next: phase 1 fits on this log, then phase 2 playouts (done: see the status note at the top).
