@@ -291,9 +291,13 @@ config, deploy guide, study data on the volume. Left:
     `/data/access` is `root:app` 750, and a `fly ssh console` shell sees
     `CARDSIM_INVITES_FILE` and `CARDSIM_URL`, so `cardsim invite` works there as
     documented.
-  - Next: the owner invites themself (`fly ssh console -C "cardsim invite me"`) and
-    opens the link; copy the study data to the volume (the guide's "Study data"), then
-    check the Dashboard; then invite friends.
+  - Study data copied 2026-12-05: the four bid-study runs (14 MB) are in
+    `/data/results`; on the machine the Dashboard built in 12.3 s with all 5 runs (the
+    four plus the pilot+ext pool) and is cached, and `lookup_study_stats` answers
+    (16,000 decisions). Playout runs in `results/` are not copied (the Dashboard skips
+    them).
+  - Next: the owner invites themself (`fly ssh console -C "cardsim invite me"`), opens
+    the link and looks at the Dashboard; then invites friends.
   - What bills: the volume (cents a month) and the machine while it runs (it stops when
     nobody is playing). To pause, see the guide's "Pausing so nothing bills".
 - **Dashboard when hosted:** decided 2026-12-05 (owner picked this over Postgres, a
