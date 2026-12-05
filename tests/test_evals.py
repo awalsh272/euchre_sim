@@ -44,7 +44,7 @@ def _setup_case():
 
 
 def test_run_case_scores_a_good_and_a_bad_coach():
-    coach = CoachConfig.load()
+    coach = CoachConfig.load("1.0.0")
     good = ScriptedBackend([[("start_hand", SETUP_ARGS)], "Done.", [("get_advice", {})],
                             "Call diamonds."], usage_per_call=Usage(1000, 100, calls=1),
                            model="claude-haiku-5-5")  # fmt: skip
@@ -70,7 +70,7 @@ def test_run_case_starts_from_a_table_and_actions():
                 read_only=True, table=SETUP_ARGS,
                 actions=[["bid", "diamonds"], ["play", "JD"]])  # fmt: skip
     backend = ScriptedBackend([[("review_play", {}), ("record_play", {"card": "9H"})], "Fine."])
-    run = run_case(case, CoachConfig.load(), backend, samples=10)
+    run = run_case(case, CoachConfig.load("1.0.0"), backend, samples=10)
     fails = run.failures()
     assert fails == ["turn 1: read_only_respected: tried ['record_play']"]
 
@@ -80,12 +80,12 @@ def test_run_case_records_a_crash():
         def complete(self):
             raise RuntimeError("API down")
 
-    run = run_case(_setup_case(), CoachConfig.load(), Broken([]))
+    run = run_case(_setup_case(), CoachConfig.load("1.0.0"), Broken([]))
     assert not run.passed and run.error == "RuntimeError: API down"
 
 
 def test_suite_summary_and_compare(tmp_path):
-    coach = CoachConfig.load()
+    coach = CoachConfig.load("1.0.0")
     scripts = {
         "good": [[("start_hand", SETUP_ARGS)], "Done.", [("get_advice", {})], "Call diamonds."],
         "bad": [[("start_hand", SETUP_ARGS)], "Done.", "Call diamonds."],  # no advice
@@ -110,7 +110,7 @@ def test_suite_summary_and_compare(tmp_path):
 
 
 def test_rescore_reads_a_saved_run(tmp_path, monkeypatch):
-    coach = CoachConfig.load()
+    coach = CoachConfig.load("1.0.0")
     script = [[("start_hand", SETUP_ARGS)], "Done.", [("get_advice", {})], "Call diamonds."]
     folder, summary = run_suite([_setup_case()], [CoachRun(coach)], repeats=2,
                                 out_dir=tmp_path, samples=10,

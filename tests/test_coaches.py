@@ -82,3 +82,42 @@ def test_new_version_script_round_trips(tmp_path, monkeypatch):
     text = nv.render(CoachConfig(**{**c.__dict__, "system": c.system + 'a "quoted" \\ x'}))
     assert tomllib.loads(text)["system"].endswith('a "quoted" \\ x')
     assert CONFIG_DIR.is_dir()
+
+
+def test_older_versions_keep_their_fingerprint():
+    # 1.0.0 predates bid_guard; its fingerprint must match the baseline run's.
+    assert CoachConfig.load("1.0.0").fingerprint() == "be45d941fbb3"
+    assert CoachConfig.load("1.1.0").bid_guard and not CoachConfig.load("1.0.0").bid_guard
+
+
+SETUP_ARGS = {"seat": 0, "dealer": 1, "hand": "JH JD AH 9C", "up": "KH QS TD AC",
+              "opp_up": "AS KS 9H JC"}  # fmt: skip
+
+
+def _bid_after_setup(version, message):
+    script = [[("start_hand", SETUP_ARGS), ("record_bid", {"bid": "diamonds"})], "Done."]
+    backend = ScriptedBackend(script)
+    session = TableSession()
+    Assistant(session, backend, coach=CoachConfig.load(version)).ask(message)
+    result = [r for kind, r in backend.transcript if kind == "result"][1]
+    return session.tracker.to_dict()["events"], result
+
+
+def test_bid_guard_blocks_a_bid_the_player_never_named():
+    events, (_, res, err) = _bid_after_setup("1.1.0", "My hand is JH JD AH 9C. Set it up.")
+    assert events == [] and err and "does not mention 'diamonds'" in res["error"]
+    events, (_, _, err) = _bid_after_setup("1.1.0", "Set it up; I called diamonds.")
+    assert events == [{"type": "bid", "bid": "diamonds"}] and not err
+    events, _ = _bid_after_setup("1.0.0", "My hand is JH JD AH 9C. Set it up.")
+    assert events == [{"type": "bid", "bid": "diamonds"}]  # 1.0.0 has no guard
+
+
+def test_bid_named():
+    from cardsim.assistant.tools import bid_named
+
+    assert bid_named("pass", "They passed, and I called spades.")
+    assert bid_named("S", "They passed, and I called spades.")
+    assert bid_named("hearts", "I went \u2665")
+    assert bid_named("clubs", "Club it is")
+    assert not bid_named("diamonds", "Should I call?")
+    assert not bid_named("pass", "passenger")

@@ -102,6 +102,8 @@ class Assistant:
         str
             The model's answer.
         """
+        if self.coach.bid_guard:
+            self.session.player_message = text
         self.backend.add_user(text)
         self.last_model_calls = 0
         for _ in range(self.max_steps):

@@ -39,8 +39,12 @@ __all__ = [
 CONFIG_DIR = Path(__file__).with_name("coach_configs")
 """Path: folder of the versioned coach configs and their ``lock.json``."""
 
-DEFAULT_COACH_VERSION = "1.0.0"
+DEFAULT_COACH_VERSION = "1.1.0"
 """str: the coach version used when none is chosen."""
+
+LATER_FIELDS: dict[str, Any] = {"bid_guard": False}
+"""dict: config fields added after 1.0.0, with the value older configs get. A field at
+that value is left out of :meth:`CoachConfig.fingerprint`."""
 
 
 def _hash(obj: Any) -> str:
@@ -97,6 +101,9 @@ class CoachConfig:
         Model calls allowed per question.
     tools_fingerprint : str
         :func:`tools_fingerprint` of the tools the prompt was written for.
+    bid_guard : bool, default False
+        ``record_bid`` accepts only a bid the player's current message names (added in
+        1.1.0; see :func:`cardsim.assistant.tools.record_bid`).
     """
 
     version: str
@@ -107,6 +114,7 @@ class CoachConfig:
     effort: str
     max_steps: int
     tools_fingerprint: str
+    bid_guard: bool = False
 
     @classmethod
     def load(cls, version: str | None = None) -> CoachConfig:
@@ -174,6 +182,9 @@ class CoachConfig:
         """
         d = asdict(self)
         d.pop("changelog")
+        for k, default in LATER_FIELDS.items():
+            if d[k] == default:  # unset: older versions keep their fingerprints
+                d.pop(k)
         d["model"] = model or self.model
         d["effort"] = effort or self.effort
         d["max_steps"] = max_steps or self.max_steps
