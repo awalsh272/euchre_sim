@@ -6,8 +6,9 @@ conversation: a starting position, player messages and what must be true after e
 :mod:`cardsim.assistant.scorers`; :func:`run_suite` runs every case several times for
 one or more coach versions (the model is not deterministic, so a slip that happens one
 time in thirty needs repeats to show), writes every turn to ``turns.jsonl`` and a
-``summary.json`` with pass rates and Wilson 95% intervals; :func:`compare` sets two
-runs side by side and flags regressions.
+``summary.json`` with pass rates and Wilson 95% intervals; :func:`rescore` scores a
+saved run again without calling the model; :func:`compare` sets two runs side by
+side and flags regressions.
 
 A case passes when every gate score of every turn passes (see
 :class:`~cardsim.assistant.scorers.Score`); monitor scores are rated but do not fail a
@@ -42,6 +43,7 @@ __all__ = [
     "backend_for",
     "compare",
     "load_cases",
+    "rescore",
     "run_case",
     "run_suite",
     "wilson",
@@ -219,8 +221,9 @@ def run_case(case: Case, coach: CoachConfig, backend: Backend, samples: int = 60
                 latency_s=latency,
             )  # fmt: skip
             earlier += [c.name for c in calls]
+            history = list(run.turns)
             run.turns.append(turn)
-            run.scores.append(score_turn(turn) + check_expect(turn, spec["expect"]))
+            run.scores.append(score_turn(turn, history) + check_expect(turn, spec["expect"]))
     except Exception as exc:  # an API or tool crash: record it, keep the suite going
         run.error = f"{type(exc).__name__}: {exc}"
     return run
@@ -259,18 +262,25 @@ class CoachRun:
         """The coach fingerprint as run."""
         return self.coach.fingerprint(model=self.model, effort=self.effort)
 
+    def meta(self) -> dict[str, Any]:
+        """Return the label, version, fingerprint, model and effort as run."""
+        return {"label": self.label, "version": self.coach.version,
+                "fingerprint": self.fingerprint, "model": self.model or self.coach.model,
+                "effort": self.effort or self.coach.effort}  # fmt: skip
+
 
 def _rate(k: int, n: int) -> dict[str, Any]:
     return {"n": n, "passed": k, "rate": k / n if n else None, "ci": wilson(k, n)}
 
 
-def summarize(runs: list[tuple[CoachRun, int, CaseRun]]) -> dict[str, Any]:
+def summarize(runs: list[tuple[dict[str, Any], CaseRun]]) -> dict[str, Any]:
     """Pass rates per coach, scorer and case, cost and latency.
 
     Parameters
     ----------
-    runs : list of (CoachRun, repeat, CaseRun)
-        Every case run of a suite.
+    runs : list of (dict, CaseRun)
+        Every case run of a suite with its coach: ``label``, ``version``,
+        ``fingerprint``, ``model`` and ``effort`` (:meth:`CoachRun.meta`).
 
     Returns
     -------
@@ -278,8 +288,9 @@ def summarize(runs: list[tuple[CoachRun, int, CaseRun]]) -> dict[str, Any]:
         ``{label: {...}}`` as written to ``summary.json``.
     """
     out: dict[str, Any] = {}
-    for cr in {id(c): c for c, _, _ in runs}.values():
-        mine = [r for c, _, r in runs if c is cr]
+    metas = {m["label"]: m for m, _ in runs}
+    for label, meta in metas.items():
+        mine = [r for m, r in runs if m["label"] == label]
         scorers: dict[str, list[int]] = {}
         gates: dict[str, bool] = {}
         cases: dict[str, list[int]] = {}
@@ -298,11 +309,8 @@ def summarize(runs: list[tuple[CoachRun, int, CaseRun]]) -> dict[str, Any]:
                     gates[s.name] = s.gate
         lat = sorted(t.latency_s for t in turns)
         cost = sum(t.cost_usd for t in turns)
-        out[cr.label] = {
-            "version": cr.coach.version,
-            "fingerprint": cr.fingerprint,
-            "model": cr.model or cr.coach.model,
-            "effort": cr.effort or cr.coach.effort,
+        out[label] = {
+            **{k: meta[k] for k in ("version", "fingerprint", "model", "effort")},
             "case_runs": _rate(sum(r.passed for r in mine), len(mine)),
             "errors": sum(r.error is not None for r in mine),
             "scorers": {k: {**_rate(*v), "gate": gates[k]} for k, v in sorted(scorers.items())},
@@ -365,7 +373,7 @@ def run_suite(
     folder = Path(out_dir) / f"{stamp}-{'-vs-'.join(labels).replace('/', '_')}"
     folder.mkdir(parents=True)
     jobs_list = [(cr, i, c) for cr in coaches for i in range(repeats) for c in cases]
-    done: list[tuple[CoachRun, int, CaseRun]] = []
+    done: list[tuple[dict[str, Any], CaseRun]] = []
     with ThreadPoolExecutor(max_workers=max(1, jobs)) as pool, \
             (folder / "turns.jsonl").open("w") as f:  # fmt: skip
         futs = {pool.submit(run_case, c, cr.coach, make(cr), samples): (cr, i, c)
@@ -373,7 +381,7 @@ def run_suite(
         for fut in as_completed(futs):
             cr, i, c = futs[fut]
             run = fut.result()
-            done.append((cr, i, run))
+            done.append((cr.meta(), run))
             for n, (turn, ss) in enumerate(zip(run.turns, run.scores, strict=True)):
                 rec = {"coach": cr.label, "version": cr.coach.version,
                        "fingerprint": cr.fingerprint, "case": c.id, "repeat": i, "turn": n,
@@ -395,6 +403,61 @@ def run_suite(
     }
     (folder / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
     return folder, summary
+
+
+def rescore(folder: str | Path, cases_path: str | Path = DEFAULT_CASES) -> dict[str, Any]:
+    """Score a saved run again with today's scorers and case expectations.
+
+    No model is called: the stored turns are re-read from ``turns.jsonl``, so a fixed
+    scorer or a corrected expectation can be applied to old runs. Conversations whose
+    case is gone or now has a different number of turns are left out.
+
+    Parameters
+    ----------
+    folder : str or Path
+        A run folder written by :func:`run_suite`.
+    cases_path : str or Path
+        The case file whose expectations to apply.
+
+    Returns
+    -------
+    dict
+        A summary like ``summary.json``'s, also written to ``summary.rescored.json``,
+        with ``skipped`` listing what was left out.
+    """
+    folder = Path(folder)
+    old = json.loads((folder / "summary.json").read_text())
+    cases = {c.id: c for c in load_cases(cases_path)}
+    convs: dict[tuple[str, str, int], dict[str, Any]] = {}
+    for line in (folder / "turns.jsonl").read_text().splitlines():
+        rec = json.loads(line)
+        conv = convs.setdefault((rec["coach"], rec["case"], rec["repeat"]),
+                                {"turns": {}, "error": None})  # fmt: skip
+        if "error" in rec:
+            conv["error"] = rec["error"]
+        else:
+            conv["turns"][rec["turn"]] = Turn.from_dict(rec["data"])
+    runs, skipped = [], []
+    for (label, case_id, repeat), conv in sorted(convs.items()):
+        case = cases.get(case_id)
+        turns = [conv["turns"][i] for i in sorted(conv["turns"])]
+        if case is None or (conv["error"] is None and len(turns) != len(case.turns)):
+            skipped.append(f"{label} {case_id} #{repeat + 1}")
+            continue
+        run = CaseRun(case_id, turns, [], conv["error"])
+        for i, turn in enumerate(turns):
+            run.scores.append(score_turn(turn, turns[:i])
+                              + check_expect(turn, case.turns[i]["expect"]))  # fmt: skip
+        info = old["coaches"][label]
+        meta = {
+            "label": label,
+            **{k: info[k] for k in ("version", "fingerprint", "model", "effort")},
+        }
+        runs.append((meta, run))
+    summary = {**old, "rescored": datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"),
+               "skipped": skipped, "coaches": summarize(runs)}  # fmt: skip
+    (folder / "summary.rescored.json").write_text(json.dumps(summary, indent=2) + "\n")
+    return summary
 
 
 def _diff(a: dict[str, Any], b: dict[str, Any]) -> tuple[float, float]:

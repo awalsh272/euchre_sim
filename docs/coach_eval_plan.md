@@ -14,9 +14,9 @@ the hosted app. This page plans three things:
 - **Online monitoring:** every question on the hosted app is traced and scored, with
   player feedback, so drift and new slips show up without anyone reporting them.
 
-> **Status (2026-12-05):** phases 1 (coach configs; the Langfuse registry is PR 2),
-> 2 (scorers, without the LLM judge) and 3 (cases and runner, without `--upload`)
-> are built on `feature/coach-evals-pr1`; baseline below.
+> **Status (2026-12-05):** PR 1 is built: phase 1's coach configs (the Langfuse
+> registry is PR 2), phase 2's scorers (without the LLM judge) and phase 3's cases and
+> runner (without `--upload`). Baseline: [below](#baseline-coach-100-2026-12-05).
 
 Agreed with the owner (2026-12-05):
 
@@ -181,8 +181,11 @@ where the cases are few; Haiku on a sample online (open question below).
   merges, and before `coach_registry.py promote`: no scorer's pass rate drops beyond its
   interval. The PR body quotes the comparison, and the comparison is saved where
   `promote` checks for it.
-- **Cost:** a few cents per conversation on Haiku at low effort, so about $1–3 for 25
-  cases × 5 repeats; `summary.json` records the real figure.
+- **Cost:** measured at about $0.0005 a question on Haiku at low effort: $0.08 for the
+  12 cases × 5 repeats of the baseline (see below); `summary.json` records each run's.
+- **Rescoring:** `scripts/coach_eval.py --rescore RUN` scores a saved run again with
+  today's scorers and expectations, without calling the model, so a scorer fix applies
+  to old runs.
 
 ## Phase 4: tracing
 
@@ -269,8 +272,34 @@ behaviour was. Every real slip becomes a case, so the offline set follows the pl
 - Judge model online: Haiku on a sample (cheap) or Sonnet on fewer turns (more reliable).
 - Is a thumbs-down comment box wanted, or thumbs only?
 
+## Baseline: coach 1.0.0 (2026-12-05)
+
+`scripts/coach_eval.py --repeats 5`: the 12 cases × 5 runs on `claude-haiku-5-5` at low
+effort, 60 analysis worlds (run `20261205T205606Z-1.0.0`, re-scored after the scorer
+fixes below; fingerprint `be45d941fbb3`).
+
+- **Cases passed: 55 / 60 = 91.7%** (95% 81.9–96.4%). 155 questions, **$0.076 in all**
+  (about $0.0005 a question, far below the first estimate), latency mean 3.3 s, p95 6.6 s.
+- **Every gate failure is a real coach slip:**
+  - *Recording the bid it just recommended* after "set that up": the setup turn ended in
+    play with diamonds called, 3 of 5 times in `setup-then-advise` and once in
+    `does-not-guess-a-face-down-card` (about 4 of the 30 setup turns, 13%; earlier
+    measurements: 1 in 35 and 4 in 40). The top fix candidate: a confirm step before
+    `record_bid`, or not offering `record_bid` in the same turn as `start_hand`.
+  - *The web coach answered a look-back without `review_play`* once in 5 (it called
+    `show_table` and answered from the position).
+- **Monitors:** grounded numbers 92/92, grounded cards 118/118, recommends the solver's
+  best 66/66, speaks as "you" 154/155, tool calls without error 121/126 (mostly
+  `review_play` with both trick and card, which the coach then fixes).
+- **Scorer fixes found by this run** (applied with `--rescore`, no new model calls):
+  grounding now counts tool results from earlier turns (the coach quotes advice it
+  already has); decimal percentages ("96.7%") are read as percentages;
+  `recommends_best` prefers the option the reply puts in bold; rank-order lists
+  ("AD, KD, QD, TD, 9D") are not card claims; the ported `reviews-a-past-lead`
+  expectation now accepts a `review_play` call with both trick and card, as the old
+  test did.
+
 ## Coach versions
 
-Kept in the configs' changelog entries once Phase 1 lands. The first version will be
-`1.0.0`: the coach as released in 0.5.0 (12 tools, `review_play`, the strong-dealer
-line).
+Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`). `1.0.0`
+is the coach as released in 0.5.0 (12 tools, `review_play`, the strong-dealer line).

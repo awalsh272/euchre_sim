@@ -16,6 +16,9 @@ Examples::
     uv run python scripts/coach_eval.py --compare RUN_A RUN_B
     uv run python scripts/coach_eval.py --compare RUN
 
+    # score a saved run again after a scorer or expectation fix (no model calls)
+    uv run python scripts/coach_eval.py --rescore RUN
+
     # list coach versions
     uv run python scripts/coach_eval.py --versions
 
@@ -31,7 +34,14 @@ import sys
 from pathlib import Path
 
 from cardsim.assistant.coaches import CoachConfig, list_versions, tools_fingerprint
-from cardsim.assistant.evals import DEFAULT_CASES, CoachRun, compare, load_cases, run_suite
+from cardsim.assistant.evals import (
+    DEFAULT_CASES,
+    CoachRun,
+    compare,
+    load_cases,
+    rescore,
+    run_suite,
+)
 
 
 def _pct(x: float | None) -> str:
@@ -73,7 +83,10 @@ def print_compare(a_label: str, a: dict, b_label: str, b: dict) -> int:
 
 
 def _load(folder: str) -> dict:
-    return json.loads((Path(folder) / "summary.json").read_text())
+    """Read a run's summary, the rescored one if there is one."""
+    f = Path(folder)
+    best = f / "summary.rescored.json"
+    return json.loads((best if best.exists() else f / "summary.json").read_text())
 
 
 def main() -> None:
@@ -90,6 +103,7 @@ def main() -> None:
     ap.add_argument("--out", default="results/coach_evals")
     ap.add_argument("--compare", nargs="+", metavar="RUN", help="compare saved runs")
     ap.add_argument("--versions", action="store_true", help="list coach versions")
+    ap.add_argument("--rescore", metavar="RUN", help="score a saved run again (no model calls)")
     a = ap.parse_args()
 
     if a.versions:
@@ -98,6 +112,14 @@ def main() -> None:
             c = CoachConfig.load(v)
             ok = "" if c.tools_fingerprint == tools else "  (tools changed: cannot run)"
             print(f"{v:8s} {c.model} / {c.effort}  {c.changelog}{ok}")
+        return
+
+    if a.rescore:
+        summary = rescore(a.rescore, a.cases)
+        print_summary(summary)
+        if summary["skipped"]:
+            print(f"\nskipped (case gone or changed): {summary['skipped']}")
+        print(f"\nwritten to {Path(a.rescore) / 'summary.rescored.json'}")
         return
 
     if a.compare:

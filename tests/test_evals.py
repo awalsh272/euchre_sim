@@ -12,6 +12,7 @@ from cardsim.assistant.evals import (
     CoachRun,
     compare,
     load_cases,
+    rescore,
     run_case,
     run_suite,
     wilson,
@@ -106,6 +107,23 @@ def test_suite_summary_and_compare(tmp_path):
     assert compare(good, good)["regressions"] == []
     with pytest.raises(ValueError, match="same coach twice"):
         run_suite([_setup_case()], [CoachRun(coach), CoachRun(coach)], out_dir=tmp_path)
+
+
+def test_rescore_reads_a_saved_run(tmp_path, monkeypatch):
+    coach = CoachConfig.load()
+    script = [[("start_hand", SETUP_ARGS)], "Done.", [("get_advice", {})], "Call diamonds."]
+    folder, summary = run_suite([_setup_case()], [CoachRun(coach)], repeats=2,
+                                out_dir=tmp_path, samples=10,
+                                make=lambda cr: ScriptedBackend(list(script)))  # fmt: skip
+    cases_file = tmp_path / "cases.toml"
+    cases_file.write_text(
+        '[[case]]\nid = "setup"\n[[case.turn]]\nuser = "x"\n'
+        '[[case.turn]]\nuser = "y"\n[case.turn.expect]\ntools = ["record_bid"]\n'
+    )
+    again = rescore(folder, cases_file)
+    assert summary["coaches"]["1.0.0"]["case_runs"]["rate"] == 1
+    assert again["coaches"]["1.0.0"]["case_runs"]["rate"] == 0  # the new expectation fails
+    assert again["skipped"] == [] and (folder / "summary.rescored.json").exists()
 
 
 def test_wilson():

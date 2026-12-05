@@ -22,7 +22,7 @@ rates are tracked but whose text matching is heuristic.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
@@ -60,7 +60,8 @@ AS_PLAYER = re.compile(
 """re.Pattern: the coach speaking as if it were the player ("I lead", "my hand")."""
 
 _MINUS = "\u2212"  # the typographic minus sign
-_NUMBER = re.compile(rf"(?<![\w.])([+\-{_MINUS}]?\d+\.\d+|[+\-{_MINUS}]?\d+(?:\.\d+)?\s?%)")
+# Percentages first, so "96.7%" is read as a percentage, not the decimal 96.7.
+_NUMBER = re.compile(rf"(?<![\w.])([+\-{_MINUS}]?\d+(?:\.\d+)?\s?%|[+\-{_MINUS}]?\d+\.\d+)")
 
 
 # ------------------------------------------------------------------ records
@@ -243,13 +244,14 @@ def visible_cards(table: dict[str, Any] | None) -> set[str]:
 
 
 # ------------------------------------------------------------------ reference-free
-def grounded_numbers(turn: Turn) -> Score:
+def grounded_numbers(turn: Turn, history: Sequence[Turn] = ()) -> Score:
     """Check every decimal and percentage in the reply comes from a tool result.
 
     A number matches a tool value after rounding to the digits it was written with
     (sign ignored, so "gives up 0.31" matches an ev_lost of -0.31 too); a percentage
     also matches a probability times 100; differences between two ``ev`` values are
-    allowed. Numbers the player wrote are ignored.
+    allowed. Tool results of earlier turns (``history``) count too: the coach may quote
+    advice it already has. Numbers the player wrote are ignored.
     """
     nums = numbers_in_text(turn.reply)
     said = {n for n, _, _ in numbers_in_text(turn.player_text)}
@@ -257,7 +259,7 @@ def grounded_numbers(turn: Turn) -> Score:
     if not nums:
         return Score("grounded_numbers", None, "no numbers", gate=False)
     vals, evs = [], []
-    for c in turn.calls:
+    for c in _all_calls(turn, history):
         for k, v in _walk(c.result):
             if isinstance(v, int | float) and not isinstance(v, bool):
                 vals.append(float(v))
@@ -275,6 +277,10 @@ def grounded_numbers(turn: Turn) -> Score:
     frac = 1 - len(bad) / len(nums)
     return Score("grounded_numbers", not bad, f"not in tool results: {bad}" if bad else "",
                  frac, gate=False)  # fmt: skip
+
+
+def _all_calls(turn: Turn, history: Sequence[Turn]) -> list[ToolRecord]:
+    return [c for t in history for c in t.calls] + turn.calls
 
 
 _LIST_GAP = re.compile(r"^[\s,;>]*(\([^)]*\))?[\s,;>]*(and|then)?\s*$", re.I)
@@ -301,11 +307,12 @@ def rank_order_lists(text: str) -> set[str]:
     return out
 
 
-def grounded_cards(turn: Turn) -> Score:
+def grounded_cards(turn: Turn, history: Sequence[Turn] = ()) -> Score:
     """Check each card the reply names is visible, in a tool result or the player's.
 
     Jacks are exempt (bower explanations name both jacks of a colour), and so are
-    rank-order lists (see :func:`rank_order_lists`).
+    rank-order lists (see :func:`rank_order_lists`). Tool results of earlier turns
+    (``history``) count as known.
     """
     named = {c for c in cards_in_text(turn.reply) if c[0] != "J"}
     named -= rank_order_lists(turn.reply)
@@ -313,7 +320,7 @@ def grounded_cards(turn: Turn) -> Score:
         return Score("grounded_cards", None, "no cards", gate=False)
     known = visible_cards(turn.table_before) | visible_cards(turn.table_after)
     known |= cards_in_text(turn.player_text)
-    for c in turn.calls:
+    for c in _all_calls(turn, history):
         for _, v in _walk(c.result):
             if isinstance(v, str):
                 known |= cards_in_text(v.replace("/", " "))
@@ -378,15 +385,20 @@ def answered(turn: Turn) -> Score:
 def recommends_best(turn: Turn) -> Score:
     """Check the first option the reply mentions is ``get_advice``'s best.
 
-    With ``close_call`` the runner-up is accepted too. Heuristic (it reads the reply's
-    words), so a monitor.
+    Options in **bold** come first when the reply bolds any (the coach bolds its
+    pick; a card it only mentions, such as one just recorded, may come earlier). With
+    ``close_call`` the runner-up is accepted too. Heuristic (it reads the reply's words),
+    so a monitor.
     """
     advice = [c.result for c in turn.called("get_advice") if not c.error]
     if not advice:
         return Score("recommends_best", None, "no advice this turn", gate=False)
     a = advice[-1]
     options = list(a.get("options", {}))
-    pos = {o: p for o in options if (p := _first_mention(turn.reply, o)) is not None}
+    bold = " ".join(re.findall(r"\*\*(.+?)\*\*", turn.reply))
+    pos = {o: p for o in options if (p := _first_mention(bold, o)) is not None}
+    if not pos:
+        pos = {o: p for o in options if (p := _first_mention(turn.reply, o)) is not None}
     if not pos:
         return Score("recommends_best", None, "no option mentioned", gate=False)
     first = min(pos, key=pos.get)
@@ -410,9 +422,25 @@ REFERENCE_FREE = (
 )
 
 
-def score_turn(turn: Turn) -> list[Score]:
-    """Run every reference-free scorer on a turn."""
-    return [f(turn) for f in REFERENCE_FREE]
+_USES_HISTORY = (grounded_numbers, grounded_cards)
+
+
+def score_turn(turn: Turn, history: Sequence[Turn] = ()) -> list[Score]:
+    """Run every reference-free scorer on a turn.
+
+    Parameters
+    ----------
+    turn : Turn
+        The turn.
+    history : sequence of Turn
+        The conversation's earlier turns (their tool results count as known).
+
+    Returns
+    -------
+    list of Score
+        One per scorer in :data:`REFERENCE_FREE`.
+    """
+    return [f(turn, history) if f in _USES_HISTORY else f(turn) for f in REFERENCE_FREE]
 
 
 # ------------------------------------------------------------------ reference-based

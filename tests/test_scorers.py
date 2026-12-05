@@ -54,6 +54,7 @@ def test_text_helpers():
         (-0.10, 2, False),
         (95.0, 0, True),
     ]
+    assert numbers_in_text("p_make 96.7%, or 71.67 %") == [(96.7, 1, True), (71.67, 2, True)]
     assert {"JH", "KH", "AS", "JC"} <= visible_cards(_table())
     assert "QH" not in visible_cards(_table())
 
@@ -86,6 +87,24 @@ def test_rank_order_lists_are_not_card_claims():
     assert s["grounded_cards"].reason == "unseen cards named: ['QH']"
     s = _by_name(score_turn(_turn("The opponent holds the QD, and later the 9D.")))
     assert s["grounded_cards"].passed is False
+
+
+def test_earlier_tool_results_ground_a_reply():
+    earlier = _turn("Call diamonds.", [ToolRecord("get_advice", {}, ADVICE)])
+    later = _turn("As before: diamonds at 0.85, 95% to make, over the QH... no, the AH.")
+    alone = _by_name(score_turn(later))
+    assert alone["grounded_numbers"].passed is False
+    s = _by_name(score_turn(later, [earlier]))
+    assert s["grounded_numbers"].passed is True
+
+
+def test_recommends_best_prefers_the_bold_pick():
+    options = {"QC": {"ev": 0.15}, "KC": {"ev": 0.15}, "QS": {"ev": 0.1}}
+    card_advice = {"best": "QC", "ranked": ["QC", "KC", "QS"], "close_call": False,
+                   "options": options}  # fmt: skip
+    reply = "Your QS is recorded. Lead the **queen of clubs** (QC)."
+    s = _by_name(score_turn(_turn(reply, [ToolRecord("get_advice", {}, card_advice)])))
+    assert s["recommends_best"].passed is True
 
 
 def test_close_call_accepts_the_runner_up():

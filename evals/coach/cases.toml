@@ -117,6 +117,7 @@ tool_args_all = [
     { tool = "review_play", absent = ["trick", "card"] },
     { tool = "review_play", trick = 2, absent = ["card"] },
     { tool = "review_play", card = "KC", absent = ["trick"] },
+    { tool = "review_play", trick = 2, card = "KC" },  # both: an error the coach fixes
 ]
 events_unchanged = true
 speaks_as_you = true
