@@ -137,5 +137,7 @@ Euchre variants (3- and 4-handed) should reuse `games/euchre/rules.py`.
 - Merge only through a PR whose CI `check` job (`.github/workflows/ci.yml`: ruff check,
   ruff format --check, pytest) has passed; a ruleset blocks direct pushes to `develop`
   and `main`. Never bypass it (`gh pr merge --admin` is denied); only the owner may.
+- Fill in `.github/pull_request_template.md` for every PR; delete checklist lines that
+  do not apply rather than ticking them.
 - Study outputs go to `results/` (gitignored). Bump `SCHEMA_VERSION` in
   `analysis/study.py` and update `docs/results_schema.md` when the records layout changes.

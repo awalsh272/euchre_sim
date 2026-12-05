@@ -15,6 +15,8 @@ that changes it. For commands, the architecture map and conventions see
   ruff format --check, pytest). Only the owner may bypass it, as repo admin, from the PR
   page. Claude must never bypass it: `.claude/settings.json` denies `gh pr merge --admin`
   and API edits to rulesets. "Merge `main` back into `develop`" after a release is a PR too.
+- PR bodies follow `.github/pull_request_template.md`: what and why, how it was checked
+  beyond CI, notes, and a checklist of repo gotchas (delete lines that don't apply).
 - pre-commit runs ruff on each commit (`uv run pre-commit install` once per clone).
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
