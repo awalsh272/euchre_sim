@@ -8,9 +8,12 @@ A guide for AI agents (and people) working on or querying `cardsim`. Start with
 ```bash
 uv sync                       # install (Python >= 3.12)
 uv sync --extra agent         # + anthropic/openai SDKs for the LLM assistant
+uv sync --extra trace         # + langfuse SDK: coach traces, registry, eval upload
 uv run pytest                 # tests (live-model tests are skipped)
 uv run pytest -m live         # coach against a real model: every eval case once (needs --extra agent + credentials)
 uv run python scripts/coach_eval.py --repeats 5   # coach eval: pass rates per scorer, compare versions (costs money)
+uv run python scripts/coach_eval.py --upload-run RUN   # record a saved eval run in Langfuse (dataset + experiment)
+uv run python scripts/coach_registry.py status    # coach versions in Langfuse; push / promote VERSION / rollback
 uv run ruff check .           # lint
 uv run ruff format .          # format
 uv run pre-commit install     # once per clone: ruff on every commit
@@ -47,10 +50,13 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/analysis/query.py` | `list_runs`, `load_run`, `load_pooled` (`"a+b"`), `load_manifest`, `apply_filters`, `call_success_rate`, `hand_state`, `best_call_for`. |
 | `src/cardsim/assistant/tools.py` | `TableSession` (tracked hand + settings) and the LLM tools: `show_table`, `get_advice`, `review_bid` and `review_play` (re-analyze the player's own bid, or a card they played, as the hand stood then; bid advice adds a `strong_dealer` view when passing is in contention), `start_hand`, `record_bid`, `record_play`, `reveal_card`, `undo`, `current_hand_features`, `lookup_study_stats`, `explain_rules`. `tool_specs(read_only)` gives provider-neutral JSON schemas; `run_tool` returns `{"error": ...}` instead of raising. |
 | `src/cardsim/assistant/backends.py` | `AnthropicBackend` (default `claude-haiku-5-5`, effort low), `OpenAICompatBackend` (Ollama/OpenRouter/any compatible URL), `ScriptedBackend` (tests); `make_backend(kind, effort=...)` (`EFFORTS`). SDKs are optional and imported lazily. |
-| `src/cardsim/assistant/agent.py` | `Assistant(session, backend, coach=...).ask(text)`: the tool-use loop; records `last_stop` and `last_model_calls`. |
+| `src/cardsim/assistant/agent.py` | `Assistant(session, backend, coach=..., tracer=...).ask(text)`: the tool-use loop; records `last_stop`, `last_model_calls` and `last_trace_id`; `trace_context` carries the player, conversation, hand and Langfuse prompt link to the tracer. |
 | `src/cardsim/assistant/coaches.py` | Coach versions: `CoachConfig` (prompt, read-only addendum, model, effort, `max_steps`, `tools_fingerprint`) loaded by version from `coach_configs/<version>.toml`; `DEFAULT_COACH_VERSION`; `fingerprint()` of a config as run; `check_locks()` against `coach_configs/lock.json`. New versions: `scripts/new_coach_version.py`. |
 | `src/cardsim/assistant/scorers.py` | `Turn` (one question: tool calls, reply, table before/after) and scorers: reference-free `score_turn` (gates: answered, read-only, records only named cards; monitors: grounded numbers and cards, speaks as "you", recommends the solver's best) and `check_expect` (a case's `expect.*`). No model calls. |
-| `src/cardsim/assistant/evals.py` | Offline evals: `load_cases` (`evals/coach/cases.toml`, preludes, `{text}`), `run_case`, `run_suite` (repeats, threads, `results/coach_evals/<time>-<coaches>/turns.jsonl` + `summary.json` with Wilson intervals), `compare` (regressions beyond 2 SE). CLI `scripts/coach_eval.py`. |
+| `src/cardsim/assistant/tracing.py` | `Tracer` (`start(assistant, message)` returns a `QuestionTrace`; the `Assistant` reports each model and tool call to it): `NullTracer` (default), `JsonlTracer` (one record per question in a daily `YYYY-MM-DD.jsonl`, 90-day retention), `LangfuseTracer` (trace, generation per model call, tool span per tool call; tags, session, prompt link), `CombinedTracer`; `make_tracer(kind)` for `--trace off\|jsonl\|langfuse\|both`; `hash_player`, `load_salt`, `langfuse_client`. Sink errors are logged and dropped. |
+| `src/cardsim/assistant/registry.py` | Langfuse prompt `coach` as the registry: `push` (each config as a prompt version, the rest of the config as its JSON config), `promote` (moves `production` only when `find_comparison` + `evals.compare` show no regression; old one gets `previous`), `rollback`; `CoachSource.current()` picks a new conversation's coach: a fixed version or the `production` label, always the bundled config, falling back to the default (logged) when Langfuse is down, the version is not bundled or the tools differ. CLI `scripts/coach_registry.py`. |
+| `src/cardsim/assistant/langfuse_evals.py` | `upload_cases` (cases → dataset `coach-cases`, archived when removed), `upload_run` (a saved run → one experiment per coach, replayed as traces with no model calls; today's scorers as scores). |
+| `src/cardsim/assistant/evals.py` | Offline evals: `load_cases` (`evals/coach/cases.toml`, preludes, `{text}`), `run_case`, `run_suite` (repeats, threads, `results/coach_evals/<time>-<coaches>/turns.jsonl` + `summary.json` with Wilson intervals), `saved_runs` / `rescore` (score a saved run again), `compare` (regressions beyond 2 SE). CLI `scripts/coach_eval.py`. |
 | `src/cardsim/web/server.py` | `WebGame` (true deal + the human's `TableTracker`, bot moves (`BOTS`: `pimc` = `PIMCAgent`, `heuristic`; `set_bot`, `/api/bot`), match score, log, `hint`, `chat` with a read-only coach, practice deals via `new_hand(setup=...)` that pause the match hand, `undo(to)` back to any of the human's decisions this hand from per-move snapshots in `history`) and `make_server`/`serve`: stdlib HTTP. Pages `/` (play) and `/setup` (deal setup) share `web/static/index.html` (vanilla JS, client-side routing, no build step); `/dashboard` is `render_html` with the shared `NAV` bar, rebuilt when a manifest changes and cached in `<results-dir>/.dashboard-cache/` so restarts serve it at once (hosted, `--results-dir /data/results` on the Fly volume). JSON API `/api/state`, `/api/new` (`reset` or `setup`), `/api/act`, `/api/undo` (`to`), `/api/hint`, `/api/chat`; `/join/<token>`, `/healthz`. `make_server` takes one `WebGame` (local, open) or a `SessionStore`, plus an optional `HostConfig`. |
 | `src/cardsim/web/hosting.py` | What `play-web --public` adds: `Invites` (name → token; `/join/<token>` sets a cookie HMAC-signed with that token, so changing a token revokes it), `SessionStore` (one `WebGame` per `cardsim_sid` cookie, LRU cap + idle expiry), `HostConfig` (body size, hint-sample cap, a semaphore on concurrent hints/bot moves, error detail, `coach`), `CoachGuard` (daily dollar budget, per-friend daily and per-minute limits, length cap, off switch; persisted to a JSON file in the state dir). Coach cost comes from `Usage` counted by each backend and `PRICES` in `assistant/backends.py`; `trim_history` bounds the resent conversation. Deployment: `Dockerfile`, `deploy/entrypoint.sh`, `fly.toml`, [docs/deploy.md](docs/deploy.md). |
 | `src/cardsim/cli.py` | The `cardsim` command. |
@@ -122,6 +128,16 @@ the README's Methodology section, or the `notes` field in results and manifests)
   Changing a tool spec changes the tools fingerprint, so the default version's test
   fails until a new major version is made for the new tools.
   Run it after any change to the system prompt, tool descriptions or tool results.
+- **Which coach runs where:** `cardsim assistant` runs `--coach` (default the bundled
+  default version); `play-web` defaults to `--coach auto`, which follows the Langfuse
+  `production` label when the `LANGFUSE_*` keys are set. The label only chooses among
+  bundled configs: the fetched prompt text is never run, so a version reaches the app
+  only by a release. Model and effort come from the version unless `--model`/`--effort`
+  override them. A web conversation keeps its version for the life of its game.
+- **Tracing never breaks the coach:** every tracer call is guarded (`QuestionTrace`),
+  and unit tests use `tests/fake_langfuse.py`, never the network. Traces hold a salted
+  hash of the player name (`trace_salt` in the state dir, or `CARDSIM_TRACE_SALT`),
+  never the name, token, cookies or IP. `--trace` is `off` by default everywhere.
 
 ## How to add a new game
 

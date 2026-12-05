@@ -14,9 +14,10 @@ the hosted app. This page plans three things:
 - **Online monitoring:** every question on the hosted app is traced and scored, with
   player feedback, so drift and new slips show up without anyone reporting them.
 
-> **Status (2026-12-05):** PR 1 is built: phase 1's coach configs (the Langfuse
-> registry is PR 2), phase 2's scorers (without the LLM judge) and phase 3's cases and
-> runner (without `--upload`). Baseline: [below](#baseline-coach-100-2026-12-05).
+> **Status (2026-12-05):** PR 1 is built: phase 1's coach configs, phase 2's scorers
+> (without the LLM judge) and phase 3's cases and runner. Baseline:
+> [below](#baseline-coach-100-2026-12-05). PR 2 is built: the Langfuse registry,
+> phase 3's `--upload` and phase 4's tracing ([as built](#pr-2-as-built-2026-12-05)).
 
 Agreed with the owner (2026-12-05):
 
@@ -298,6 +299,50 @@ fixes below; fingerprint `be45d941fbb3`).
   ("AD, KD, QD, TD, 9D") are not card claims; the ported `reviews-a-past-lead`
   expectation now accepts a `review_play` call with both trick and card, as the old
   test did.
+
+## PR 2 as built (2026-12-05)
+
+- **Tracing** (`cardsim.assistant.tracing`): the `Assistant` calls
+  `tracer.start(self, message)` and reports each model call and tool call to the
+  returned `QuestionTrace`, which builds the record and feeds the sinks. Every sink
+  call is guarded: an error is logged, the sink is dropped for that question, the
+  coach answers anyway. A question gets one random 32-hex id, used as the JSONL
+  record's `id` and as the Langfuse trace id, so the two can be joined (and PR 3's
+  feedback can score the trace). JSONL records also hold `table_before`, so a turn can
+  be replayed. Langfuse: a root `agent` observation per question, a `generation` per
+  model call (tokens, cost from `PRICES`, latency, stop), a `tool` observation per tool
+  call; `propagate_attributes` sets the user (hashed player), session (hashed player +
+  game id), tags `coach_version:…`, `fingerprint:…`, `model:…`, `effort:…`,
+  `read_only`/`recording`, and the prompt link. `--trace` is **off by default** on both
+  commands until PR 3's notice tells friends.
+- **Registry** (`cardsim.assistant.registry`, `scripts/coach_registry.py`): `push`
+  makes each config not yet there a version of the text prompt `coach` (text = the
+  system prompt with its `{extra}` slot; JSON config = every other field of the
+  config, so later fields such as `bid_guard` go along, plus the git commit); the
+  first push labels the bundled default `production`. `promote VERSION` needs a saved
+  run (newest under `results/coach_evals/`, or `--run`) holding the production version
+  and VERSION each at its own model and effort, and refuses on any regression from
+  `evals.compare`; the old version gets the label `previous`, which `rollback` restores
+  (or `rollback --to VERSION`). Labels can also be moved by hand in the UI.
+- **Following the label** (`CoachSource`): `play-web --coach auto` (the default)
+  fetches `production` at startup and for each new game, through the SDK cache
+  (5 minutes, refreshed in the background). It runs the **bundled** config of the
+  labelled version, never the fetched text (a text mismatch is logged), and falls back
+  to `DEFAULT_COACH_VERSION`, logging why, when Langfuse is unreachable (then no new
+  fetch for 5 minutes), the version is not bundled, or its tools fingerprint differs.
+  A game's coach keeps its version; its model and effort come from the version unless
+  `--model`/`--effort` override them. `cardsim assistant` takes `--coach` too
+  (default: the bundled default).
+- **Upload** (`cardsim.assistant.langfuse_evals`): `scripts/coach_eval.py --upload`
+  (after a run) or `--upload-run RUN` (a saved one) syncs the case file to the dataset
+  `coach-cases` (item id `coach-cases-<case>`, removed cases archived) and records one
+  experiment per coach, named `<version> <model>/<effort>`, through
+  `client.run_experiment`. Its task replays each saved conversation as spans (no model
+  calls, so an upload is free) and its evaluators report today's scorers
+  (`evals.saved_runs`): `case_passed`, each scorer's share of turns passed,
+  `cost_usd`, `latency_s`, and a run-level `case_pass_rate`.
+- **Tests** use `tests/fake_langfuse.py`, never the network.
+- **Smoke test against Langfuse Cloud:** SMOKE_PLACEHOLDER
 
 ## Coach versions
 

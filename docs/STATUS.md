@@ -198,8 +198,9 @@ In order of expected payoff. Details are in the sections below.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
-6. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1 done
-   (configs, scorers, cases, runner, baseline); PR 2 (Langfuse) and PR 3 left. Not
+6. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1
+   (configs, scorers, cases, runner, baseline) and PR 2 (tracing, Langfuse registry,
+   eval upload) done; PR 3 left. Not
    ranked against the others by the owner yet.
 
 ### Card play
@@ -273,10 +274,22 @@ for the whole run.** The failures are real slips: recording the bid it just
 recommended (about 13% of setup turns) and once skipping `review_play` in the web
 coach. Details in the plan's "Baseline" section.
 
-Left: PR 2 (JSONL and Langfuse tracing, `coach_registry.py` push/promote/rollback, the
-hosted app following the `production` label, `--upload`; the owner creates the
-Langfuse project and keys), PR 3 (online scores, feedback buttons, logging notice,
-weekly judge review with its calibration, trace-to-case). Grow the cases toward 25.
+Done on `feature/coach-evals-pr2` (PR 2): `assistant/tracing.py` (`NullTracer`,
+`JsonlTracer` with 90-day daily files, `LangfuseTracer` on the Langfuse SDK 5.3 /
+OpenTelemetry, one shared trace id; `--trace off|jsonl|langfuse|both` on `assistant`
+and `play-web`, off by default), `assistant/registry.py` + `scripts/coach_registry.py`
+(`push`, `status`, `promote` gated on a saved eval comparison, `rollback` via a
+`previous` label), the web app following the `production` label (`--coach auto`,
+bundled config only, logged fallback to the default), and `scripts/coach_eval.py
+--upload` / `--upload-run` (dataset `coach-cases`, one experiment per coach replayed
+from the saved run, no new model calls). The `langfuse` package is the `trace` extra,
+installed in the Docker image. Details in the plan's "PR 2 as built".
+
+Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
+its calibration, trace-to-case); then turn tracing on in the `Dockerfile` `CMD`
+(`--trace both`) once the panel tells friends questions are logged. For the hosted app
+the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
+`LANGFUSE_HOST` (optionally `CARDSIM_TRACE_SALT`). Grow the cases toward 25.
 A tool spec change now needs a new major coach version (a test fails until there is
 one). Open for the owner: Langfuse region, the online judge model, a feedback comment
 box.

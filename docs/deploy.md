@@ -22,7 +22,10 @@ app").
   included, so never deploy from a checkout with local edits. Nothing deploys on its
   own: CI only runs the checks on PRs; no GitHub Action deploys.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY`, optionally
-  `COACH_ENABLED`. Never in the repo, the image or a chat. The owner sets them.
+  `COACH_ENABLED`, and for the coach registry and traces `LANGFUSE_PUBLIC_KEY`,
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` (plus `CARDSIM_TRACE_SALT` if the salt
+  should not live in `/data/trace_salt`). Never in the repo, the image or a chat. The
+  owner sets them.
 - **Invites live on the volume**, in `/data/access/invites.txt`, and are edited on the
   machine with `cardsim invite` over `fly ssh console` (see "Day to day"). The server
   re-reads the file when it changes: a new link works as soon as it is printed and a
@@ -132,6 +135,17 @@ Dashboard page says there are no runs.
   see the image's settings, give them in full: `/app/.venv/bin/cardsim invite alice
   --file /data/access/invites.txt --url https://cardsim-euchre.fly.dev`.
 - **Turn the coach off:** `fly secrets set COACH_ENABLED=false` (back on with `true`).
+- **Change or roll back the coach version** (with the `LANGFUSE_*` secrets set): move
+  the Langfuse `production` label, from a laptop with the same keys:
+  `uv run python scripts/coach_registry.py promote VERSION` (refused without a saved
+  eval run showing no regression) or `... rollback`, or by hand in the Langfuse UI. The
+  app picks it up within 5 minutes for new conversations, no redeploy. Only versions
+  bundled in the deployed release can run; anything else falls back to the default,
+  and `fly logs` says why ("coach: using the bundled ...").
+- **Coach traces:** add `--trace both` (or `jsonl`) to the `CMD` to keep one record per
+  question in `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and send it to Langfuse.
+  Off until the coach panel tells friends that questions are logged (coach eval plan,
+  PR 3). Copy the files with `fly ssh sftp get` (read-only).
 - **Change limits:** edit the `CMD` in the `Dockerfile`, adding `play-web` options such
   as `--coach-daily-budget`, `--coach-per-friend` or `--max-hint-samples`, then release
   and deploy. Defaults: $0.30 a day for the coach across everyone, 30 questions per
