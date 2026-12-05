@@ -7,7 +7,14 @@ import pytest
 from cardsim.assistant import ScriptedBackend
 from cardsim.assistant.backends import Usage, trim_history
 from cardsim.games.euchre.two_handed import Phase
-from cardsim.web.hosting import CoachGuard, HostConfig, Invites, SessionStore, new_token
+from cardsim.web.hosting import (
+    CoachGuard,
+    HostConfig,
+    InviteFile,
+    Invites,
+    SessionStore,
+    new_token,
+)
 from cardsim.web.server import WebGame, make_server, warm_up
 
 ALICE, BOB = new_token(), new_token()
@@ -51,6 +58,81 @@ def test_invites_load(tmp_path, monkeypatch):
     f.write_text("# nobody yet\n")
     with pytest.raises(ValueError):
         Invites.load(str(f))
+
+
+def test_invite_file_add_revoke_and_reload(tmp_path):
+    path = tmp_path / "access" / "invites.txt"
+    server_view = InviteFile(path)  # what the running server holds
+    assert server_view.tokens == {} and server_view.check_token(ALICE) is None
+    editor = InviteFile(path)  # what `cardsim invite` uses
+    token, new = editor.add("alice")
+    assert new and editor.add("alice") == (token, False)
+    # The server sees the change without being restarted...
+    assert server_view.check_token(token) == "alice"
+    cookie = server_view.cookie_for("alice")
+    assert server_view.check_cookie(cookie) == "alice"
+    editor.add("bob")
+    assert editor.names() == ["alice", "bob"]
+    assert path.stat().st_mode & 0o077 == 0  # not root here: private to its owner
+    # ...and revoking ends both the link and the sign-in at once.
+    assert editor.revoke("alice") and not editor.revoke("alice")
+    assert server_view.check_token(token) is None and server_view.check_cookie(cookie) is None
+    assert server_view.names() == ["bob"]
+
+
+def test_invite_file_keeps_last_good_list_on_a_bad_edit(tmp_path):
+    path = tmp_path / "invites.txt"
+    path.write_text(f"alice={ALICE}\n")
+    inv = InviteFile(path)
+    assert inv.check_token(ALICE) == "alice"
+    path.write_text("alice=short\n")
+    assert inv.check_token(ALICE) == "alice"
+    with pytest.raises(ValueError):
+        InviteFile(path).add("bob")
+    with pytest.raises(ValueError):
+        InviteFile(tmp_path / "other.txt").add("not ok!")
+
+
+def test_cli_invite_with_a_file(tmp_path, monkeypatch, capsys):
+    from cardsim.cli import main
+
+    f = str(tmp_path / "invites.txt")
+    monkeypatch.setenv("CARDSIM_URL", "https://example.test/")
+    main(["invite", "alice", "--file", f])
+    out = capsys.readouterr().out
+    assert "invited alice" in out and "https://example.test/join/" in out
+    token = out.strip().rsplit("/", 1)[1]
+    assert InviteFile(f).check_token(token) == "alice"
+    main(["invite", "--list", "--file", f])
+    assert capsys.readouterr().out.split() == ["alice"]
+    main(["invite", "--revoke", "alice", "--file", f])
+    assert "revoked alice" in capsys.readouterr().out
+    main(["invite", "--list", "--file", f])
+    assert "nobody" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["invite", "--list"])  # no file: nothing to list
+    main(["invite", "bob", "--url", "https://x.test"])  # no file: print only
+    out = capsys.readouterr().out
+    assert out.startswith("bob=") and "https://x.test/join/" in out
+
+
+def test_gate_follows_the_invite_file(tmp_path):
+    path = tmp_path / "invites.txt"
+    store = SessionStore(lambda: WebGame(seed=1, samples=10))
+    srv = make_server(store, port=0, hosting=HostConfig(invites=InviteFile(path)))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    port = srv.server_address[1]
+    try:
+        token, _ = InviteFile(path).add("alice")
+        conn = http.client.HTTPConnection("127.0.0.1", port)
+        conn.request("GET", f"/join/{token}")
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 303 and "cardsim_auth" in (resp.getheader("Set-Cookie") or "")
+        conn.close()
+    finally:
+        srv.shutdown()
+        srv.server_close()
 
 
 # ----------------------------------------------------------------- sessions

@@ -1,8 +1,10 @@
 # The euchre web app for friends: `cardsim play-web --public` (see README, "Sharing it
 # with friends"). Secrets come from the host at run time, never from the image:
 #   ANTHROPIC_API_KEY  key of a workspace with a monthly spend limit
-#   CARDSIM_INVITES    name=token,name=token (make entries with `cardsim invite NAME`)
 #   COACH_ENABLED      optional; "false" turns the coach off
+# Invites are not a secret: they live in /data/access/invites.txt on the volume, edited
+# on the machine with `cardsim invite NAME` (via `fly ssh console`), and the server
+# re-reads the file when it changes.
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 
 ENV UV_COMPILE_BYTECODE=1 \
@@ -26,6 +28,7 @@ COPY deploy/entrypoint.sh /usr/local/bin/entrypoint.sh
 
 ENV PATH="/app/.venv/bin:$PATH" \
     CARDSIM_STATE_DIR=/data \
+    CARDSIM_INVITES_FILE=/data/access/invites.txt \
     NUMBA_CACHE_DIR=/tmp/numba-cache
 
 EXPOSE 8080
