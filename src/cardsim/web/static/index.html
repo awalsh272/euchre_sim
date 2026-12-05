@@ -44,8 +44,14 @@
   .card.best { box-shadow: 0 0 0 3px #68d391, 0 1px 3px rgba(0,0,0,.35); }
   .stack { display: flex; flex-direction: column; align-items: center; gap: 3px; }
   .under { font-size: 11px; color: #cfe3d8; height: 14px; }
-  .trick { min-height: 110px; display: flex; align-items: center; justify-content: center; gap: 40px;
-           background: rgba(0,0,0,.12); border-radius: 12px; padding: 10px; }
+  .trick { position: relative; min-height: 110px; display: flex; align-items: center; justify-content: center; gap: 40px;
+           background: rgba(0,0,0,.12); border-radius: 12px; padding: 36px 10px 10px; }
+  .trumpchip { position: absolute; top: 8px; left: 10px; display: flex; align-items: center; gap: 6px;
+               padding: 3px 10px 3px 8px; border-radius: 999px; background: rgba(255,255,255,.1);
+               border: 1px solid rgba(255,255,255,.18); font-size: 12px; color: #cfe3d8; pointer-events: none; }
+  .trumpchip .ts { font-size: 18px; line-height: 1; color: #fff; }
+  .trumpchip .ts.red { color: #ff8a80; }
+  .trumpchip b { color: #fff; font-weight: 650; text-transform: capitalize; }
   .trick .who { font-size: 12px; color: #cfe3d8; text-align: center; margin-top: 4px; }
   .lasttrick { font-size: 12px; color: #cfe3d8; text-align: center; }
   .trick.done { cursor: pointer; }
@@ -291,6 +297,13 @@ function render() {
     });
   } else {
     t.innerHTML = '<span style="color:#cfe3d8">' + (s.phase === "play" ? "lead a card" : "") + "</span>";
+  }
+  if (s.trump) {
+    const code = SUIT_OF[s.trump], chip = document.createElement("div");
+    chip.className = "trumpchip";
+    chip.innerHTML = `<span class="ts${code === "H" || code === "D" ? " red" : ""}">${SUITS[code]}</span>`
+      + `<span><b>${s.trump}</b> trump${caller === "–" ? "" : ` · ${caller === "you" ? "you" : "bot"} called`}</span>`;
+    t.appendChild(chip);
   }
   const lt = s.last_trick;
   $("lasttrick").textContent = lt ? `Last trick: ${lt.cards.map(c => c.who + " " + c.card).join(", ")} → ${lt.winner} won` : "";
