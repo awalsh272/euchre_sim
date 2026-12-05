@@ -18,7 +18,8 @@ def test_tool_specs_are_valid_and_read_only_hides_mutators():
     full = {s["name"] for s in tool_specs()}
     ro = {s["name"] for s in tool_specs(read_only=True)}
     assert {"record_bid", "record_play", "reveal_card", "start_hand", "undo"} <= full - ro
-    assert {"show_table", "get_advice", "review_bid", "lookup_study_stats", "explain_rules"} <= ro
+    assert {"show_table", "get_advice", "review_bid", "review_play", "lookup_study_stats",
+            "explain_rules"} <= ro  # fmt: skip
     for s in tool_specs():
         assert set(s) == {"name", "description", "parameters"}
         assert s["parameters"]["type"] == "object"
@@ -80,6 +81,85 @@ def test_review_bid_judges_the_players_own_bid_as_it_stood():
     run_tool(dealer, "start_hand", {**VIEW, "dealer": 1})
     run_tool(dealer, "record_bid", {"bid": "spades"})
     assert "did not bid" in run_tool(dealer, "review_bid", {})["error"]
+
+
+def test_review_play_judges_a_past_card_as_it_stood():
+    s = TableSession(samples=8)
+    run_tool(s, "start_hand", VIEW)  # player is seat 1, non-dealer, leads
+    run_tool(s, "record_bid", {"bid": "pass"})
+    assert "not played" in run_tool(s, "review_play", {})["error"]
+    run_tool(s, "record_bid", {"bid": "hearts"})
+    run_tool(s, "record_play", {"card": "KH"})  # trick 1, from your stack 0
+    run_tool(s, "record_play", {"card": "9H"})
+    run_tool(s, "reveal_card", {"owner": "you", "stack": 0, "card": "QH"})
+    run_tool(s, "reveal_card", {"owner": "opponent", "stack": 2, "card": "9D"})
+    run_tool(s, "record_play", {"card": "JH"})  # trick 2, you won trick 1
+    run_tool(s, "record_play", {"card": "9D"})
+    before = s.tracker.summary()
+
+    last = run_tool(s, "review_play", {"samples": 8})
+    assert last["decision"] == "play" and (last["trick"], last["your_card"]) == (2, "JH")
+    assert last["you_led"] and not last["forced"] and "JH" in last["options"]
+    assert last["ev_lost"] >= 0 and isinstance(last["close_call"], bool)
+    assert last["your_play_was_best"] == (last["ev_lost"] <= 0)
+    assert last["seen_at_play"]["your_table"][0].startswith("QH")
+    first = run_tool(s, "review_play", {"trick": 1, "samples": 8})
+    assert first["your_card"] == "KH" and first["trick"] == 1
+    assert first["seen_at_play"]["your_table"][0] == "KH/??"  # QH was not visible yet
+    assert first["seen_at_play"]["trick"] == []
+    by_card = run_tool(s, "review_play", {"card": "kh", "samples": 8})
+    assert by_card["trick"] == 1 and by_card["options"] == first["options"]
+    assert "not 5" in run_tool(s, "review_play", {"trick": 5})["error"]
+    assert "not played AS" in run_tool(s, "review_play", {"card": "AS"})["error"]
+    assert "error" in run_tool(s, "review_play", {"trick": 1, "card": "KH"})
+    assert s.tracker.summary() == before  # tracked hand unchanged
+    ro = TableSession(samples=8, read_only=True, tracker=s.tracker)
+    assert run_tool(ro, "review_play", {"trick": 1, "samples": 8})["your_card"] == "KH"
+
+
+def test_bid_advice_adds_a_strong_dealer_view_where_it_helps(monkeypatch):
+    import cardsim.assistant.tools as tools
+
+    calls = []
+    ev = {"heuristic": {"pass": 0.3, "hearts": 0.1}, "omniscient": {"pass": -0.2, "hearts": 0.1}}
+
+    def fake_advise(tracker, *, n_samples, pass_mode):
+        calls.append(pass_mode)
+        opts = {k: {"ev": v, "ev_se": 0.05} for k, v in ev[pass_mode].items()}
+        ranked = sorted(opts, key=lambda k: -opts[k]["ev"])
+        return {"decision": "bid", "best": ranked[0], "ranked": ranked, "options": opts,
+                "margin_in_se": 4.0}  # fmt: skip
+
+    monkeypatch.setattr(tools, "advise", fake_advise)
+    s = TableSession(samples=8)
+    run_tool(s, "start_hand", VIEW)  # non-dealer to bid
+    a = run_tool(s, "get_advice", {})  # passing is best
+    assert calls == ["heuristic", "omniscient"] and a["best"] == "pass"
+    assert a["strong_dealer"]["best"] == "hearts" and a["strong_dealer"]["pass"]["ev"] == -0.2
+    calls.clear()
+    ev["heuristic"] = {"pass": 0.05, "hearts": 0.1}  # pass within 2 SE of the best call
+    assert "strong_dealer" in run_tool(s, "get_advice", {})
+    calls.clear()
+    ev["heuristic"] = {"pass": -0.5, "hearts": 0.1}  # calling clearly ahead
+    assert "strong_dealer" not in run_tool(s, "get_advice", {}) and calls == ["heuristic"]
+    calls.clear()
+    s.pass_mode = "omniscient"  # already the harsh view: nothing to add
+    assert "strong_dealer" not in run_tool(s, "get_advice", {}) and calls == ["omniscient"]
+    s.pass_mode = "heuristic"
+    ev["heuristic"] = {"pass": 0.0, "hearts": 0.1}  # the stuck dealer's pass voids the hand
+    run_tool(s, "record_bid", {"bid": "pass"})
+    calls.clear()
+    assert "strong_dealer" not in run_tool(s, "get_advice", {}) and calls == ["heuristic"]
+
+
+def test_strong_dealer_view_on_a_real_bid():
+    s = TableSession(samples=8)
+    run_tool(s, "start_hand", VIEW)
+    a = run_tool(s, "get_advice", {})
+    best, pass_ = a["options"][a["best"]], a["options"]["pass"]
+    assert ("strong_dealer" in a) == (best["ev"] - pass_["ev"] < 2 * best["ev_se"])
+    if "strong_dealer" in a:
+        assert a["strong_dealer"]["pass"]["ev"] <= a["options"]["pass"]["ev"] + 1e-9
 
 
 def test_lookup_study_stats(tmp_path):
