@@ -6,6 +6,8 @@ right on your own machine. Hosted for friends it needs three more things, all he
 - :class:`Invites`: who may use the app. Each friend gets a link ``/join/<token>``;
   opening it sets a signed cookie, and every other page and API call then needs that
   cookie. Removing or changing a friend's token revokes their link and their cookie.
+  :class:`InviteFile` keeps them in a file the running server re-reads, so invites
+  change without a restart.
 - :class:`SessionStore`: one :class:`~cardsim.web.server.WebGame` per browser, so friends
   do not share a hand, a coach conversation or a lock. Idle games expire and the number
   kept at once is capped, so memory stays bounded.
@@ -39,7 +41,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from cardsim.web.server import WebGame
 
-__all__ = ["CoachGuard", "HostConfig", "Invites", "SessionStore", "new_token"]
+__all__ = ["CoachGuard", "HostConfig", "InviteFile", "Invites", "SessionStore", "new_token"]
 
 log = logging.getLogger("cardsim.web")
 
@@ -172,6 +174,160 @@ class Invites:
         return name if hmac.compare_digest(mac, self._mac(name)) else None
 
 
+class InviteFile:
+    """Invites kept in a file that the running server re-reads whenever it changes.
+
+    The hosted app keeps its invites here (``$CARDSIM_INVITES_FILE``), so adding or
+    revoking a friend takes effect at once, with no restart and no second copy of the
+    list anywhere else. :meth:`add`, :meth:`revoke` and :meth:`names` are what
+    ``cardsim invite`` uses to edit it; the server only reads it. A missing or empty file
+    means nobody is invited yet.
+
+    The file holds ``name=token`` lines (see :meth:`Invites.parse`). Edits replace it
+    atomically under a lock, so the server never reads half a file. Run as root (as
+    ``fly ssh console`` does) an edit leaves the file owned by root and readable, not
+    writable, by the directory's group, which is the app's.
+
+    Parameters
+    ----------
+    path : str or Path
+        The invite file.
+    """
+
+    def __init__(self, path: str | Path) -> None:
+        self.path = Path(path)
+        self._stamp: tuple[int, int, int] | None = None
+        self._invites = Invites({})
+        self._lock = threading.Lock()
+        self.current()
+
+    # ----------------------------------------------------------------- reading
+    def _read_stamp(self) -> tuple[int, int, int] | None:
+        try:
+            st = self.path.stat()
+        except FileNotFoundError:
+            return None
+        return (st.st_mtime_ns, st.st_size, st.st_ino)
+
+    def current(self) -> Invites:
+        """Return the invites as the file now has them.
+
+        A file that cannot be read or parsed keeps the last good list (and logs why),
+        so a bad edit never locks everyone out or lets anyone in.
+
+        Returns
+        -------
+        Invites
+            The current invites.
+        """
+        stamp = self._read_stamp()
+        with self._lock:
+            if stamp != self._stamp:
+                try:
+                    text = self.path.read_text("utf-8") if stamp is not None else ""
+                    self._invites = Invites.parse(text)
+                    log.info("invites: %d (%s)", len(self._invites.tokens), self.path)
+                except (OSError, ValueError) as exc:
+                    log.error("invite file not used, keeping the last good list: %s", exc)
+                self._stamp = stamp
+            return self._invites
+
+    @property
+    def tokens(self) -> dict[str, str]:
+        """Friend name -> token, as the file now has them."""
+        return self.current().tokens
+
+    def check_token(self, token: str) -> str | None:
+        """See :meth:`Invites.check_token`."""
+        return self.current().check_token(token)
+
+    def cookie_for(self, name: str) -> str:
+        """See :meth:`Invites.cookie_for`."""
+        return self.current().cookie_for(name)
+
+    def check_cookie(self, value: str | None) -> str | None:
+        """See :meth:`Invites.check_cookie`."""
+        return self.current().check_cookie(value)
+
+    # ----------------------------------------------------------------- editing
+    def _edit(self, change: Callable[[dict[str, str]], None]) -> dict[str, str]:
+        import fcntl
+
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        with open(self.path.with_name(self.path.name + ".lock"), "a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            text = self.path.read_text("utf-8") if self.path.exists() else ""
+            tokens = dict(Invites.parse(text).tokens)
+            change(tokens)
+            Invites(tokens)  # validate before writing
+            body = "# cardsim invites (name=token): edit with `cardsim invite`\n" + "".join(
+                f"{n}={t}\n" for n, t in tokens.items()
+            )
+            tmp = self.path.with_name(self.path.name + ".tmp")
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                f.write(body)
+            if os.geteuid() == 0:  # root on the host: the app may read, not write
+                os.chown(tmp, 0, self.path.parent.stat().st_gid)
+                os.chmod(tmp, 0o640)
+            os.replace(tmp, self.path)
+        return tokens
+
+    def add(self, name: str) -> tuple[str, bool]:
+        """Invite ``name``, or return their existing token if they are invited already.
+
+        Parameters
+        ----------
+        name : str
+            Who the invite is for (1-40 of ``A-Z a-z 0-9 _ . -``).
+
+        Returns
+        -------
+        token : str
+            Their token.
+        new : bool
+            ``False`` if they were already invited (the token is unchanged).
+
+        Raises
+        ------
+        ValueError
+            If the name is malformed or the file cannot be parsed.
+        """
+        found: dict[str, bool] = {}
+
+        def change(tokens: dict[str, str]) -> None:
+            found["new"] = name not in tokens
+            tokens.setdefault(name, new_token())
+
+        tokens = self._edit(change)
+        return tokens[name], found["new"]
+
+    def revoke(self, name: str) -> bool:
+        """Remove ``name``'s invite; their link and cookie stop working at once.
+
+        Parameters
+        ----------
+        name : str
+            Who to remove.
+
+        Returns
+        -------
+        bool
+            ``False`` if they were not invited.
+        """
+        found: dict[str, bool] = {}
+
+        def change(tokens: dict[str, str]) -> None:
+            found["was"] = tokens.pop(name, None) is not None
+
+        self._edit(change)
+        return found["was"]
+
+    def names(self) -> list[str]:
+        """Return who is invited, in the order they were added."""
+        return list(self.current().tokens)
+
+
 class SessionStore:
     """One game per browser session, created on first use and dropped when idle.
 
@@ -251,7 +407,7 @@ class HostConfig:
 
     Parameters
     ----------
-    invites : Invites, optional
+    invites : Invites or InviteFile, optional
         Who may use the app. ``None`` leaves it open (local use only).
     max_body : int, default 16384
         Largest request body accepted, in bytes.
@@ -267,7 +423,7 @@ class HostConfig:
         Limits on the coach; ``None`` leaves it unlimited (local use).
     """
 
-    invites: Invites | None = None
+    invites: Invites | InviteFile | None = None
     max_body: int = 16384
     max_hint_samples: int = 300
     compute_slots: int = 2
