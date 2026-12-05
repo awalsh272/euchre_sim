@@ -148,6 +148,50 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ## Remaining work
 
+### Priorities (reviewed 2026-12-05)
+
+In order of expected payoff. Details are in the sections below.
+
+1. **Card play** (`feature/play-strategy`, see "Card play"). The pilot puts PIMC's play
+   +0.64 ± 0.02 points per deal ahead of the heuristic's, over ten times the best
+   bidding gain (about +0.05). Keeping even a fifth of that beats all the bidding work.
+2. **Condition PIMC's worlds on the bid** (see "Card play" and "Later phases"). Callers
+   hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
+   count, worlds where the opponent would not have bid as they did can be rejected.
+   Improves both the bot and the coach's advice.
+3. **Coach tools for card play:** `play_guide`, `read_opponent` and a `review_play`
+   like `review_bid` (see "Coach").
+4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
+   then the owner decides (see "Studies").
+5. **More live coach tests:** grow `pytest -m live` beyond its 3 conversations.
+6. **Finish the deployment** (see "Sharing the web app"); only commands are left.
+
+### Card play
+
+Not merged. `feature/play-strategy` holds the plan
+(`docs/play_strategy_plan.md` on that branch, agreed with the owner
+2026-12-04: all four play questions, a ~1 h pilot first; deliverables a findings page,
+player guide, coach tool and rule bot), `cardsim.analysis.play_features`,
+`scripts/play_study.py` and the pilot `play_2k_w100` (2,000 deals, 73,786 logged
+decisions). Pilot reads, not yet findings:
+
+- PIMC's play beats the heuristic's by +0.64 ± 0.02 net points per deal (non-dealer
+  +0.73 ± 0.03, dealer +0.56 ± 0.03; playouts, paired).
+- An opponent who called holds more trump than the uniform odds say (model 42% for
+  "holds trump" where the truth is 69%); as defender the odds are well calibrated.
+
+Left:
+
+- **The branch is stale:** cut from `feature/playout-rules` before 0.3.0, and its
+  STATUS.md edits still read "Released 0.2.0". Rebase it onto `develop` first.
+- Phase 1: fit depth-2–3 rules (lead, follow, trump in or discard, discard source) from
+  the decision log, scored out of fold on agreement and PIMC regret.
+- Phase 2: `RulePlayAgent`, playouts against the heuristic and PIMC with ablation, and
+  A/B playouts for which source (hand, covered or bare stack) to play from.
+- Phase 3: calibrate the opponent-trump odds by bid; feed the correction to PIMC's world
+  sampling (rejection or weighting against `HeuristicAgent`'s count rule at 11).
+- Phase 4: findings page, `docs/play_guide.md`, coach tools, `play-web --bot rules`.
+
 ### Studies
 
 - **Decision for the owner:** whether the fitted linear suit rule replaces `suit_strength`
@@ -167,8 +211,18 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 ### Coach
 
 - **Card-play strategy** (face-up versus hand, trump versus high off-suits, reading the
-  opponent): no study or coach knowledge yet; the coach only answers from the model's own
-  euchre knowledge. Being investigated on its own branch.
+  opponent): no coach knowledge yet; the coach only answers from the model's own euchre
+  knowledge, which is mostly about the four-handed game. Study on `feature/play-strategy`
+  (see "Card play").
+- Card-play tools once the study lands: `play_guide` (the guide's rules that apply to the
+  current position, with their measured gains), `read_opponent` (visible trumps, suits
+  shown out of, chance the opponent's hand holds trump, corrected for their bid).
+- `review_play`: a look back at a card the player played ("should I have led trump?"),
+  like `review_bid` for bids. Today the coach can only analyse the move in front of the
+  player.
+- Grow the live suite (`pytest -m live`, 3 conversations today) to about a dozen scripted
+  questions, including rules traps and unrevealed face-down cards, to catch low-effort
+  slips before friends see them.
 - Let the coach report `pass_mode=omniscient` advice alongside the default.
 - Known model slips at low effort: speaking as the player and rules misstatements. The
   prompt now covers the bower order and plain wording for the analysis bias; watch for
@@ -223,7 +277,9 @@ config, deploy guide, study data on the volume. Left:
 
 - Match-level, score-aware decisions to `target_score`.
 - CFR or ISMCTS to remove strategy fusion and get mixed or bluffing strategies.
-- Opponent modelling from bids (PIMC ignores what a pass or call signals).
+- Opponent modelling from bids (PIMC ignores what a pass or call signals). The card-play
+  pilot measured the size of it (callers hold 0.3–0.5 more trumps than uniform worlds
+  assume); a first step is listed under "Card play", phase 3.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
 - More games: 3- and 4-handed euchre (reuse `rules.py`), other decks via `DeckSpec`.
 
