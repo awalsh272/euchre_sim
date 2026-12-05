@@ -95,7 +95,7 @@ of **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
   `fly.toml` + [docs/deploy.md](deploy.md); the image has not been built yet (no Docker
   on the dev machine). Plain `play-web` is unchanged for local development.
 
-Since 0.3.0 on `develop`:
+Since 0.3.1 on `develop` (not yet released):
 
 - `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
   tested against a brute force) is an expectiminimax solver that keeps both hands known
