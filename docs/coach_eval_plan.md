@@ -249,8 +249,8 @@ behaviour was. Every real slip becomes a case, so the offline set follows the pl
 
 ## Order of work
 
-1. **PR 1, no Langfuse needed:** coach configs (`1.0.0` from today's prompt), scorers (with unit tests on recorded
-   turns), the case set seeded from the live suite, the runner and `--compare`, and
+1. **PR 1, no Langfuse needed:** coach configs (`1.0.0` from today's prompt), scorers
+   (with unit tests on recorded turns), the case set seeded from the live suite, the runner and `--compare`, and
    `pytest -m live` on the runner. Run the baseline: 5 repeats on Haiku at low effort.
 2. **PR 2:** `JsonlTracer` and `LangfuseTracer`, `--trace`, `--upload` of cases and
    experiments, `coach_registry.py` (push, promote, rollback) and the hosted app
