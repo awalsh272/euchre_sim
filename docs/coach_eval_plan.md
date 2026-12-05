@@ -14,7 +14,9 @@ the hosted app. This page plans three things:
 - **Online monitoring:** every question on the hosted app is traced and scored, with
   player feedback, so drift and new slips show up without anyone reporting them.
 
-> **Status (2026-12-05):** plan agreed with the owner; nothing built yet.
+> **Status (2026-12-05):** phases 1 (coach configs; the Langfuse registry is PR 2),
+> 2 (scorers, without the LLM judge) and 3 (cases and runner, without `--upload`)
+> are built on `feature/coach-evals-pr1`; baseline below.
 
 Agreed with the owner (2026-12-05):
 
@@ -75,7 +77,9 @@ live.
   version's `tools_fingerprint` matches the code's tools; a released config is
   unchanged (its hash is kept in a lock file beside the configs), so a change needs a
   new version rather than an edit.
-- The changelog is the configs' entries; `cardsim coach-versions` prints them.
+- The changelog is the configs' entries; `scripts/coach_eval.py --versions` prints
+  them. `scripts/new_coach_version.py NEW --from OLD` starts a version and
+  `--lock NEW` locks it once released.
 
 **Comparing versions.** The eval runner takes `--coach VERSION` more than once and runs
 the versions side by side on the same cases (see Phase 3), with no checkout of old
@@ -149,7 +153,7 @@ where the cases are few; Haiku on a sample online (open question below).
 
 ## Phase 3: offline evaluation set
 
-- **Cases in git:** `evals/coach/cases.yaml`. A case has an id, tags (`setup`,
+- **Cases in git:** `evals/coach/cases.toml` (TOML: no new dependency). A case has an id, tags (`setup`,
   `review`, `rules`, `read_only`, `slip:records-own-advice`, ...), a starting position
   (`start_hand` arguments or a saved tracker JSON), whether the coach is read-only, and
   turns: the player's message plus the expectations above.
@@ -228,7 +232,7 @@ extra (`uv sync --extra trace`), installed in the Docker image. Both `play-web` 
 ## Phase 6: from production back to the eval set
 
 `scripts/coach_trace_to_case.py TRACE_ID` turns a traced turn (from Langfuse or the
-JSONL) into a draft case in `evals/coach/cases.yaml`: the tracker snapshot as the
+JSONL) into a draft case in `evals/coach/cases.toml`: the tracker snapshot as the
 starting position and the player's message as the turn. The owner adds what the right
 behaviour was. Every real slip becomes a case, so the offline set follows the players.
 

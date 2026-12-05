@@ -277,12 +277,38 @@ def grounded_numbers(turn: Turn) -> Score:
                  frac, gate=False)  # fmt: skip
 
 
+_LIST_GAP = re.compile(r"^[\s,;>]*(\([^)]*\))?[\s,;>]*(and|then)?\s*$", re.I)
+
+
+def rank_order_lists(text: str) -> set[str]:
+    """Return cards named in a run of three or more of one suit ("AD, KD, QD, TD").
+
+    Such runs explain the rank order; they do not claim where a card is.
+    """
+    hits = [(m.start(), m.end(), ("T" if m[1] == "10" else m[1]) + m[2])
+            for m in _CODE.finditer(text)]  # fmt: skip
+    out: set[str] = set()
+    run: list[str] = []
+    for i, (_, end, card) in enumerate(hits):
+        run.append(card)
+        nxt = hits[i + 1] if i + 1 < len(hits) else None
+        if nxt is None or not _LIST_GAP.match(text[end : nxt[0]]):
+            for suit in {c[1] for c in run}:
+                same = [c for c in run if c[1] == suit]
+                if len(same) >= 3:
+                    out.update(same)
+            run = []
+    return out
+
+
 def grounded_cards(turn: Turn) -> Score:
     """Check each card the reply names is visible, in a tool result or the player's.
 
-    Jacks are exempt (bower explanations name both jacks of a colour).
+    Jacks are exempt (bower explanations name both jacks of a colour), and so are
+    rank-order lists (see :func:`rank_order_lists`).
     """
     named = {c for c in cards_in_text(turn.reply) if c[0] != "J"}
+    named -= rank_order_lists(turn.reply)
     if not named:
         return Score("grounded_cards", None, "no cards", gate=False)
     known = visible_cards(turn.table_before) | visible_cards(turn.table_after)

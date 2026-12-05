@@ -80,6 +80,14 @@ def test_bad_replies_are_caught():
     assert s["recommends_best"].passed is False
 
 
+def test_rank_order_lists_are_not_card_claims():
+    order = "The order is JD (right bower), JH (left bower), AD, KD, QD, TD, 9D."
+    s = _by_name(score_turn(_turn(order + " The QH is out.")))
+    assert s["grounded_cards"].reason == "unseen cards named: ['QH']"
+    s = _by_name(score_turn(_turn("The opponent holds the QD, and later the 9D.")))
+    assert s["grounded_cards"].passed is False
+
+
 def test_close_call_accepts_the_runner_up():
     close = {**ADVICE, "close_call": True}
     s = _by_name(
