@@ -86,7 +86,8 @@ BOTS: dict[str, Callable[[], Any]] = {
 }
 """dict: opponent name -> factory. ``pimc`` picks each card by sampling the cards it
 cannot see (:class:`PIMCAgent`, no peeking); ``heuristic`` is the fast rule-based
-:class:`HeuristicAgent`. Both bid with the heuristic."""
+:class:`HeuristicAgent`. Both bid with it: call the ``suit_strength`` suit at a
+point count (:func:`call_count`) of 11 or more."""
 
 BOT_LABELS = {"pimc": "PIMC bot", "heuristic": "Heuristic bot"}
 

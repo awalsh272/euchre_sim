@@ -67,3 +67,23 @@ def test_dashboard_adds_guides_above_min_deals(study, monkeypatch):
     g = dashboard.run_summary("g", study)["guides"]
     assert g["call"]["n"] == 60 and set(g["suit"]) == {"non_dealer", "dealer_stuck"}
     assert "Player guides" in dashboard._JS
+
+
+def test_runs_record_their_heuristic_and_pool_only_with_their_own(study, tmp_path):
+    import shutil
+
+    from cardsim.analysis.query import list_runs
+    from cardsim.games.euchre.agents import HeuristicAgent
+
+    assert dashboard.run_summary("g", study)["manifest"]["heuristic_rule"] == (
+        HeuristicAgent().rule_name
+    )
+    # A copy with later seeds pools; with an old (strength-rule) manifest it does not.
+    for rid, seed, rule in (("a", 0, None), ("b", 100, None), ("c", 200, "legacy")):
+        shutil.copytree(study / "g", tmp_path / rid)
+        man = json.loads((tmp_path / rid / "manifest.json").read_text())
+        man.update(run_id=rid, seed=seed)
+        if rule == "legacy":
+            del man["heuristic_rule"]
+        (tmp_path / rid / "manifest.json").write_text(json.dumps(man))
+    assert dashboard.pooled_groups(list_runs(tmp_path), tmp_path) == ["a+b"]

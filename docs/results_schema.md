@@ -36,13 +36,14 @@ These parse empty cells as NaN.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | str | Layout version (`"1.0"`). |
+| `schema_version` | str | Layout version (`"1.1"`; `"1.0"` runs have no `heuristic_rule`). |
 | `run_id` | str | Folder name. The default is `<UTC time>_bid_n<deals>_w<samples>_s<seed>_<pass_mode>`. |
 | `kind` | str | `"bid_study"`. |
 | `created_at` | str | ISO-8601 UTC time the run finished. |
 | `game` | str | Registry name, `"two_handed_euchre"`. |
 | `config` | object | Every rule option (`TwoHandedEuchreConfig` fields), with defaults filled in. |
 | `config_path` | str or null | TOML file the rules came from, if any (for reference only; `config` is authoritative). |
+| `heuristic_rule` | str | The rule `HeuristicAgent` used for `heuristic_action` (`HeuristicAgent().rule_name`, e.g. `"count>=11 in the suit_strength suit"`). Added in 1.1; the dashboard reads a missing value as `"suit_strength>=6"` and pools only runs with the same rule. |
 | `n_deals` | int | Deals evaluated. |
 | `seed` | int | Base seed. Deal *i* and its evaluations use `seed + i`. |
 | `n_samples` | int | Worlds sampled per decision. |
@@ -95,7 +96,7 @@ opponent's face-up cards.
 | `strength_<suit>` | float | `suit_strength` heuristic score for `<suit>` as trump (higher is better). |
 | `best_strength_suit` | str | Suit with the highest `strength_<suit>`. |
 | `best_strength` | float | That score. |
-| `heuristic_action` | str | What `HeuristicAgent` (default `call_threshold = 6.0`) would bid: `best_strength_suit` if `best_strength >= 6.0`, else `pass`. The stuck dealer always calls `best_strength_suit`. |
+| `heuristic_action` | str | What `HeuristicAgent` would bid, as of the run (the manifest's `heuristic_rule`). Since 1.1: `best_strength_suit` if its `call_count` is at least 11, else `pass`. In 1.0 runs: `best_strength_suit` if `best_strength >= 6.0`, else `pass`. The stuck dealer always calls `best_strength_suit`. |
 
 ### Option values
 

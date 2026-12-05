@@ -286,7 +286,7 @@ def call_guide(nd: pd.DataFrame, unit: int = 3, k: int = 5,
                long: pd.DataFrame | None = None) -> dict:  # fmt: skip
     """Point count, chart and threshold table for the non-dealer's call or pass.
 
-    The chosen suit is ``best_strength_suit`` (what the current agent would call).
+    The chosen suit is ``best_strength_suit`` (what ``HeuristicAgent`` would call).
 
     Parameters
     ----------
@@ -304,7 +304,7 @@ def call_guide(nd: pd.DataFrame, unit: int = 3, k: int = 5,
     dict
         ``n``, ``unit``, ``weights`` (``feature``, ``label``, ``points``; zero weights
         dropped), ``threshold``; ``oof_vs_heuristic`` (out-of-fold gain per deal of the
-        count, refitted in each fold, over ``HeuristicAgent``); ``by_total`` (per total:
+        count, refitted in each fold, over the run's ``heuristic_action``); ``by_total`` (per total:
         ``n``, ``p_call_best``, mean gain of calling, ``verdict``); ``thresholds``
         (threshold - 1, threshold, threshold + 1: call rate and gain over the heuristic,
         in sample); ``chart`` (visible trumps x bowers: verdict, P(call best), mean
