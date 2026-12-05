@@ -275,29 +275,27 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployment, resumed 2026-12-05, partway through [docs/deploy.md](deploy.md)** (the
-  guide's "First deployment"; how deploys work from then on is at its top). Run every
-  `fly` command from a clean checkout of `main` with `fly.toml` (the `hosting` worktree,
-  `.claude/worktrees/hosting`, switched to `main`).
-  - Done: the `euchre-sim` Anthropic workspace with a $10 monthly spend limit and its
-    API key (not stored anywhere yet; the app's coach budget is $0.30 a day, about
-    $9.30 a month at most). Fly account and `flyctl` (`~/.fly/bin`). `fly launch` created
-    app `cardsim-euchre` in the personal org, region `iad`, address
-    `https://cardsim-euchre.fly.dev`. Released 0.4.0 to `main` (the `hosting`
-    worktree is on it). Volume `cardsim_data` recreated 2026-12-05 (1 GB, `iad`,
-    `vol_vjyjwzymyg9ydqov`).
-  - Next: update the `hosting` worktree to `main` (0.4.1, invites on the volume); set `ANTHROPIC_API_KEY` (`fly secrets import`, so the key stays out
-    of shell history; no `CARDSIM_INVITES` any more); `fly deploy --ha=false` (the first
-    build of the image); check `fly logs` and the invite-only page; invite the owner
-    (`fly ssh console -C "cardsim invite me"`, which also checks that the ssh shell sees
-    the image's `CARDSIM_INVITES_FILE` and `CARDSIM_URL`) and open the link; copy the
-    study data to the volume (the guide's "Study data").
-  - Checked 2026-12-05: the image builds and runs (health check, invite gate, a game,
-    unprivileged user, study data on the volume, dashboard cache surviving a restart),
-    tested in a sandbox on a stand-in base image because `ghcr.io` was blocked there.
-  - What bills now: the 1 GB volume (cents a month). No machines, IPs or secrets yet,
-    and the API key is unused. To pause again, see the guide's "Pausing so nothing
-    bills".
+- **Deployed 2026-12-05: 0.4.1 is live at `https://cardsim-euchre.fly.dev`**
+  ([docs/deploy.md](deploy.md); how deploys work is at its top). Run every `fly`
+  command from a clean checkout of `main` (the `hosting` worktree,
+  `.claude/worktrees/hosting`).
+  - Set up: the `euchre-sim` Anthropic workspace ($10 monthly spend limit) and its key,
+    set as the only Fly secret, `ANTHROPIC_API_KEY` (the app's coach budget is $0.30 a
+    day, about $9.30 a month at most). App `cardsim-euchre` (personal org, `iad`), one
+    machine (`8572740b435708`, stops when idle), volume `cardsim_data`
+    (`vol_vjyjwzymyg9ydqov`, 1 GB), shared IPv4 and dedicated IPv6.
+  - Checked after the first deploy: the image built on Fly's builder (255 MB); `fly logs`
+    show the solvers warming up, "0 invite(s)", the coach on; `/healthz` is 200, the
+    site and a bad `/join/` link give the invite-only page (403) and the API refuses
+    without an invite (401). On the machine, the server runs as uid 1000,
+    `/data/access` is `root:app` 750, and a `fly ssh console` shell sees
+    `CARDSIM_INVITES_FILE` and `CARDSIM_URL`, so `cardsim invite` works there as
+    documented.
+  - Next: the owner invites themself (`fly ssh console -C "cardsim invite me"`) and
+    opens the link; copy the study data to the volume (the guide's "Study data"), then
+    check the Dashboard; then invite friends.
+  - What bills: the volume (cents a month) and the machine while it runs (it stops when
+    nobody is playing). To pause, see the guide's "Pausing so nothing bills".
 - **Dashboard when hosted:** decided 2026-12-05 (owner picked this over Postgres, a
   static page, or hiding it): the study runs are copied onto the Fly volume and the
   image runs with `--results-dir /data/results`, so the Dashboard page and the coach's
@@ -305,7 +303,7 @@ config, deploy guide, study data on the volume. Left:
   `/data/results/.dashboard-cache/`, so it is built once per data change (~10 s) rather
   than on every cold start. Copy steps: [docs/deploy.md](deploy.md), "Study data".
 - Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2), and a CI job
-  that builds the Docker image (so far built only once, by hand in a sandbox).
+  that builds the Docker image (today it is only built by `fly deploy`).
 
 ### Later phases
 
