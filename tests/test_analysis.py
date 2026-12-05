@@ -298,6 +298,6 @@ def test_pimc_agent_bids_with_bidder_and_takes_forced_card():
     game, st = deal(seed=2)
     rng = np.random.default_rng(0)
     assert PIMCAgent().act(game, st, rng) == HeuristicAgent().act(game, st, rng)
-    assert PIMCAgent(bidder=HeuristicAgent(call_threshold=99)).act(game, st, rng) == PASS
+    assert PIMCAgent(bidder=HeuristicAgent(count_threshold=99)).act(game, st, rng) == PASS
     st = _to_play(game, st, rng, plays=22)
     assert PIMCAgent().act(game, st, rng) in game.legal_actions(st)

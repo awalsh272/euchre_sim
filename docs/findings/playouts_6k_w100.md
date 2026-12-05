@@ -6,6 +6,10 @@ the bid, both players act as if every card were visible. This page measures how 
 assumption changes the call/pass rules. It plays the true deals out with players who see
 only their own cards.
 
+> **Since this was written** (2026-12-05) `HeuristicAgent` calls at a point count of 11
+> or more. "The current agent" on this page is the old rule, call if `suit_strength` ≥ 6.0
+> (`HeuristicAgent(call_rule="strength")`), which these runs' `heuristic_action` records.
+
 **Method.** For seeds 0–5999 of `pilot_2k_w200+ext_8k_w200` (6,000 deals), the true deal
 is played to the end twice, with `PIMCAgent` on both seats (100 sampled worlds per card
 decision, each world solved double-dummy, the card with the best mean EV played):

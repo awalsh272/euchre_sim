@@ -75,8 +75,11 @@ _MANIFEST_KEYS = (
     "cardsim_version",
     "schema_version",
     "config_path",
+    "heuristic_rule",
     "notes",
 )
+LEGACY_HEURISTIC = "suit_strength>=6"
+"""str: ``heuristic_rule`` of runs from before the manifest recorded it (schema 1.0)."""
 _BOWERS = ("none", "right only", "left only", "both")
 
 
@@ -324,6 +327,7 @@ def run_summary(
     mans = [query.load_manifest(r, results_dir) for r in ids]
     df = query.load_pooled(run_id, results_dir)
     man = {k: mans[0].get(k) for k in _MANIFEST_KEYS}
+    man["heuristic_rule"] = man.get("heuristic_rule") or LEGACY_HEURISTIC
     if len(ids) > 1:
         man.update(
             run_id=run_id,
@@ -376,7 +380,8 @@ def pooled_groups(listing: pd.DataFrame, results_dir: str | Path) -> list[str]:
     -------
     list of str
         One ``"a+b[+...]"`` spec per group of two or more runs (ordered by seed) whose
-        game, rules config, worlds, world mode and pass mode match and whose seed ranges
+        game, rules config, worlds, world mode, pass mode and recorded heuristic rule
+        (what ``heuristic_action`` means) match and whose seed ranges
         ``[seed, seed + n_deals)`` do not overlap.
     """
     groups: dict[str, list[dict[str, Any]]] = {}
@@ -384,7 +389,8 @@ def pooled_groups(listing: pd.DataFrame, results_dir: str | Path) -> list[str]:
         m = query.load_manifest(rid, results_dir)
         key = json.dumps([m.get("game"), m.get("config"), m.get("n_samples"), m.get("mode"),
                           m.get("pass_mode"),
-                          m.get("nested_samples") if m.get("pass_mode") == "nested" else None],
+                          m.get("nested_samples") if m.get("pass_mode") == "nested" else None,
+                          m.get("heuristic_rule") or LEGACY_HEURISTIC],
                          sort_keys=True, default=str)  # fmt: skip
         groups.setdefault(key, []).append(m)
     specs = []
@@ -838,7 +844,7 @@ _JS = r"""
     return table(cols, rows);
   }
 
-  function roleView(r, role) {
+  function roleView(r, role, run) {
     const isNd = role === "non_dealer";
     const bc = r.best_call, sm = r.strength_match, he = r.heuristic;
     let s = `<div class="tiles">` +
@@ -868,7 +874,7 @@ _JS = r"""
       tile("mean EV lost", num(he.ev_lost.mean), `± ${num(he.ev_lost.se)}`) +
       (isNd ? tile("heuristic call rate", pct(he.call_rate), "") : "") +
       `</div><p class="note">EV lost = best_ev &minus; ev of heuristic_action ` +
-      `(HeuristicAgent, call_threshold 6.0).</p></div>`;
+      `(HeuristicAgent as of this run: ${esc(run.manifest.heuristic_rule)}).</p></div>`;
     s += `</div>`;
 
     if (isNd) {
@@ -919,10 +925,11 @@ _JS = r"""
 
   // Player guides: rules a person can use at the table, fitted on this run's deals.
   function pts(v) { return (v > 0 ? "+" : "") + v; }
-  function guideView(g, role) {
+  function guideView(g, role, rule) {
     if (!g) return "";
     const sg = g.suit[role];
-    let s = `<h2>Player guides</h2>`;
+    let s = `<h2>Player guides</h2><p class="note">&ldquo;Heuristic&rdquo; below is the ` +
+      `agent recorded in this run: ${esc(rule)}.</p>`;
     if (role === "non_dealer" && g.call) {
       const c = g.call;
       const terms = c.weights.map(w => `${pts(w.points)} ${esc(w.label)}`).join(", ");
@@ -930,9 +937,9 @@ _JS = r"""
         `<div class="guide-rule">In the suit you would call (the strongest visible suit), ` +
         `count ${terms}. <b>Call at ${c.threshold} or more.</b></div>` +
         `<div class="tiles">` +
-        tile("gain over the current agent", pm(c.oof_vs_heuristic.mean, c.oof_vs_heuristic.se),
+        tile("gain over the run's heuristic", pm(c.oof_vs_heuristic.mean, c.oof_vs_heuristic.se),
              `points per deal, out of fold, n ${c.oof_vs_heuristic.n}`) +
-        tile("call rate", pct(c.oof_call_rate), `current agent ${pct(c.heuristic_call_rate)}`) +
+        tile("call rate", pct(c.oof_call_rate), `heuristic ${pct(c.heuristic_call_rate)}`) +
         `</div>` +
         `<div class="grid" style="margin-top:12px"><div>` +
         table([
@@ -950,7 +957,7 @@ _JS = r"""
           { label: "call at", fmt: r => r.t + (r.t < c.threshold ? " (aggressive)" :
               r.t > c.threshold ? " (cautious)" : "") },
           { label: "call rate", fmt: r => pct(r.call_rate) },
-          { label: "vs current agent", fmt: r => pm(r.vs_heuristic.mean, r.vs_heuristic.se) },
+          { label: "vs heuristic", fmt: r => pm(r.vs_heuristic.mean, r.vs_heuristic.se) },
         ], c.thresholds, { hl: r => r.t === c.threshold }) +
         `<p class="note">Same weights, threshold moved by one; fitted and scored on all ` +
         `deals (in sample). The out-of-fold gain above is the honest estimate.</p>` +
@@ -1011,8 +1018,8 @@ _JS = r"""
         `<button data-role="${k}" aria-pressed="${state.role === k}">` +
         `${ROLE_LABEL[k] || k}</button>`).join("") + `</div></div>`;
     s += metadata(run);
-    s += guideView(run.guides, state.role);
-    s += roleView(run.roles[state.role], state.role);
+    s += guideView(run.guides, state.role, run.manifest.heuristic_rule);
+    s += roleView(run.roles[state.role], state.role, run);
     s += skippedNote();
     app.innerHTML = s;
     document.getElementById("runsel").onchange = e => { state.run = +e.target.value; render(); };

@@ -23,7 +23,8 @@ are also solved double-dummy on the true deal (``dd_call``, ``dd_pass``).
 finish, so an interrupted run resumes where it stopped) and ``manifest.json``.
 
 ``analyse`` scores call/pass rules on the playouts, all calling the ``suit_strength``
-suit, with paired standard errors against the current ``HeuristicAgent``:
+suit, with paired standard errors against ``HeuristicAgent``'s old strength rule
+(``call_rule="strength"``; the default became ``count >= 11`` after this study):
 
 - ``heuristic``: call if ``suit_strength >= 6.0``;
 - ``count >= k`` for k = 10, 11, 12: the point count ``3*trumps + 2*right + 2*voids -
@@ -89,7 +90,8 @@ def playout_deal(args: tuple[dict, int, int]) -> dict:
     game = TwoHandedEuchre(TwoHandedEuchreConfig(**config))
     state = game.new_state(np.random.default_rng(seed))
     p, d = 1 - state.dealer, state.dealer
-    heur = HeuristicAgent()
+    # The strength rule the playouts were run against (the agent's default until after 0.3.0).
+    heur = HeuristicAgent(call_rule="strength")
     strengths = [suit_strength(state, p, s) for s in range(4)]
     suit = int(np.argmax(strengths))
     agents = [PIMCAgent(n_worlds=worlds), PIMCAgent(n_worlds=worlds)]
@@ -208,7 +210,7 @@ def cmd_analyse(a: argparse.Namespace) -> None:
           f"{man['worlds']} worlds per play decision\n")  # fmt: skip
 
     heur = po["heuristic_calls"].to_numpy().astype(bool)
-    rules = {"heuristic (current agent)": heur}
+    rules = {"heuristic (strength >= 6)": heur}
     for k in THRESHOLDS:
         rules[f"count >= {k}"] = count >= k
     rules["oracle (playouts)"] = po["play_gain"].to_numpy() > 0

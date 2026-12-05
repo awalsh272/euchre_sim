@@ -14,7 +14,7 @@ that changes it. For commands, the architecture map and conventions see
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-04)
+## Current state (2026-12-05)
 
 Released **0.3.0** (tag `v0.3.0`): the web app, ready to host for friends
 ([docs/deploy.md](deploy.md)). Everything below went into it since 0.2.0:
@@ -37,8 +37,8 @@ Released **0.3.0** (tag `v0.3.0`): the web app, ready to host for friends
   A linear suit rule gains +0.038 ± 0.002 per deal (non-dealer) and +0.048 ± 0.002 (stuck
   dealer) over `suit_strength`. The point count "3 per trump, +2 right bower, +2 per void,
   −2 per opponent face-up trump, call at 11" gains +0.048 ± 0.003 over `HeuristicAgent`
-  out of fold (+0.056 with the linear suit rule). `call_threshold = 6.0` is still right
-  for the current agent.
+  out of fold (+0.056 with the linear suit rule). `call_threshold = 6.0` was the best
+  strength threshold for the agent of that time.
 
 - `feature/web-app`: `cardsim play-web` is one app with three pages: Play (game, hint,
   coach), Set up a deal (click cards into your hand, both face-up rows and optionally the
@@ -101,6 +101,16 @@ Since 0.3.0 on `develop`:
   at the bid. Cheaper variants (`chance_depth`, `chance_samples`) don't beat today's
   method: they either lose more to their own approximation or cost as much as the exact
   solve.
+- `feature/count-bidder`: the owner chose the point count at 11. `HeuristicAgent` (and so
+  both web bots, and `PIMCAgent`'s default bidder) now calls its `suit_strength` suit
+  when `call_count` (3 per trump, +2 right bower, +2 per void, −2 per opponent face-up
+  trump) is 11 or more; the old rule is `HeuristicAgent(call_rule="strength")`. On 10,000
+  deals it matches the study's count exactly and calls 53.6% of the time (the strength
+  rule: 61.6%). The stuck dealer is unchanged (always calls its `suit_strength` suit), so
+  study pass values are unaffected. A study's `heuristic_action` follows the agent of its
+  day: schema 1.1 records the rule in the manifest (`heuristic_rule`; older manifests are
+  read as `suit_strength>=6`), the dashboard shows it, and runs with different rules don't
+  pool. `scripts/playout_rules.py` pins the strength rule it was run against.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -116,9 +126,9 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Studies
 
-- **Decision for the owner:** whether the fitted suit rule and point count (at 11 or 12,
-  see the playouts write-up) replace the `suit_strength` / `HeuristicAgent` defaults. That also changes the stuck dealer's pick
-  and so the pass value in every later study.
+- **Decision for the owner:** whether the fitted linear suit rule replaces `suit_strength`
+  for choosing the suit (the call/pass count is now the default, see above). That also
+  changes the stuck dealer's pick and so the pass value in every later study.
 - Check the linear suit rule under own-view play (`playout_rules.py` only varies call/pass,
   always in the `suit_strength` suit), and the stuck dealer's suit choice likewise.
 - Test a rounded, player-friendly version of the linear suit rule.
@@ -142,8 +152,9 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 ### Web app
 
-- A stronger bidder for the bots: the point count and linear suit rule (both bots still
-  bid with `HeuristicAgent`).
+- A stronger suit choice for the bots: the linear suit rule (both bots bid with
+  `HeuristicAgent`, which now calls at count ≥ 11 but still picks the `suit_strength`
+  suit).
 - An auto-hint toggle, match history, saved practice setups.
 
 ### Sharing the web app
