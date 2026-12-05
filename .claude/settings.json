@@ -1,0 +1,9 @@
+{
+  "permissions": {
+    "deny": [
+      "Bash(gh pr merge *--admin*)",
+      "Bash(gh api *rulesets*)",
+      "Bash(gh api *branches/*/protection*)"
+    ]
+  }
+}
