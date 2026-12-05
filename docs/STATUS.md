@@ -30,7 +30,10 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-05)
 
-Released **0.4.1** (tag `v0.4.1`): invites kept in a file on the volume, managed
+Released **0.5.0** (tag `v0.5.0`): card-play rules (a guide-rules bot, the player
+guide and findings), the coach's `review_play` and strong-dealer view, 12 live coach
+tests, and the trick display in the web game (under "In 0.5.0" below), on top of
+**0.4.1** (tag `v0.4.1`): invites kept in a file on the volume, managed
 without restarts (under "In 0.4.1" below), on top of **0.4.0** (tag `v0.4.0`): the
 chance-flips study, bots that call on a point count, CI, and study data for the hosted
 Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, the deployment guide and Fly progress notes) and
@@ -107,13 +110,6 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   cloud sandbox (no Docker on the dev machine). Plain `play-web` is unchanged for local
   development.
 
-Since 0.4.0 (on `develop`, not yet released):
-
-- `feature/trick-winner-animation`: in the web game a finished trick stays on the board
-  for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
-  trick" banner, before the bot's next lead appears. Your cards are not playable during
-  the pause; a click on the trick skips it. Undo and a new hand clear it.
-
 In 0.4.0 (since 0.3.1):
 
 - `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
@@ -157,6 +153,21 @@ In 0.4.1 (since 0.4.0):
   group-readable, so the app reads invites but cannot change them. A file that stops
   parsing keeps the last good list. `CARDSIM_INVITES` still works for a fixed list
   (setting both is an error).
+
+In 0.5.0 (since 0.4.1):
+
+- `feature/play-rules`: the card-play study, phases 1–3 (see "Card play" under
+  "Remaining work"; [docs/findings/play_rules.md](findings/play_rules.md),
+  [docs/play_guide.md](play_guide.md)). Three lead rules in `RulePlayAgent` gain
+  +0.348 ± 0.005 per deal over the heuristic's play and keep about half of PIMC's edge;
+  `play-web --bot rules` and "Guide-rules bot" in the Opponent menu.
+- `feature/coach-review-play`: the coach tool `review_play` (a look back at a card
+  played), the strong-dealer (`pass_mode=omniscient`) line on close call-or-pass bids,
+  and the live suite grown to 12 conversations (see "Coach").
+- `feature/trick-winner-animation`: in the web game a finished trick stays on the board
+  for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
+  trick" banner, before the bot's next lead appears. Your cards are not playable during
+  the pause; a click on the trick skips it. Undo and a new hand clear it.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
