@@ -167,44 +167,54 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 In order of expected payoff. Details are in the sections below.
 
-1. **Card play** (`feature/play-strategy`, see "Card play"). The pilot puts PIMC's play
-   +0.64 ± 0.02 points per deal ahead of the heuristic's, over ten times the best
-   bidding gain (about +0.05). Keeping even a fifth of that beats all the bidding work.
+1. **Card play** (see "Card play"). Three lead rules keep +0.35 of PIMC's +0.64 per deal
+   over the heuristic's play (the best bidding gain is about +0.05); the rules bot and
+   the player guide are done. Left: the coach tools (priority 3), measuring the rules'
+   parts against PIMC, and better rules for the rest of the gap.
 2. **Condition PIMC's worlds on the bid** (see "Card play" and "Later phases"). Callers
    hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
    count, worlds where the opponent would not have bid as they did can be rejected.
    Improves both the bot and the coach's advice.
-3. **Coach tools for card play:** `play_guide` and `read_opponent`, once the study
-   lands (see "Coach"; `review_play` is done).
+3. **Coach tools for card play:** `play_guide` and `read_opponent`; the study has
+   landed (see "Coach"; `review_play` is done).
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
 
 ### Card play
 
-Not merged. `feature/play-strategy` holds the plan
-(`docs/play_strategy_plan.md` on that branch, agreed with the owner
-2026-12-04: all four play questions, a ~1 h pilot first; deliverables a findings page,
-player guide, coach tool and rule bot), `cardsim.analysis.play_features`,
-`scripts/play_study.py` and the pilot `play_2k_w100` (2,000 deals, 73,786 logged
-decisions). Pilot reads, not yet findings:
+Phases 1–3 of the plan ([docs/play_strategy_plan.md](play_strategy_plan.md), agreed with
+the owner 2026-12-04) are done on `feature/play-rules`, written up in
+[docs/findings/play_rules.md](findings/play_rules.md) with the player guide
+[docs/play_guide.md](play_guide.md):
 
-- PIMC's play beats the heuristic's by +0.64 ± 0.02 net points per deal (non-dealer
-  +0.73 ± 0.03, dealer +0.56 ± 0.03; playouts, paired).
-- An opponent who called holds more trump than the uniform odds say (model 42% for
-  "holds trump" where the truth is 69%); as defender the odds are well calibrated.
+- **Three lead rules** (`RulePlayAgent`, `cardsim play-web --bot rules`): lead trump with
+  two boss trumps, or as caller with the top trump and one more; otherwise lead
+  off-suit, not into a higher face-up card of the opponent's, from a covered stack
+  first, lowest first. On 20,000 held-out deals they gain **+0.348 ± 0.005** per deal
+  over the heuristic's play (`rules_vs_h_20k`); against PIMC +0.347 ± 0.018 (54% of PIMC's own +0.64; `rules_vs_pimc_2k_w100`). Not leading into the opponent's
+  face-up cards is most of it (+0.25); preferring a covered stack between equal cards
+  +0.04. Following, trumping in and discarding are already right in the heuristic:
+  every alternative tried lost.
+- **Reading the opponent:** a caller holds +0.29 ± 0.004 more trumps than the uniform
+  odds expect (+0.47 early), a stuck dealer +0.26. Weighting each unseen trump by
+  w ≈ 2.8 (called), 2.6 (stuck), 1.3 (passed), 0.84 (never bid) fixes the odds
+  (`play_calibration_20k`). Player version: "after a call, assume one more trump".
+- The pilot logger's duplicate decision ids are fixed (`play_study.load_log` repairs old
+  runs); two pilot tables changed, not the headline.
 
 Left:
 
-- **The branch is stale:** cut from `feature/playout-rules` before 0.3.0, and its
-  STATUS.md edits still read "Released 0.2.0". Rebase it onto `develop` first.
-- Phase 1: fit depth-2–3 rules (lead, follow, trump in or discard, discard source) from
-  the decision log, scored out of fold on agreement and PIMC regret.
-- Phase 2: `RulePlayAgent`, playouts against the heuristic and PIMC with ablation, and
-  A/B playouts for which source (hand, covered or bare stack) to play from.
-- Phase 3: calibrate the opponent-trump odds by bid; feed the correction to PIMC's world
-  sampling (rejection or weighting against `HeuristicAgent`'s count rule at 11).
-- Phase 4: findings page, `docs/play_guide.md`, coach tools, `play-web --bot rules`.
+- **Condition PIMC's worlds on the bid** (priority 2): weight sampled worlds by w to the
+  power of the opponent's trumps (or reject against the count rule), then measure the
+  bot in playouts.
+- **Against PIMC, the rules' ablation and the source A/B are not measured:** effects of
+  0.02–0.04 need about 10,000 deals per variant (about 1.3 h each at 100 worlds). Ask
+  the owner before running. The source A/B inside `PIMCAgent` (tie-break among
+  near-equal cards) is likewise open.
+- Coach tools (`play_guide`, `read_opponent`; `review_play` is done): see "Coach".
+- Better rules for the rest of the gap: PIMC still leads differently from the rules in
+  about half its leads; the trees found no further simple split that paid.
 
 ### Studies
 
@@ -251,13 +261,14 @@ Done on `feature/coach-review-play` (2026-12-05):
 
 Left:
 
-- **Card-play strategy** (face-up versus hand, trump versus high off-suits, reading the
-  opponent): no coach knowledge yet; the coach only answers from the model's own euchre
-  knowledge, which is mostly about the four-handed game. Study on `feature/play-strategy`
-  (see "Card play").
-- Card-play tools once the study lands: `play_guide` (the guide's rules that apply to the
-  current position, with their measured gains), `read_opponent` (visible trumps, suits
-  shown out of, chance the opponent's hand holds trump, corrected for their bid).
+- **Card-play strategy:** the study landed ([docs/play_guide.md](play_guide.md)), but
+  the coach does not use it yet; it only answers from the model's own euchre knowledge,
+  which is mostly about the four-handed game.
+- Card-play tools: `play_guide` (the guide's rules that apply to the current position,
+  with their measured gains; `RulePlayAgent.choose` names the rule that fires),
+  `read_opponent` (visible trumps, suits shown out of, chance the opponent's hand holds
+  trump, corrected for their bid with the weights in
+  [findings/play_rules.md](findings/play_rules.md), section e).
 - Known model slips at low effort: speaking as the player, rules misstatements and
   recording its own advice. The prompt covers each and the live suite checks them; add a
   live test for any new slip.
