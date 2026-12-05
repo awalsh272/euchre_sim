@@ -7,9 +7,17 @@ that changes it. For commands, the architecture map and conventions see
 ## Working with the owner
 
 - Ask before big assumptions; the owner likes clarifying questions.
-- Standing permission: commit to `feature/*` branches without asking, and merge a feature
-  branch into `develop` (or a release into `main`) once `uv run pytest`,
-  `uv run ruff check .` and `uv run ruff format --check .` pass on it.
+- Standing permission: commit to `feature/*` branches without asking, push them, open a
+  PR into `develop` (or a release PR into `main`) and merge it with `gh pr merge` once
+  the CI `check` job passes on it.
+- Merges go through PRs only. A ruleset ("Protect develop and main") blocks direct pushes
+  to both branches and requires the `check` job of `.github/workflows/ci.yml` (ruff check,
+  ruff format --check, pytest). Only the owner may bypass it, as repo admin, from the PR
+  page. Claude must never bypass it: `.claude/settings.json` denies `gh pr merge --admin`
+  and API edits to rulesets. "Merge `main` back into `develop`" after a release is a PR too.
+- PR bodies follow `.github/pull_request_template.md`: what and why, how it was checked
+  beyond CI, notes, and a checklist of repo gotchas (delete lines that don't apply).
+- pre-commit runs ruff on each commit (`uv run pre-commit install` once per clone).
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
 - Deploying the web app ([docs/deploy.md](deploy.md)): only releases, from a clean
@@ -190,7 +198,8 @@ config, deploy guide. Left:
     and the API key is unused.
 - **Dashboard when hosted:** empty (no `results/` in the image). Bake a snapshot in, or
   hide the page in public mode.
-- Optional: a GitHub Action that deploys on pushes to `main`.
+- Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2), and a CI job
+  that builds the Docker image, which has never been built.
 
 ### Later phases
 

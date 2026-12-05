@@ -12,6 +12,7 @@ uv run pytest                 # tests (live-model tests are skipped)
 uv run pytest -m live         # coach against a real model (needs --extra agent + credentials)
 uv run ruff check .           # lint
 uv run ruff format .          # format
+uv run pre-commit install     # once per clone: ruff on every commit
 uv run cardsim --help         # CLI (simulate, analyze-deal, study, summarize, list-runs, dashboard, table, advise, assistant, play-web, invite)
 uv run cardsim dashboard      # rebuild results/dashboard.html after any new study
 ```
@@ -133,6 +134,10 @@ Euchre variants (3- and 4-handed) should reuse `games/euchre/rules.py`.
   section. Stack branches when a section depends on an unmerged one.
 - **No AI attribution** in commit messages or PR bodies (no `Co-Authored-By`, no
   "Generated with" lines).
-- Merge a feature branch only after the full test suite and ruff pass on it.
+- Merge only through a PR whose CI `check` job (`.github/workflows/ci.yml`: ruff check,
+  ruff format --check, pytest) has passed; a ruleset blocks direct pushes to `develop`
+  and `main`. Never bypass it (`gh pr merge --admin` is denied); only the owner may.
+- Fill in `.github/pull_request_template.md` for every PR; delete checklist lines that
+  do not apply rather than ticking them.
 - Study outputs go to `results/` (gitignored). Bump `SCHEMA_VERSION` in
   `analysis/study.py` and update `docs/results_schema.md` when the records layout changes.
