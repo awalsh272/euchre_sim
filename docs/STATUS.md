@@ -198,6 +198,8 @@ In order of expected payoff. Details are in the sections below.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
+6. **Coach versioning, evals and monitoring** (see "Coach evaluation"): plan agreed;
+   not ranked against the others by the owner yet.
 
 ### Card play
 
@@ -249,6 +251,17 @@ Left:
 - Phase 0 recommends keeping double-dummy PIMC (see the findings page). Revisit only with
   a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
   hand and the bid.
+
+### Coach evaluation
+
+Plan agreed with the owner 2026-12-05: [docs/coach_eval_plan.md](coach_eval_plan.md),
+on `feature/coach-evals`. Langfuse Cloud (Hobby plan, free) for traces, experiments and
+feedback, built on OpenTelemetry; scorers are plain Python with no vendor import; the
+hosted app also keeps a JSONL trace log on the Fly volume. Nothing built yet. Order:
+versioning, scorers, a case set seeded from the 12 live conversations and an eval
+runner (PR 1, no Langfuse needed); tracing and experiment upload (PR 2); online
+scores, feedback buttons, weekly judge review and trace-to-case (PR 3). Open for the
+owner: Langfuse region, the online judge model, a feedback comment box.
 
 ### Coach
 
