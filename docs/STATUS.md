@@ -30,7 +30,10 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-05)
 
-Released **0.4.1** (tag `v0.4.1`): invites kept in a file on the volume, managed
+Released **0.5.0** (tag `v0.5.0`): card-play rules (a guide-rules bot, the player
+guide and findings), the coach's `review_play` and strong-dealer view, 12 live coach
+tests, and the trick display in the web game (under "In 0.5.0" below), on top of
+**0.4.1** (tag `v0.4.1`): invites kept in a file on the volume, managed
 without restarts (under "In 0.4.1" below), on top of **0.4.0** (tag `v0.4.0`): the
 chance-flips study, bots that call on a point count, CI, and study data for the hosted
 Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, the deployment guide and Fly progress notes) and
@@ -151,6 +154,21 @@ In 0.4.1 (since 0.4.0):
   parsing keeps the last good list. `CARDSIM_INVITES` still works for a fixed list
   (setting both is an error).
 
+In 0.5.0 (since 0.4.1):
+
+- `feature/play-rules`: the card-play study, phases 1–3 (see "Card play" under
+  "Remaining work"; [docs/findings/play_rules.md](findings/play_rules.md),
+  [docs/play_guide.md](play_guide.md)). Three lead rules in `RulePlayAgent` gain
+  +0.348 ± 0.005 per deal over the heuristic's play and keep about half of PIMC's edge;
+  `play-web --bot rules` and "Guide-rules bot" in the Opponent menu.
+- `feature/coach-review-play`: the coach tool `review_play` (a look back at a card
+  played), the strong-dealer (`pass_mode=omniscient`) line on close call-or-pass bids,
+  and the live suite grown to 12 conversations (see "Coach").
+- `feature/trick-winner-animation`: in the web game a finished trick stays on the board
+  for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
+  trick" banner, before the bot's next lead appears. Your cards are not playable during
+  the pause; a click on the trick skips it. Undo and a new hand clear it.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -167,45 +185,54 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 
 In order of expected payoff. Details are in the sections below.
 
-1. **Card play** (`feature/play-strategy`, see "Card play"). The pilot puts PIMC's play
-   +0.64 ± 0.02 points per deal ahead of the heuristic's, over ten times the best
-   bidding gain (about +0.05). Keeping even a fifth of that beats all the bidding work.
+1. **Card play** (see "Card play"). Three lead rules keep +0.35 of PIMC's +0.64 per deal
+   over the heuristic's play (the best bidding gain is about +0.05); the rules bot and
+   the player guide are done. Left: the coach tools (priority 3), measuring the rules'
+   parts against PIMC, and better rules for the rest of the gap.
 2. **Condition PIMC's worlds on the bid** (see "Card play" and "Later phases"). Callers
    hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
    count, worlds where the opponent would not have bid as they did can be rejected.
    Improves both the bot and the coach's advice.
-3. **Coach tools for card play:** `play_guide`, `read_opponent` and a `review_play`
-   like `review_bid` (see "Coach").
+3. **Coach tools for card play:** `play_guide` and `read_opponent`; the study has
+   landed (see "Coach"; `review_play` is done).
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
-5. **More live coach tests:** grow `pytest -m live` beyond its 3 conversations.
-6. **Finish the deployment** (see "Sharing the web app"); only commands are left.
+5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
 
 ### Card play
 
-Not merged. `feature/play-strategy` holds the plan
-(`docs/play_strategy_plan.md` on that branch, agreed with the owner
-2026-12-04: all four play questions, a ~1 h pilot first; deliverables a findings page,
-player guide, coach tool and rule bot), `cardsim.analysis.play_features`,
-`scripts/play_study.py` and the pilot `play_2k_w100` (2,000 deals, 73,786 logged
-decisions). Pilot reads, not yet findings:
+Phases 1–3 of the plan ([docs/play_strategy_plan.md](play_strategy_plan.md), agreed with
+the owner 2026-12-04) are done on `feature/play-rules`, written up in
+[docs/findings/play_rules.md](findings/play_rules.md) with the player guide
+[docs/play_guide.md](play_guide.md):
 
-- PIMC's play beats the heuristic's by +0.64 ± 0.02 net points per deal (non-dealer
-  +0.73 ± 0.03, dealer +0.56 ± 0.03; playouts, paired).
-- An opponent who called holds more trump than the uniform odds say (model 42% for
-  "holds trump" where the truth is 69%); as defender the odds are well calibrated.
+- **Three lead rules** (`RulePlayAgent`, `cardsim play-web --bot rules`): lead trump with
+  two boss trumps, or as caller with the top trump and one more; otherwise lead
+  off-suit, not into a higher face-up card of the opponent's, from a covered stack
+  first, lowest first. On 20,000 held-out deals they gain **+0.348 ± 0.005** per deal
+  over the heuristic's play (`rules_vs_h_20k`); against PIMC +0.347 ± 0.018 (54% of PIMC's own +0.64; `rules_vs_pimc_2k_w100`). Not leading into the opponent's
+  face-up cards is most of it (+0.25); preferring a covered stack between equal cards
+  +0.04. Following, trumping in and discarding are already right in the heuristic:
+  every alternative tried lost.
+- **Reading the opponent:** a caller holds +0.29 ± 0.004 more trumps than the uniform
+  odds expect (+0.47 early), a stuck dealer +0.26. Weighting each unseen trump by
+  w ≈ 2.8 (called), 2.6 (stuck), 1.3 (passed), 0.84 (never bid) fixes the odds
+  (`play_calibration_20k`). Player version: "after a call, assume one more trump".
+- The pilot logger's duplicate decision ids are fixed (`play_study.load_log` repairs old
+  runs); two pilot tables changed, not the headline.
 
 Left:
 
-- **The branch is stale:** cut from `feature/playout-rules` before 0.3.0, and its
-  STATUS.md edits still read "Released 0.2.0". Rebase it onto `develop` first.
-- Phase 1: fit depth-2–3 rules (lead, follow, trump in or discard, discard source) from
-  the decision log, scored out of fold on agreement and PIMC regret.
-- Phase 2: `RulePlayAgent`, playouts against the heuristic and PIMC with ablation, and
-  A/B playouts for which source (hand, covered or bare stack) to play from.
-- Phase 3: calibrate the opponent-trump odds by bid; feed the correction to PIMC's world
-  sampling (rejection or weighting against `HeuristicAgent`'s count rule at 11).
-- Phase 4: findings page, `docs/play_guide.md`, coach tools, `play-web --bot rules`.
+- **Condition PIMC's worlds on the bid** (priority 2): weight sampled worlds by w to the
+  power of the opponent's trumps (or reject against the count rule), then measure the
+  bot in playouts.
+- **Against PIMC, the rules' ablation and the source A/B are not measured:** effects of
+  0.02–0.04 need about 10,000 deals per variant (about 1.3 h each at 100 worlds). Ask
+  the owner before running. The source A/B inside `PIMCAgent` (tie-break among
+  near-equal cards) is likewise open.
+- Coach tools (`play_guide`, `read_opponent`; `review_play` is done): see "Coach".
+- Better rules for the rest of the gap: PIMC still leads differently from the rules in
+  about half its leads; the trees found no further simple split that paid.
 
 ### Studies
 
@@ -225,23 +252,44 @@ Left:
 
 ### Coach
 
-- **Card-play strategy** (face-up versus hand, trump versus high off-suits, reading the
-  opponent): no coach knowledge yet; the coach only answers from the model's own euchre
-  knowledge, which is mostly about the four-handed game. Study on `feature/play-strategy`
-  (see "Card play").
-- Card-play tools once the study lands: `play_guide` (the guide's rules that apply to the
-  current position, with their measured gains), `read_opponent` (visible trumps, suits
-  shown out of, chance the opponent's hand holds trump, corrected for their bid).
-- `review_play`: a look back at a card the player played ("should I have led trump?"),
-  like `review_bid` for bids. Today the coach can only analyse the move in front of the
-  player.
-- Grow the live suite (`pytest -m live`, 3 conversations today) to about a dozen scripted
-  questions, including rules traps and unrevealed face-down cards, to catch low-effort
-  slips before friends see them.
-- Let the coach report `pass_mode=omniscient` advice alongside the default.
-- Known model slips at low effort: speaking as the player and rules misstatements. The
-  prompt now covers the bower order and plain wording for the analysis bias; watch for
-  others.
+Done on `feature/coach-review-play` (2026-12-05):
+
+- `review_play` looks back at a card the player played ("should I have led trump
+  there?"), like `review_bid`: it replays the hand to just before that play and reports
+  `your_play_was_best`, `ev_lost`, the best card, `close_call`, `forced` and `you_led`.
+  The model names the play by trick number or card; with neither, the most recent play.
+  It is read-only, so the web coach has it too.
+- `strong_dealer`: for the non-dealer's bid, when passing is best or within 2 SE of the
+  best call, `get_advice` and `review_bid` also run `pass_mode=omniscient` on the same
+  worlds and add its pass value and best option. The prompt has the coach add one line
+  after the default figures (a real dealer falls between the two). This costs a second
+  analysis only on those bids. Ask the owner if it should be more or less prominent.
+- The live suite (`pytest -m live`) has 12 conversations: setup and advice, unknown
+  turned-up cards (yours, and both seats at once), hypothetical moves, `review_bid`,
+  `review_play` (most recent and an earlier trick, and the read-only web coach), the
+  left bower, one-round bidding, not guessing a face-down card, and speaking as "you".
+  All run at `low` effort (`CARDSIM_LIVE_EFFORT` to change). All 12 passed twice
+  against `claude-haiku-5-5` on 2026-12-05.
+- A known slip the suite can trip on: after "set up this hand", Haiku sometimes records
+  the bid it just recommended, as if the player had made it. Measured on the setup turn
+  alone: 1 in 35 runs on `develop`, 4 in 40 on this branch after the prompt and the
+  `record_bid`/`record_play` descriptions were told never to record the coach's own
+  advice (not a significant difference). Expect an occasional live failure from it; a
+  confirm step before recording the player's own bid would remove it.
+
+Left:
+
+- **Card-play strategy:** the study landed ([docs/play_guide.md](play_guide.md)), but
+  the coach does not use it yet; it only answers from the model's own euchre knowledge,
+  which is mostly about the four-handed game.
+- Card-play tools: `play_guide` (the guide's rules that apply to the current position,
+  with their measured gains; `RulePlayAgent.choose` names the rule that fires),
+  `read_opponent` (visible trumps, suits shown out of, chance the opponent's hand holds
+  trump, corrected for their bid with the weights in
+  [findings/play_rules.md](findings/play_rules.md), section e).
+- Known model slips at low effort: speaking as the player, rules misstatements and
+  recording its own advice. The prompt covers each and the live suite checks them; add a
+  live test for any new slip.
 
 ### Web app
 
@@ -256,29 +304,31 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployment, resumed 2026-12-05, partway through [docs/deploy.md](deploy.md)** (the
-  guide's "First deployment"; how deploys work from then on is at its top). Run every
-  `fly` command from a clean checkout of `main` with `fly.toml` (the `hosting` worktree,
-  `.claude/worktrees/hosting`, switched to `main`).
-  - Done: the `euchre-sim` Anthropic workspace with a $10 monthly spend limit and its
-    API key (not stored anywhere yet; the app's coach budget is $0.30 a day, about
-    $9.30 a month at most). Fly account and `flyctl` (`~/.fly/bin`). `fly launch` created
-    app `cardsim-euchre` in the personal org, region `iad`, address
-    `https://cardsim-euchre.fly.dev`. Released 0.4.0 to `main` (the `hosting`
-    worktree is on it). Volume `cardsim_data` recreated 2026-12-05 (1 GB, `iad`,
-    `vol_vjyjwzymyg9ydqov`).
-  - Next: update the `hosting` worktree to `main` (0.4.1, invites on the volume); set `ANTHROPIC_API_KEY` (`fly secrets import`, so the key stays out
-    of shell history; no `CARDSIM_INVITES` any more); `fly deploy --ha=false` (the first
-    build of the image); check `fly logs` and the invite-only page; invite the owner
-    (`fly ssh console -C "cardsim invite me"`, which also checks that the ssh shell sees
-    the image's `CARDSIM_INVITES_FILE` and `CARDSIM_URL`) and open the link; copy the
-    study data to the volume (the guide's "Study data").
-  - Checked 2026-12-05: the image builds and runs (health check, invite gate, a game,
-    unprivileged user, study data on the volume, dashboard cache surviving a restart),
-    tested in a sandbox on a stand-in base image because `ghcr.io` was blocked there.
-  - What bills now: the 1 GB volume (cents a month). No machines, IPs or secrets yet,
-    and the API key is unused. To pause again, see the guide's "Pausing so nothing
-    bills".
+- **Deployed 2026-12-05: 0.4.1 is live at `https://cardsim-euchre.fly.dev`**
+  ([docs/deploy.md](deploy.md); how deploys work is at its top). Run every `fly`
+  command from a clean checkout of `main` (the `hosting` worktree,
+  `.claude/worktrees/hosting`).
+  - Set up: the `euchre-sim` Anthropic workspace ($10 monthly spend limit) and its key,
+    set as the only Fly secret, `ANTHROPIC_API_KEY` (the app's coach budget is $0.30 a
+    day, about $9.30 a month at most). App `cardsim-euchre` (personal org, `iad`), one
+    machine (`8572740b435708`, stops when idle), volume `cardsim_data`
+    (`vol_vjyjwzymyg9ydqov`, 1 GB), shared IPv4 and dedicated IPv6.
+  - Checked after the first deploy: the image built on Fly's builder (255 MB); `fly logs`
+    show the solvers warming up, "0 invite(s)", the coach on; `/healthz` is 200, the
+    site and a bad `/join/` link give the invite-only page (403) and the API refuses
+    without an invite (401). On the machine, the server runs as uid 1000,
+    `/data/access` is `root:app` 750, and a `fly ssh console` shell sees
+    `CARDSIM_INVITES_FILE` and `CARDSIM_URL`, so `cardsim invite` works there as
+    documented.
+  - Study data copied 2026-12-05: the four bid-study runs (14 MB) are in
+    `/data/results`; on the machine the Dashboard built in 12.3 s with all 5 runs (the
+    four plus the pilot+ext pool) and is cached, and `lookup_study_stats` answers
+    (16,000 decisions). Playout runs in `results/` are not copied (the Dashboard skips
+    them).
+  - Next: the owner invites themself (`fly ssh console -C "cardsim invite me"`), opens
+    the link and looks at the Dashboard; then invites friends.
+  - What bills: the volume (cents a month) and the machine while it runs (it stops when
+    nobody is playing). To pause, see the guide's "Pausing so nothing bills".
 - **Dashboard when hosted:** decided 2026-12-05 (owner picked this over Postgres, a
   static page, or hiding it): the study runs are copied onto the Fly volume and the
   image runs with `--results-dir /data/results`, so the Dashboard page and the coach's
@@ -286,7 +336,7 @@ config, deploy guide, study data on the volume. Left:
   `/data/results/.dashboard-cache/`, so it is built once per data change (~10 s) rather
   than on every cold start. Copy steps: [docs/deploy.md](deploy.md), "Study data".
 - Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2), and a CI job
-  that builds the Docker image (so far built only once, by hand in a sandbox).
+  that builds the Docker image (today it is only built by `fly deploy`).
 
 ### Later phases
 

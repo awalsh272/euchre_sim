@@ -16,7 +16,7 @@ path                  method  body / result
 ``/api/act``          POST    ``{"move": "pass" | "hearts" | "JH" ...}``
 ``/api/undo``         POST    ``{"to": i}`` (optional): take back your moves in
                               this hand, see :meth:`WebGame.undo`
-``/api/bot``          POST    ``{"bot": "pimc" | "heuristic"}``: change the opponent
+``/api/bot``          POST    ``{"bot": "pimc" | "rules" | "heuristic"}``: change the opponent
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
 ``/api/chat``         POST    ``{"message": text, "effort": "low"}`` (effort optional)
                               -> ``{"reply", "tools"}``
@@ -58,7 +58,7 @@ from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import EFFORTS, Backend
 from cardsim.assistant.tools import TableSession
-from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent
+from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent, RulePlayAgent
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.tracker import TableTracker, parse_bid, parse_card
 from cardsim.games.euchre.two_handed import (
@@ -83,14 +83,16 @@ def _name(action: int) -> str:
 
 BOTS: dict[str, Callable[[], Any]] = {
     "pimc": lambda: PIMCAgent(n_worlds=50),
+    "rules": RulePlayAgent,
     "heuristic": HeuristicAgent,
 }
 """dict: opponent name -> factory. ``pimc`` picks each card by sampling the cards it
-cannot see (:class:`PIMCAgent`, no peeking); ``heuristic`` is the fast rule-based
-:class:`HeuristicAgent`. Both bid with it: call the ``suit_strength`` suit at a
+cannot see (:class:`PIMCAgent`, no peeking); ``rules`` plays by the player guide's
+rules (:class:`RulePlayAgent`, instant); ``heuristic`` is the simple rule-based
+:class:`HeuristicAgent`. All bid with it: call the ``suit_strength`` suit at a
 point count (:func:`call_count`) of 11 or more."""
 
-BOT_LABELS = {"pimc": "PIMC bot", "heuristic": "Heuristic bot"}
+BOT_LABELS = {"pimc": "PIMC bot", "rules": "Guide-rules bot", "heuristic": "Heuristic bot"}
 
 
 class WebGame:

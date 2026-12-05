@@ -48,6 +48,20 @@
            background: rgba(0,0,0,.12); border-radius: 12px; padding: 10px; }
   .trick .who { font-size: 12px; color: #cfe3d8; text-align: center; margin-top: 4px; }
   .lasttrick { font-size: 12px; color: #cfe3d8; text-align: center; }
+  .trick.done { cursor: pointer; }
+  .trick.done .card { transition: opacity .3s, transform .3s; }
+  .trick.done .lost .card { opacity: .55; transform: scale(.94); }
+  .trick.done .won .card { animation: win-pop .45s ease-out both;
+          box-shadow: 0 0 0 3px #f6e05e, 0 0 18px 4px rgba(246,224,94,.6); }
+  .trick.done .won .who { color: #f6e05e; font-weight: 700; }
+  .banner { padding: 5px 14px; border-radius: 999px; font-weight: 700; font-size: 14px;
+            white-space: nowrap; animation: banner-in .35s ease-out both;
+            box-shadow: 0 2px 6px rgba(0,0,0,.3); }
+  .banner.you { background: #f6e05e; color: #1d232a; }
+  .banner.bot { background: #fff; color: var(--bad); }
+  @keyframes win-pop { 0% { transform: scale(1); } 50% { transform: scale(1.15); } 100% { transform: scale(1.08); } }
+  @keyframes banner-in { from { opacity: 0; transform: translateX(-10px); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .trick.done .won .card, .banner { animation: none; } }
   .bids button, .btn { font: inherit; padding: 7px 14px; border-radius: 8px; border: 1px solid var(--line);
            background: #fff; color: var(--ink); cursor: pointer; white-space: nowrap; }
   .bids button:hover, .btn:hover { border-color: var(--accent); }
@@ -115,7 +129,7 @@
   <span class="meta" id="meta"></span>
   <span class="practice" id="practice" hidden>practice deal</span>
   <span style="flex:1"></span>
-  <label class="meta">Opponent <select id="botsel" title="PIMC bot: picks each card by sampling the cards it cannot see (stronger, never peeks). Heuristic bot: simple rules (fast). Takes effect from the bot's next move."></select></label>
+  <label class="meta">Opponent <select id="botsel" title="PIMC bot: picks each card by sampling the cards it cannot see (strongest, never peeks). Guide-rules bot: plays by the card-play guide's rules (instant). Heuristic bot: simplest rules. Takes effect from the bot's next move."></select></label>
   <button class="btn" id="undo" title="Take back your last move (Ctrl/⌘+Z)">↶ Undo</button>
   <button class="btn" id="newmatch">New match</button>
 </header>
@@ -178,6 +192,8 @@
 const SUITS = {C: "♣", D: "♦", H: "♥", S: "♠"};
 const SUIT_OF = {clubs: "C", diamonds: "D", hearts: "H", spades: "S"};
 let S = null, busy = false, bestMove = null;
+let shownTrick = null, shownTimer = null;  // a just-finished trick held on the board
+const TRICK_PAUSE_MS = 1600;
 
 const $ = id => document.getElementById(id);
 
@@ -215,7 +231,7 @@ function stacks(el, labels, mine) {
   el.innerHTML = "";
   labels.forEach((lab, i) => {
     const [top, under] = lab.split("/");
-    const legal = mine && S.legal_moves.includes(top);
+    const legal = mine && !shownTrick && S.legal_moves.includes(top);
     const st = document.createElement("div");
     st.className = "stack";
     st.appendChild(cardEl(top, {legal, best: legal && top === bestMove}));
@@ -239,12 +255,30 @@ function render() {
   stacks($("mytable"), s.your_table, true);
   $("myhand").innerHTML = "";
   s.your_hand.forEach(c => {
-    const legal = s.legal_moves.includes(c);
+    const legal = !shownTrick && s.legal_moves.includes(c);
     $("myhand").appendChild(cardEl(c, {legal, best: legal && c === bestMove}));
   });
   const t = $("trick");
   t.innerHTML = "";
-  if (s.trick.length) {
+  t.classList.toggle("done", !!shownTrick);
+  t.title = shownTrick ? "click to carry on" : "";
+  if (shownTrick) {
+    const lt = shownTrick;
+    lt.cards.forEach((c, i) => {
+      const w = document.createElement("div");
+      w.className = c.who === lt.winner ? "won" : "lost";
+      w.appendChild(cardEl(c.card));
+      const lab = document.createElement("div");
+      lab.className = "who";
+      lab.textContent = i === 0 ? `${c.who} led` : c.who;
+      w.appendChild(lab);
+      t.appendChild(w);
+    });
+    const b = document.createElement("div");
+    b.className = "banner " + lt.winner;
+    b.textContent = lt.winner === "you" ? "You won the trick!" : "Bot won the trick";
+    t.appendChild(b);
+  } else if (s.trick.length) {
     const leader = s.leader === s.you ? "you" : "bot";
     s.trick.forEach((c, i) => {
       const w = document.createElement("div");
@@ -294,6 +328,7 @@ function render() {
   } else {
     status = "Bot to act…";
   }
+  if (shownTrick && s.phase === "play") status = "";
   $("status").textContent = status;
   $("practice").hidden = !s.practice;
   const undoAt = Object.fromEntries(s.undo_points.map(p => [p.log_index, p.to]));
@@ -334,16 +369,40 @@ function setErr(msg) { $("err").textContent = msg || ""; }
 
 async function refresh() { S = await api("/api/state"); render(); }
 
+function tricksPlayed(s) { return s ? s.tricks_won.you + s.tricks_won.opp : 0; }
+
+function clearShownTrick() {
+  clearTimeout(shownTimer); shownTimer = null;
+  if (!shownTrick) return;
+  shownTrick = null; render();
+}
+
+// Hold a trick that just finished on the board, winner highlighted, before showing
+// what came next (the bot may already have led to the next trick).
+function showTrick(lt) {
+  clearTimeout(shownTimer);
+  shownTrick = lt;
+  shownTimer = setTimeout(clearShownTrick, TRICK_PAUSE_MS);
+}
+
 async function act(move) {
   if (busy) return;
+  clearShownTrick();
   busy = true; setErr("");
-  try { S = (await api("/api/act", {move})).state; bestMove = null; clearHint(); }
+  const before = S;
+  try {
+    S = (await api("/api/act", {move})).state; bestMove = null; clearHint();
+    if (S.last_trick && S.hand_no === before.hand_no && tricksPlayed(S) > tricksPlayed(before)) {
+      showTrick(S.last_trick);
+    }
+  }
   catch (e) { setErr(e.message); }
   busy = false; render();
 }
 
 async function undo(to) {
   if (busy || !S || !S.undo_points.length) return;
+  clearShownTrick();
   busy = true; setErr("");
   try {
     S = (await api("/api/undo", to === undefined ? {} : {to})).state; bestMove = null; clearHint();
@@ -353,6 +412,7 @@ async function undo(to) {
 }
 
 async function newHand(reset, setup) {
+  clearShownTrick();
   busy = true; setErr("");
   try {
     const body = setup ? {setup} : {reset};
@@ -520,6 +580,7 @@ async function chat(ev) {
 }
 
 $("hintbtn").onclick = hint;
+$("trick").onclick = () => { if (shownTrick) clearShownTrick(); };
 $("undo").onclick = () => undo();
 document.addEventListener("keydown", ev => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key === "z" && !$("playview").hidden

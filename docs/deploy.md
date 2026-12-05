@@ -98,7 +98,7 @@ by hand after the first deploy and again after any new study. Only bid-study run
 (`manifest.json` + `records.csv`) are needed. From your main clone, which has `results/`:
 
 ```bash
-COPYFILE_DISABLE=1 tar czf /tmp/results.tgz \
+COPYFILE_DISABLE=1 tar --no-xattrs -czf /tmp/results.tgz \
   results/pilot_2k_w200 results/ext_8k_w200 results/pilot_2k_w200_omni results/pilot_300_w200_nested
 fly machine start -a cardsim-euchre                  # if it stopped while idle
 fly ssh sftp put -a cardsim-euchre /tmp/results.tgz /data/results.tgz
