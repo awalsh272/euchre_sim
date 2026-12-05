@@ -30,9 +30,10 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-05)
 
-Released **0.4.0** (tag `v0.4.0`): the chance-flips study, bots that call on a point
-count, CI, and study data for the hosted Dashboard (listed under "In 0.4.0" below), on
-top of **0.3.1** (tag `v0.3.1`, the deployment guide and Fly progress notes) and
+Released **0.4.1** (tag `v0.4.1`): invites kept in a file on the volume, managed
+without restarts (under "In 0.4.1" below), on top of **0.4.0** (tag `v0.4.0`): the
+chance-flips study, bots that call on a point count, CI, and study data for the hosted
+Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, the deployment guide and Fly progress notes) and
 **0.3.0** (tag `v0.3.0`), the web app ready to host for friends
 ([docs/deploy.md](deploy.md)). Everything below went into 0.3.0 since 0.2.0:
 
@@ -136,7 +137,7 @@ In 0.4.0 (since 0.3.1):
   (`--results-dir /data/results`) and caches the rendered Dashboard on disk, so the
   Dashboard and the coach's study lookups work when hosted (see "Sharing the web app").
 
-Since 0.4.0 on `develop` (not yet released):
+In 0.4.1 (since 0.4.0):
 
 - `feature/invite-file`: invites live in a file the server re-reads when it changes
   (`InviteFile`; `--invites FILE` or `$CARDSIM_INVITES_FILE`, in the image
@@ -266,8 +267,7 @@ config, deploy guide, study data on the volume. Left:
     `https://cardsim-euchre.fly.dev`. Released 0.4.0 to `main` (the `hosting`
     worktree is on it). Volume `cardsim_data` recreated 2026-12-05 (1 GB, `iad`,
     `vol_vjyjwzymyg9ydqov`).
-  - Next: release 0.4.1 (invites on the volume, below) and update the `hosting`
-    worktree to it; set `ANTHROPIC_API_KEY` (`fly secrets import`, so the key stays out
+  - Next: update the `hosting` worktree to `main` (0.4.1, invites on the volume); set `ANTHROPIC_API_KEY` (`fly secrets import`, so the key stays out
     of shell history; no `CARDSIM_INVITES` any more); `fly deploy --ha=false` (the first
     build of the image); check `fly logs` and the invite-only page; invite the owner
     (`fly ssh console -C "cardsim invite me"`, which also checks that the ssh shell sees
