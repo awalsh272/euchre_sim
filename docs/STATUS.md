@@ -183,8 +183,9 @@ Since 0.5.0 (on `develop`):
   player id (and Langfuse `user_id`) instead of a salted hash; the owner wants to see
   who asked ("me", "Dad"). Langfuse traces carry an environment:
   `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets both `production`
-  and names on. Eval uploads were already tagged `sdk-experiment` by the SDK. Hosted
-  tracing itself is still off (no `--trace` in the `CMD`).
+  and names on. Eval uploads were already tagged `sdk-experiment` by the SDK. The
+  `Dockerfile` `CMD` now runs `--trace both`, so the hosted app traces every question
+  (JSONL on the volume and Langfuse) from the next release deploy.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
