@@ -381,8 +381,8 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   [docs/findings/play_rules.md](docs/findings/play_rules.md).
 - **PIMC that reads the bid.** `PIMCAgent(worlds="bid")` weights each world by how
   the opponent bid (each unseen trump 2.8 times as likely in a caller's hand). Its worlds
-  match the opponent's real trump count, but a 400-deal pilot finds no measurable gain
-  over plain PIMC yet (+0.015 ± 0.023 per deal); off by default
+  match the opponent's real trump count, but play gains nothing measurable over plain
+  PIMC (+0.003 ± 0.007 per deal, 4,400 deals); off by default
   ([docs/findings/pimc_bid_worlds.md](docs/findings/pimc_bid_worlds.md)).
 
 ## Project layout

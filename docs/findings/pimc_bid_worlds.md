@@ -6,8 +6,9 @@ option that weights each world by how the opponent bid.
 
 ## Caveats first
 
-- **Pilot only so far.** 400 held-out deals; the gain is not distinguishable from zero
-  (+0.015 ± 0.023). It is not the default, and the coach and the hosted bot are unchanged.
+- **No measurable gain in play.** Over 4,400 held-out deals, bid-world PIMC beats plain
+  PIMC by +0.003 ± 0.007 net points per deal (95% interval −0.011 to +0.017). It stays
+  off by default; the coach and the hosted bot are unchanged.
 - The trump weights were fitted on games where both seats bid with `HeuristicAgent`
   (count ≥ 11) and played by the rules bot. Against a person who bids differently,
   the weights could be wrong in either direction.
@@ -73,26 +74,49 @@ Refitting the weights with today's bidder (linear suit rule, `play_calibration_2
 seeds 300,000–319,999) gives 2.83, 2.50, 1.25 and 0.82, so `TRUMP_WEIGHTS` (fitted with
 the old `suit_strength` pick) is kept.
 
-## c. Playouts: bid-world PIMC against plain PIMC (pilot)
+## c. Playouts: bid-world PIMC against plain PIMC
 
-`bid_worlds_pilot_400_w100`: deals 400,000–400,399 (fresh seeds), both seats bid with
+Deals 400,000–404,399 (fresh seeds, held out from every fit), both seats bid with
 `HeuristicAgent`, 100 worlds per decision. Each deal is played with bid-world PIMC as
-non-dealer against uniform PIMC (`bu`), the reverse (`ub`) and uniform against uniform
-(`uu`). Values are net points per deal, paired on the deal.
+non-dealer against uniform PIMC (`bu`) and the reverse (`ub`); the either-seat gain is
+`(bu − ub) / 2` in net points per deal, paired on the deal. The pilot
+(`bid_worlds_pilot_400_w100`, deals 400,000–400,399) also played uniform against uniform
+(`uu`), which splits the gain by seat; the main run (`bid_worlds_4k_w100`, deals
+400,400–404,399, approved by the owner after the pilot) did not.
 
-| Deals (who called) | Gain, either seat | as non-dealer | as dealer |
-|---|---|---|---|
-| all (400) | +0.015 ± 0.023 | +0.000 ± 0.044 | +0.030 ± 0.042 |
-| dealer called (203) | −0.005 ± 0.031 | −0.054 ± 0.063 | +0.044 ± 0.061 |
-| non-dealer called (197) | +0.036 ± 0.035 | +0.056 ± 0.061 | +0.015 ± 0.059 |
+| Deals (who called) | n | Gain, either seat |
+|---|---|---|
+| all | 4,400 | **+0.003 ± 0.007** |
+| dealer called | 2,037 | −0.004 ± 0.010 |
+| non-dealer called | 2,363 | +0.008 ± 0.009 |
 
-- No measurable gain yet. The either-seat gain `(bu − ub) / 2` has a per-deal SD of
-  0.46; in only 10% of deals did the two playouts end differently.
-- **For scale:** an SE of 0.010 needs about 2,200 deals (about 35 min on 10 cores
-  without the `uu` baseline); an SE of 0.007, enough to tell +0.02 from zero, needs
-  about 4,400 (about 70 min).
-- Cost: 13 s per deal per core with three playouts (100 worlds); the weighted draw
-  costs nothing noticeable next to the double-dummy solves.
+| Run | n | Gain, either seat | as non-dealer | as dealer |
+|---|---|---|---|---|
+| pilot | 400 | +0.015 ± 0.023 | +0.000 ± 0.044 | +0.030 ± 0.042 |
+| main | 4,000 | +0.001 ± 0.007 | | |
+
+- **No gain.** The 95% interval, −0.011 to +0.017, rules out anything near the size of
+  the play rules' parts (+0.02 to +0.25). For scale, PIMC beats the heuristic's play by
+  +0.64.
+- **Why so little:** in only 9% of deals did the two playouts end differently, so
+  knowing the caller holds about 0.3 more trumps rarely changes PIMC's card. A likely
+  reason (not measured): the best card is usually the same across the trump counts
+  that matter, and late in the hand, where the exact cards decide most tricks, the
+  excess is small (+0.05 at tricks 10–12).
+- Per-deal SD of the gain 0.44. Cost: 9.5 s per deal per core for two playouts at 100
+  worlds (about 64 min wall for 4,000 deals on 10 cores); the weighted draw costs
+  nothing noticeable next to the double-dummy solves.
+
+## d. Recommendation
+
+- **Keep `worlds="uniform"` as the default** for the bot: conditioning costs nothing but
+  buys nothing measurable in bot-against-bot play.
+- **For the coach it may still be worth it**, for a different reason: its advice
+  quotes PIMC's odds and EVs, and with bid worlds those rest on hands that hold the
+  right number of trumps. Whether the quoted numbers (not the chosen card) move enough
+  to matter is not measured here; that and the hosted bot are the owner's call.
+- Not tried: richer conditioning (the count rule's suit choice, aces and voids), or
+  against people, whose bids may say more or less than the bot's.
 
 ## Reproduce
 
@@ -102,7 +126,11 @@ uv run --with tabulate python scripts/pimc_bid_worlds.py calibrate --n 2000 --st
     --run-id bid_worlds_calibration_2k
 uv run python scripts/pimc_bid_worlds.py versus --n 400 --start 400000 --baseline \
     --run-id bid_worlds_pilot_400_w100
-uv run --with tabulate python scripts/pimc_bid_worlds.py analyse bid_worlds_pilot_400_w100
+uv run python scripts/pimc_bid_worlds.py versus --n 4000 --start 400400 \
+    --run-id bid_worlds_4k_w100
+uv run --with tabulate python scripts/pimc_bid_worlds.py analyse \
+    bid_worlds_pilot_400_w100+bid_worlds_4k_w100
 ```
 
-The calibrations take about 10 s each on 10 cores; the pilot about 9 min.
+The calibrations take about 10 s each on 10 cores, the pilot about 9 min, the main run
+about 64 min.

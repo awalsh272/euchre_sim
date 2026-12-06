@@ -205,7 +205,7 @@ In 0.5.0 (since 0.4.1):
 On `develop`, not released (since 0.7.0):
 
 - `feature/pimc-bid-worlds`: `PIMCAgent(worlds="bid")`, PIMC worlds conditioned on the
-  opponent's bid (off by default; pilot gain +0.015 ± 0.023 per deal, see "Card play" and
+  opponent's bid (off by default; gain +0.003 ± 0.007 per deal over 4,400 deals, see "Card play" and
   [docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)).
 
 In 0.7.0 (since 0.6.1):
@@ -300,9 +300,9 @@ In order of expected payoff. Details are in the sections below.
 2. **Condition PIMC's worlds on the bid** (see "Card play"): built as
    `PIMCAgent(worlds="bid")`, off by default
    ([docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)). The worlds now
-   match the opponent's real trump count, but the 400-deal pilot shows no measurable
-   gain yet (+0.015 ± 0.023 per deal over plain PIMC). Left: the full measurement (owner
-   to approve its length), then the coach and hosted bot only if it pays.
+   match the opponent's real trump count, but play gains nothing measurable:
+   +0.003 ± 0.007 per deal over plain PIMC (4,400 deals). Done; the coach's use of it is
+   an open question for the owner (see "Card play").
 3. **Coach tools for card play:** done as coach 1.3.0's play `explain` block
    (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
    opponent reading are computed for `get_advice` and `review_play` rather than offered
@@ -348,11 +348,13 @@ Left:
   (`TRUMP_WEIGHTS` by `opponent_bid`; exact draw in sample mode, weighted worlds when
   enumerating). Off by default, bit-identical when off. The conditioned worlds remove
   the trump excess (called +0.297 → −0.016 ± 0.013, stuck +0.249 → −0.026;
-  `bid_worlds_calibration_2k`). Pilot against plain PIMC: **+0.015 ± 0.023** per deal
-  (`bid_worlds_pilot_400_w100`, 400 deals, 100 worlds). Left: a longer run (2,200 more
-  deals ≈ 35 min for SE 0.010; 4,400 ≈ 70 min for SE 0.007; ask the owner first), and
-  if it pays, `worlds="bid"` for the hosted bot (`web/server.py` `BOTS`) and
-  `trump_weight` in the coach's play advice (`advise` → `recommend_play`). Rejecting
+  `bid_worlds_calibration_2k`). Against plain PIMC: **+0.003 ± 0.007** per deal
+  (`bid_worlds_pilot_400_w100` + `bid_worlds_4k_w100`, 4,400 held-out deals, 100
+  worlds), so the bot's default stays uniform. Open, for the owner to decide: whether
+  the coach's play advice should quote odds from bid worlds (`trump_weight` in
+  `advise` → `recommend_play`). Its odds would rest on the right trump counts even
+  though the bot's choices barely change; how much the quoted numbers move is not
+  measured. Rejecting
   worlds against the count rule was considered and set aside: it needs each world's
   bid-time hand and assumes the opponent is our bot (see the findings).
 - **Against PIMC, the rules' ablation and the source A/B are not measured:** effects of

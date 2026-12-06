@@ -6,7 +6,8 @@ Usage::
         --run-id bid_worlds_calibration_2k
     uv run python scripts/pimc_bid_worlds.py versus --n 400 --start 400000 \\
         --run-id bid_worlds_pilot_400_w100 [--worlds 100] [--baseline]
-    uv run --with tabulate python scripts/pimc_bid_worlds.py analyse bid_worlds_pilot_400_w100
+    uv run --with tabulate python scripts/pimc_bid_worlds.py analyse \\
+        bid_worlds_pilot_400_w100+bid_worlds_4k_w100
 
 ``calibrate`` self-plays deals with :class:`RulePlayAgent` (count bidder on both seats,
 as ``play_rules.py calibrate``) and, at every card played while the opponent holds
@@ -169,22 +170,28 @@ def cmd_versus(a: argparse.Namespace) -> None:
 
 
 def cmd_analyse(a: argparse.Namespace) -> None:
-    """Print the paired gain of bid-world PIMC over uniform PIMC."""
-    out = Path(a.results) / a.run_id
-    man = json.loads((out / "manifest.json").read_text())
-    df = pd.read_csv(out / "playouts.csv")
-    print(f"{len(df)} deals, {man['worlds']} worlds per decision; net points per deal, "
+    """Print the paired gain of bid-world PIMC over uniform PIMC (runs pooled with ``+``)."""
+    frames, worlds = [], set()
+    for run in a.run_id.split("+"):
+        out = Path(a.results) / run
+        worlds.add(json.loads((out / "manifest.json").read_text())["worlds"])
+        frames.append(pd.read_csv(out / "playouts.csv"))
+    if len(worlds) > 1:
+        raise SystemExit(f"runs differ in worlds per decision: {sorted(worlds)}")
+    df = pd.concat(frames, ignore_index=True).drop_duplicates("seed")
+    print(f"{len(df)} deals, {worlds.pop()} worlds per decision; net points per deal, "
           "paired on the deal.\n")  # fmt: skip
     rows = []
     for name, g in [("all", df), *df.groupby("caller")]:
         gain = (g["bu"] - g["ub"]) / 2
         row = [f"{name} ({len(g)})", fmt(*mean_se(gain)[:2])]
         if "uu" in g:
-            row += [fmt(*mean_se(g["bu"] - g["uu"])[:2]), fmt(*mean_se(g["uu"] - g["ub"])[:2])]
+            b = g.dropna(subset=["uu"])
+            row += [fmt(*mean_se(b["bu"] - b["uu"])[:2]), fmt(*mean_se(b["uu"] - b["ub"])[:2])]
         rows.append(row)
     heads = ["Deals (caller)", "Gain, either seat"]
     if "uu" in df:
-        heads += ["as non-dealer", "as dealer"]
+        heads += [f"as non-dealer ({df['uu'].notna().sum()} deals)", "as dealer"]
     print(_table(rows, heads))
     sec = df["seconds"]
     print(f"\n{sec.mean():.1f} s per deal per core ({len(df)} deals, {sec.sum() / 3600:.2f} "
