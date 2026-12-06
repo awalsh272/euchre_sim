@@ -425,8 +425,8 @@ def _play_explains(turn: Turn) -> list[dict[str, Any]]:
 
 
 _PLAY_REASON = re.compile(
-    r"guide|habit|boss|covered|face[- ]up|cheap|lowest|trump(s|ing)? in"
-    r"|off[- ]suit|keep (your )?trumps?|equal|wins? the trick|cannot win",
+    r"\bguide\b|\bhabit\b|\bboss|\bcovered\b|face[- ]up|\bcheap|\blowest\b|trump(s|ing)? in\b"
+    r"|off[- ]suit|\bkeep (your )?trumps?\b|\bequal\b|\bwins? the trick\b|\bcannot win\b",
     re.I,
 )
 

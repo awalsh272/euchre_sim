@@ -180,7 +180,10 @@ def card_facts(state: TwoHandedState, legal: list[int]) -> dict[str, list[str]]:
             line = ("1 unplayed card of its suit beats it" if n == 1
                     else f"{n} unplayed cards of its suit beat it")  # fmt: skip
             if shown:
-                line += f" ({' '.join(_name(x) for x in shown)} face up on the opponent's side)"
+                line += f" ({' '.join(_name(x) for x in shown)} face up on the opponent's side"
+                line += ")" if len(shown) == n else ", the rest unseen)"
+            else:
+                line += " (all unseen: you cannot tell which or where)"
             facts.append(line)
         facts.append(_SOURCE_WORDS[card_source(state, me, c)])
         if v.lead is None:
