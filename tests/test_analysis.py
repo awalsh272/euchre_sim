@@ -327,3 +327,90 @@ def test_pimc_agent_bids_with_bidder_and_takes_forced_card():
     assert PIMCAgent(bidder=HeuristicAgent(count_threshold=99)).act(game, st, rng) == PASS
     st = _to_play(game, st, rng, plays=22)
     assert PIMCAgent().act(game, st, rng) in game.legal_actions(st)
+
+
+# ------------------------------------------------- PIMC worlds conditioned on the bid
+def test_trump_weighted_worlds_move_opponent_trumps():
+    from cardsim.analysis.play_features import weighted_trump_odds
+    from cardsim.core.cards import popcount
+    from cardsim.games.euchre.rules import trump_tables
+
+    game = TwoHandedEuchre()
+    rng = np.random.default_rng(3)
+    st = _to_play(game, deal(seed=4)[1], rng, plays=2)
+    p, opp = st.to_act, 1 - st.to_act
+    tm = trump_tables(st.trump).trump_mask
+    _, k, _, forbidden = game._unknown_slots(st, p)
+    unknown = st.hands[opp] | st.down_mask(0) | st.down_mask(1)
+    allowed = unknown & ~forbidden
+    a, u = popcount(allowed), popcount(allowed & tm)
+    assert 0 < u < a
+    means = {}
+    for w in (1.0, 2.8, 0.5):
+        r = np.random.default_rng(0)
+        worlds = [game.determinize_trump_weighted(st, p, r, w) for _ in range(4000)]
+        assert all(game.observation(x, p) == game.observation(st, p) for x in worlds[:50])
+        means[w] = np.mean([popcount(x.hands[opp] & tm) for x in worlds])
+        expected = weighted_trump_odds(k, a, u, w)[1]
+        assert means[w] == pytest.approx(expected, abs=0.05)
+    assert means[0.5] < means[1.0] < means[2.8]
+    uniform = np.mean([popcount(game.determinize(st, p, rng).hands[opp] & tm) for _ in range(4000)])
+    assert uniform == pytest.approx(means[1.0], abs=0.05)
+
+
+def test_weighted_exhaustive_play_matches_manual_average():
+    from functools import partial
+
+    from cardsim.core.cards import popcount
+    from cardsim.games.euchre.dd import evaluate_play
+    from cardsim.games.euchre.rules import trump_tables
+
+    game = TwoHandedEuchre()
+    st = _to_play(game, deal(seed=9)[1], np.random.default_rng(1), plays=16)
+    p, opp, w = st.to_act, 1 - st.to_act, 2.8
+    tm = trump_tables(st.trump).trump_mask
+    rec = recommend_play(game, st, mode="exhaustive", trump_weight=w)
+    assert rec.result.mode == "exhaustive"
+    evaluate = partial(evaluate_play, game, player=p)
+    num, den = {}, 0.0
+    for world in game.enumerate_worlds(st, p):
+        wt = w ** popcount(world.hands[opp] & tm)
+        den += wt
+        for a, m in evaluate(world).items():
+            num[a] = num.get(a, 0.0) + wt * m["ev"]
+    for a in rec.result.actions:
+        assert a.metrics["ev"].mean == pytest.approx(num[a.action] / den)
+        assert a.metrics["ev"].std_err == 0.0
+
+
+def test_uniform_worlds_unchanged():
+    """The default path is the old one: plain pimc over game.determinize."""
+    from functools import partial
+
+    from cardsim.games.euchre.dd import evaluate_play
+    from cardsim.solvers.pimc import pimc
+
+    game = TwoHandedEuchre()
+    st = _to_play(game, deal(seed=6)[1], np.random.default_rng(2), plays=2)
+    p = st.to_act
+    old = pimc(game, st, p, partial(evaluate_play, game, player=p), n_samples=30, seed=4)
+    new = recommend_play(game, st, n_samples=30, seed=4)
+    assert new.result.to_dict() == old.to_dict()
+    a = PIMCAgent(n_worlds=8).act(game, st, np.random.default_rng(1))
+    b = PIMCAgent(n_worlds=8, worlds="uniform").act(game, st, np.random.default_rng(1))
+    assert a == b
+
+
+def test_pimc_agent_bid_worlds():
+    with pytest.raises(ValueError, match="worlds"):
+        PIMCAgent(worlds="nope")
+    game = TwoHandedEuchre()
+    agents = [PIMCAgent(n_worlds=6, worlds="bid"), PIMCAgent(n_worlds=6)]
+    for r in run_many(game, agents, n=2, seed=21):
+        assert len(r.actions) >= 25
+    st = _to_play(game, deal(seed=3)[1], np.random.default_rng(0), plays=1)
+    alt = game.determinize(st, st.to_act, np.random.default_rng(9))
+    agent = PIMCAgent(n_worlds=10, worlds="bid")
+    assert agent.act(game, st, np.random.default_rng(2)) == agent.act(
+        game, alt, np.random.default_rng(2)
+    )

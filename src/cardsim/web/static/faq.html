@@ -419,9 +419,11 @@ let the dealer reason from its own view like the analysis does valued a pass onl
     hands out without peeking showed the analysis overstates the gain from calling by about
     0.06 points per hand, mostly at counts of 9 to 13. That is why the count says call at
     11, not 10.</li>
-  <li><b>It doesn’t read the bot’s bid.</b> Worlds are guessed uniformly, apart from suits a
-    player has shown out of. A caller usually holds about one trump more than that assumes,
-    so after the bot calls, expect one more trump in its hand than the odds suggest.</li>
+  <li><b>It reads the bot’s bid only for card play, and only as a trump count.</b> When
+    the play-phase worlds are guessed, the bot’s hand is given about as many trumps as a
+    caller (or a player who passed) really holds; apart from that the guess is even, and
+    suits a player has shown out of are respected. The bid analysis itself guesses evenly.
+    The weights come from the bots’ bidding, so they fit the bot better than a person.</li>
   <li><b>It doesn’t know the match score.</b> EV is for this hand. Near the end of a match
     (needing one point, or one point from losing) a safer or riskier play may be right.</li>
   <li><b>It knows only the house rules</b> listed <a href="#rules">above</a>.</li>

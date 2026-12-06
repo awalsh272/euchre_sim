@@ -34,9 +34,12 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released **0.7.0** (tag `v0.7.0`): the **Review game** button with its win-chance
-chart and coach 2.0.0's `review_hand`, and the bots' linear suit rule with coach 1.4.0's
-suit reasons (under "In 0.7.0" below), on top of **0.6.1** (tag `v0.6.1`): the FAQ page
+Released **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
+card-play worlds by the opponent's bid, `PIMCAgent(worlds="bid")`, the Dealing… spinner
+and Fly suspend-when-idle (under "In 0.8.0" below), on top of **0.7.0** (tag `v0.7.0`):
+the **Review game** button with its win-chance chart and coach 2.0.0's `review_hand`,
+and the bots' linear suit rule with coach 1.4.0's suit reasons (under "In 0.7.0" below),
+on top of **0.6.1** (tag `v0.6.1`): the FAQ page
 and the suit-rule playouts study (under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
 registry, the bid guard, plain-words explanations for bids and card play (coach
 1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
@@ -202,6 +205,21 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+In 0.8.0 (since 0.7.0):
+
+- `feature/pimc-bid-worlds`: `PIMCAgent(worlds="bid")`, PIMC worlds conditioned on the
+  opponent's bid (off by default; gain +0.003 ± 0.007 per deal over 4,400 deals, see "Card play" and
+  [docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)).
+- `feature/coach-bid-worlds`: **the Hint panel, the coach and the reviews weight their
+  card-play worlds by the opponent's bid** (`advise(worlds="bid")`, the new default;
+  `cardsim advise --worlds uniform` gives the old analysis; bids and the bots are
+  unchanged). Decided by the owner 2026-12-06. On 3,630 play decisions the best card
+  changes no more often than seed noise changes it, but against a caller the quoted EV
+  drops by about 0.21 early in the hand (findings section e). The FAQ's limits, the
+  coach's `explain_rules` biases text, README and AGENTS say so.
+- `feature/dealing-indicator`: a Dealing… spinner on the Set up a deal page.
+- `feature/fly-suspend`: `auto_stop_machines = 'suspend'` in `fly.toml`.
+
 In 0.7.0 (since 0.6.1):
 
 - `feature/linear-suit-default`: the bots pick the suit by the linear suit rule for
@@ -291,10 +309,12 @@ In order of expected payoff. Details are in the sections below.
    over the heuristic's play (the best bidding gain is about +0.05); the rules bot, the
    player guide and the coach's card-play reasons are done. Left: measuring the rules'
    parts against PIMC, and better rules for the rest of the gap.
-2. **Condition PIMC's worlds on the bid** (see "Card play" and "Later phases"). Callers
-   hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
-   count, worlds where the opponent would not have bid as they did can be rejected.
-   Improves both the bot and the coach's advice.
+2. **Condition PIMC's worlds on the bid** (see "Card play"): built as
+   `PIMCAgent(worlds="bid")`, off by default
+   ([docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)). The worlds now
+   match the opponent's real trump count, but play gains nothing measurable:
+   +0.003 ± 0.007 per deal over plain PIMC (4,400 deals). Done; the bots stay uniform,
+   and the advice (Hint panel, coach, reviews) uses it since `feature/coach-bid-worlds`.
 3. **Coach tools for card play:** done as coach 1.3.0's play `explain` block
    (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
    opponent reading are computed for `get_advice` and `review_play` rather than offered
@@ -335,9 +355,22 @@ the owner 2026-12-04) are done on `feature/play-rules`, written up in
 
 Left:
 
-- **Condition PIMC's worlds on the bid** (priority 2): weight sampled worlds by w to the
-  power of the opponent's trumps (or reject against the count rule), then measure the
-  bot in playouts.
+- **Condition PIMC's worlds on the bid** (priority 2, `feature/pimc-bid-worlds`):
+  `PIMCAgent(worlds="bid")` draws the opponent's hand with each trump w times as likely
+  (`TRUMP_WEIGHTS` by `opponent_bid`; exact draw in sample mode, weighted worlds when
+  enumerating). Off by default, bit-identical when off. The conditioned worlds remove
+  the trump excess (called +0.297 → −0.016 ± 0.013, stuck +0.249 → −0.026;
+  `bid_worlds_calibration_2k`). Against plain PIMC: **+0.003 ± 0.007** per deal
+  (`bid_worlds_pilot_400_w100` + `bid_worlds_4k_w100`, 4,400 held-out deals, 100
+  worlds), so the bot's default stays uniform. The advice uses it: `advise` defaults to
+  `worlds="bid"` (`feature/coach-bid-worlds`, owner's decision 2026-12-06). On 3,630
+  play decisions at 200 worlds (`advice_bid_worlds_200`) the best card changes as
+  often as with a second uniform seed early (26% against 24%, close calls) and in 0.6%
+  of decisions late; against a caller or a stuck dealer the quoted EV drops by
+  0.21 early and 0.06 late and the caller's P(make) rises by 7 points early. Whether
+  the hosted bot should use bid worlds too is open (no gain measured). Rejecting
+  worlds against the count rule was considered and set aside: it needs each world's
+  bid-time hand and assumes the opponent is our bot (see the findings).
 - **Against PIMC, the rules' ablation and the source A/B are not measured:** effects of
   0.02–0.04 need about 10,000 deals per variant (about 1.3 h each at 100 worlds). Ask
   the owner before running. The source A/B inside `PIMCAgent` (tie-break among
@@ -577,6 +610,9 @@ Left:
   when P(make) > P(dealer euchred) + 1/3), method and limits. Its figures are written by
   hand: update it when the rules of thumb, the bots or the coach's wording change. Add
   questions friends actually ask.
+- Done on `feature/dealing-indicator` (2026-12-06): **Deal it** on the Set up a deal
+  page shows a spinner and "Dealing…", locks Deal it and Clear, and shows a note that
+  setting up takes a few seconds, until the hand opens (or an error shows).
 - A stronger suit choice for the bots: the linear suit rule (both bots bid with
   `HeuristicAgent`, which now calls at count ≥ 11 but still picks the `suit_strength`
   suit).
@@ -588,7 +624,17 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-06: 0.6.1 is live at `https://cardsim-euchre.fly.dev`** (the FAQ
+- **Merged, not yet deployed: `auto_stop_machines = 'suspend'`** in `fly.toml` (was
+  `'stop'`). A refresh after a quiet spell took a few seconds because the machine had
+  stopped and cold-booted; suspend resumes from a memory snapshot in under a second and
+  keeps games in progress. Goes live with the next release tag. After that deploy, check
+  from outside that a visit after ~10 idle minutes is fast and `fly machines list` shows
+  the machine `suspended` when idle.
+- **Deployed 2026-12-06: 0.7.0 is live at `https://cardsim-euchre.fly.dev`** (the
+  Review game button and coach 2.0.0, which holds the Langfuse `production` label), by
+  the `Deploy` Action (run 47615776693 on the `v0.7.0` tag push; all steps passed,
+  including its `/healthz` smoke check). Checked after it from outside: `/healthz` 200.
+- 0.6.1 (2026-12-06, the FAQ
   page), by the `Deploy` Action (run 47612870569 on the `v0.6.1` tag push; all steps
   passed, including its `/healthz` smoke check). Checked after it from outside:
   `/healthz` 200, and `/faq` without an invite gives the invite-only page (403) rather
@@ -607,7 +653,7 @@ config, deploy guide, study data on the volume. Left:
   - Set up: the `euchre-sim` Anthropic workspace ($10 monthly spend limit) and its key,
     set as the only Fly secret, `ANTHROPIC_API_KEY` (the app's coach budget is $0.30 a
     day, about $9.30 a month at most). App `cardsim-euchre` (personal org, `iad`), one
-    machine (`8572740b435708`, stops when idle), volume `cardsim_data`
+    machine (`8572740b435708`, suspended when idle), volume `cardsim_data`
     (`vol_vjyjwzymyg9ydqov`, 1 GB), shared IPv4 and dedicated IPv6.
   - Checked after the first deploy: the image built on Fly's builder (255 MB); `fly logs`
     show the solvers warming up, "0 invite(s)", the coach on; `/healthz` is 200, the
@@ -652,7 +698,8 @@ config, deploy guide, study data on the volume. Left:
 - CFR or ISMCTS to remove strategy fusion and get mixed or bluffing strategies.
 - Opponent modelling from bids (PIMC ignores what a pass or call signals). The card-play
   pilot measured the size of it (callers hold 0.3–0.5 more trumps than uniform worlds
-  assume); a first step is listed under "Card play", phase 3.
+  assume); the trump-count part is `PIMCAgent(worlds="bid")` (see "Card play"). Inference
+  from the opponent's plays (beyond showing out) is not done.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
 - More games: 3- and 4-handed euchre (reuse `rules.py`), other decks via `DeckSpec`.
 

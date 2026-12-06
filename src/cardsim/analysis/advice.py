@@ -8,6 +8,13 @@ By default the worlds are drawn from a seed derived from the position
 (:func:`position_seed`), so every caller that analyzes the same decision with the same
 number of worlds gets the same answer: the web game's hint, the coach and a later
 look back at that decision agree.
+
+For card play the worlds are conditioned on how the opponent bid (``worlds="bid"``,
+the default): each world is weighted by
+:data:`~cardsim.analysis.play_features.TRUMP_WEIGHTS` to the power of the opponent's
+trumps, so the quoted odds rest on hands that hold as many trumps as a caller (or a
+passer) really does. Bids are analyzed with uniform worlds either way. See
+``docs/findings/pimc_bid_worlds.md``.
 """
 
 from __future__ import annotations
@@ -18,10 +25,14 @@ from typing import Any
 
 from cardsim.analysis.bidding import evaluate_bid
 from cardsim.analysis.play import recommend_play
+from cardsim.analysis.play_features import TRUMP_WEIGHTS, opponent_bid
 from cardsim.games.euchre.tracker import TableTracker
 from cardsim.games.euchre.two_handed import Phase
 
-__all__ = ["advise", "options_table", "position_seed"]
+__all__ = ["ADVICE_WORLDS", "advise", "options_table", "position_seed"]
+
+ADVICE_WORLDS = ("bid", "uniform")
+"""tuple of str: World models for :func:`advise` (``worlds``); the first is the default."""
 
 _METRICS = (("ev", "ev"), ("make", "p_make"), ("march", "p_march"), ("euchred", "p_euchred"))
 
@@ -65,6 +76,7 @@ def advise(
     pass_mode: str = "heuristic",
     seed: int | None = None,
     backend: str = "numba",
+    worlds: str = "bid",
 ) -> dict[str, Any]:
     """Analyze the tracked player's current decision.
 
@@ -81,6 +93,11 @@ def advise(
         worlds always give the same answer.
     backend : str, default "numba"
         Double-dummy solver backend.
+    worlds : {"bid", "uniform"}, default "bid"
+        Worlds for card play. ``"bid"``: each world weighted by how the opponent bid
+        (``TRUMP_WEIGHTS[opponent_bid]`` to the power of their trumps). ``"uniform"``:
+        every consistent world equally likely (the analysis before 0.8.0). Bids always
+        use uniform worlds.
 
     Returns
     -------
@@ -89,14 +106,17 @@ def advise(
         name to ``ev``, ``ev_se``, ``p_make``, ``p_march``, ``p_euchred`` and
         ``caller_tricks``), ``ranked`` (option names by EV), ``margin`` (EV gap
         between the best two options, in standard errors of the best),
-        ``n_worlds``, ``world_mode``, ``perspective`` and ``notes``.
+        ``n_worlds``, ``world_mode``, ``worlds`` (the world model, ``"bid"`` or
+        ``"uniform"``; always ``"uniform"`` for a bid), ``perspective`` and ``notes``.
 
     Raises
     ------
     ValueError
-        If it is not the tracked player's turn, the hand is over, or a face-down
-        card's identity is still pending.
+        If ``worlds`` is unknown, it is not the tracked player's turn, the hand is
+        over, or a face-down card's identity is still pending.
     """
+    if worlds not in ADVICE_WORLDS:
+        raise ValueError(f"worlds must be one of {ADVICE_WORLDS}")
     s = tracker.state
     if s.phase == Phase.DONE:
         raise ValueError("the hand is over")
@@ -119,12 +139,16 @@ def advise(
                           backend=backend)  # fmt: skip
         items = {name: a.metrics for name, a in ev.options.items()}
         decision, result, notes = "bid", ev.result, list(ev.notes)
+        world_model = "uniform"
         perspective = (
             "ev is your net points for the hand; for 'pass', p_make/p_march/p_euchred/"
             "caller_tricks describe the dealer as caller"
         )
     else:
-        rec = recommend_play(game, s, n_samples=n_samples, seed=seed, backend=backend)
+        weight = TRUMP_WEIGHTS[opponent_bid(s, tracker.seat)] if worlds == "bid" else None
+        rec = recommend_play(game, s, n_samples=n_samples, seed=seed, backend=backend,
+                             trump_weight=weight)  # fmt: skip
+        world_model = worlds
         items = {name: a.metrics for name, a in rec.cards.items()}
         decision, result, notes = "play", rec.result, list(rec.notes)
         role = "you" if s.caller == tracker.seat else "your opponent"
@@ -146,6 +170,7 @@ def advise(
         "options": options,
         "n_worlds": result.n_worlds,
         "world_mode": result.mode,
+        "worlds": world_model,
         "perspective": perspective,
         "notes": notes,
     }
