@@ -137,7 +137,9 @@ the README's Methodology section, or the `notes` field in results and manifests)
   import, the script included. Fields added after 1.0.0 (`LATER_FIELDS`: `bid_guard`,
   `explain`, `explain_play`) default to off and stay out of the fingerprint when off.
   Changing a tool spec changes the tools fingerprint, so the default version's test
-  fails until a new major version is made for the new tools.
+  fails until a new major version is made for the new tools. Older versions then
+  cannot run: `promote` across a major version needs `--run` with one saved run per
+  version, and `rollback` to an older major version refuses (revert the code instead).
   Run it after any change to the system prompt, tool descriptions or tool results.
 - **Which coach runs where:** `cardsim assistant` runs `--coach` (default the bundled
   default version); `play-web` defaults to `--coach auto`, which follows the Langfuse

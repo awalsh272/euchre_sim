@@ -325,7 +325,8 @@ fixes below; fingerprint `be45d941fbb3`).
   run (newest under `results/coach_evals/`, or `--run`) holding the production version
   and VERSION each at its own model and effort, and refuses on any regression from
   `evals.compare`; the old version gets the label `previous`, which `rollback` restores
-  (or `rollback --to VERSION`). Labels can also be moved by hand in the UI.
+  (or `rollback --to VERSION`), but only to a version whose tools match the code's:
+  after a major version (new tools) it refuses, and going back means reverting the code. Labels can also be moved by hand in the UI.
 - **Following the label** (`CoachSource`): `play-web --coach auto` (the default)
   fetches `production` at startup and for each new game, through the SDK cache
   (5 minutes, refreshed in the background). It runs the **bundled** config of the
@@ -433,8 +434,8 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   case `web-coach-reviews-the-hand` (14 cases). On Haiku at low effort, 8 runs of
   every case (run `20261206T053621Z-2.0.0`): **cases passed 112/112 (100%)**; against
   run `20261206T052050Z-1.3.0-vs-1.4.0` (`evals.compare` on the summaries), no
-  regression against 1.3.0 or 1.4.0. 1.x cannot run beside it, so
-  `coach_registry.py promote 2.0.0` takes an explicit pair of runs: `--run` the
-  1.3.0-vs-1.4.0 run and this one. Until the label moves, `--coach auto` finds the
-  `production` label on a 1.x version with other tools and falls back to the bundled
-  default, 2.0.0, with a logged warning. Cost $0.20 per 112 conversations.
+  regression against 1.3.0 or 1.4.0. 1.x cannot run beside it, so it was promoted
+  with an explicit pair of runs (`--run` the 1.3.0-vs-1.4.0 run and this one): in
+  `production` since 2026-12-06 (prompt version 6), 1.3.0 `previous`. `rollback` to
+  1.3.0 refuses, since 1.3.0 no longer matches the code's tools; going back means
+  reverting the code. Cost $0.20 per 112 conversations.
