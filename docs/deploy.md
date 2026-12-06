@@ -23,7 +23,7 @@ app").
   own: CI only runs the checks on PRs; no GitHub Action deploys.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY`, optionally
   `COACH_ENABLED`, and for the coach registry and traces `LANGFUSE_PUBLIC_KEY`,
-  `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` (plus `CARDSIM_TRACE_SALT` if the salt
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`; plus `CARDSIM_TRACE_SALT` if the salt
   should not live in `/data/trace_salt`). Never in the repo, the image or a chat. The
   owner sets them.
 - **Invites live on the volume**, in `/data/access/invites.txt`, and are edited on the

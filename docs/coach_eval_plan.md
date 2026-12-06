@@ -252,7 +252,7 @@ behaviour was. Every real slip becomes a case, so the offline set follows the pl
   day, so about 30k units a month plus about 1–2k per eval run. If it gets close, drop
   tool spans' payloads or sample traces; the JSONL keeps everything regardless.
 - **Secrets:** the owner creates the Langfuse project and sets `LANGFUSE_PUBLIC_KEY`,
-  `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` locally and as Fly secrets; never in chat or
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (the SDK also reads `LANGFUSE_HOST`) locally and as Fly secrets; never in chat or
   the repo. Claude asks before any `fly` command that changes resources.
 
 ## Order of work
@@ -336,13 +336,29 @@ fixes below; fingerprint `be45d941fbb3`).
 - **Upload** (`cardsim.assistant.langfuse_evals`): `scripts/coach_eval.py --upload`
   (after a run) or `--upload-run RUN` (a saved one) syncs the case file to the dataset
   `coach-cases` (item id `coach-cases-<case>`, removed cases archived) and records one
-  experiment per coach, named `<version> <model>/<effort>`, through
+  experiment per coach (run name `<label> <run time>`), through
   `client.run_experiment`. Its task replays each saved conversation as spans (no model
   calls, so an upload is free) and its evaluators report today's scorers
   (`evals.saved_runs`): `case_passed`, each scorer's share of turns passed,
   `cost_usd`, `latency_s`, and a run-level `case_pass_rate`.
 - **Tests** use `tests/fake_langfuse.py`, never the network.
-- **Smoke test against Langfuse Cloud:** SMOKE_PLACEHOLDER
+- **Smoke test against Langfuse Cloud:** 2026-12-06, US region (`LANGFUSE_BASE_URL`).
+  `coach_registry.py push` created prompt `coach` v1 (coach 1.0.0) and v2 (1.1.0,
+  labelled `production`, with `bid_guard = true` in its config); `push --candidate
+  1.0.0` showed that Langfuse label updates only add labels (a label leaves the version
+  that had it; an empty update removes nothing), which is how the code treats them.
+  One `cardsim assistant --coach production --trace both` question gave a JSONL record
+  and a Langfuse trace with the same id: an `agent` root, a generation per model call
+  linked to prompt `coach` v2 with tokens and cost, a tool span per tool call, the
+  hashed user, the session, and the version tags. It also showed the Anthropic SDK's
+  own OpenTelemetry spans (`anthropic.messages.create`) arriving beside ours, which
+  would count every call's cost twice; the client now exports only Langfuse's own spans
+  (`should_export_span=is_langfuse_span`). A 1-repeat `--upload` of two cases ($0.002)
+  created the dataset `coach-cases` (12 items) and an experiment with every scorer as a
+  score. Uploading the saved 10-repeat run `20261205T234055Z-1.0.0-vs-1.1.0` (no model
+  calls, 44 s) gave two experiments of 120 conversations each, repeats of one item
+  kept, with `case_pass_rate` 0.95 (1.0.0) and 0.992 (1.1.0), as in the run's summary.
+  Langfuse shows each experiment under its run name (`<label> <time>`).
 
 ## Coach versions
 

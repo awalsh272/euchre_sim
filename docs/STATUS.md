@@ -289,7 +289,8 @@ Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review
 its calibration, trace-to-case); then turn tracing on in the `Dockerfile` `CMD`
 (`--trace both`) once the panel tells friends questions are logged. For the hosted app
 the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
-`LANGFUSE_HOST` (optionally `CARDSIM_TRACE_SALT`). Grow the cases toward 25.
+`LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
+`LANGFUSE_HOST` for the URL. Grow the cases toward 25.
 A tool spec change now needs a new major coach version (a test fails until there is
 one). Open for the owner: Langfuse region, the online judge model, a feedback comment
 box.

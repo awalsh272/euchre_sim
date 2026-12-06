@@ -2,7 +2,7 @@
 # with friends"). Secrets come from the host at run time, never from the image:
 #   ANTHROPIC_API_KEY  key of a workspace with a monthly spend limit
 #   COACH_ENABLED      optional; "false" turns the coach off
-#   LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_HOST
+#   LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (or LANGFUSE_HOST)
 #                      optional; the coach then follows the Langfuse `production`
 #                      label, and `--trace langfuse|both` sends traces there
 #   CARDSIM_TRACE_SALT optional; salt for hashed player ids (else /data/trace_salt)

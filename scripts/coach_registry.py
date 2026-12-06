@@ -21,7 +21,7 @@ Examples::
     uv run python scripts/coach_registry.py rollback --to 1.0.0
 
 Needs ``uv sync --extra trace`` and the ``LANGFUSE_PUBLIC_KEY``, ``LANGFUSE_SECRET_KEY``
-and ``LANGFUSE_HOST`` (or ``LANGFUSE_BASE_URL``) environment variables. The hosted app
+and ``LANGFUSE_BASE_URL`` (or ``LANGFUSE_HOST``) environment variables. The hosted app
 picks up a label move within a few minutes, without a redeploy.
 """
 

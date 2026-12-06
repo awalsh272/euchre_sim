@@ -452,6 +452,10 @@ def langfuse_configured() -> bool:
 def langfuse_client(**kwargs: Any) -> Any:
     """Build a Langfuse client from the ``LANGFUSE_*`` environment variables.
 
+    The keys are ``LANGFUSE_PUBLIC_KEY`` and ``LANGFUSE_SECRET_KEY``; the server is
+    ``LANGFUSE_BASE_URL`` (the SDK also reads the older ``LANGFUSE_HOST``, and defaults
+    to the EU cloud when neither is set).
+
     Parameters
     ----------
     **kwargs
@@ -473,9 +477,14 @@ def langfuse_client(**kwargs: Any) -> Any:
         raise RuntimeError("the 'langfuse' package is needed; install it with "
                            "`uv sync --extra trace`") from exc  # fmt: skip
     if not langfuse_configured():
-        raise RuntimeError("set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_HOST "
-                           "(or LANGFUSE_BASE_URL) to use Langfuse")  # fmt: skip
+        raise RuntimeError("set LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY and LANGFUSE_BASE_URL "
+                           "(or LANGFUSE_HOST) to use Langfuse")  # fmt: skip
+    from langfuse import is_langfuse_span
+
     kwargs.setdefault("timeout", 5)
+    # Only our own spans: the Anthropic SDK emits its own GenAI spans, which would
+    # count every model call (and its cost) twice next to our generations.
+    kwargs.setdefault("should_export_span", is_langfuse_span)
     return Langfuse(**kwargs)
 
 
