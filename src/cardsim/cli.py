@@ -30,7 +30,7 @@ from typing import Any
 import numpy as np
 
 from cardsim.analysis import query
-from cardsim.analysis.advice import advise, options_table
+from cardsim.analysis.advice import ADVICE_WORLDS, advise, options_table
 from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
@@ -364,7 +364,8 @@ def cmd_advise(args: argparse.Namespace) -> None:
     """
     t = _load_table(args.table)
     try:
-        a = advise(t, n_samples=args.samples, pass_mode=args.pass_mode, seed=args.seed)
+        a = advise(t, n_samples=args.samples, pass_mode=args.pass_mode, seed=args.seed,
+                   worlds=args.worlds)  # fmt: skip
     except ValueError as exc:
         raise SystemExit(f"error: {exc}") from exc
     text = f"{_table_text(t)}\n\n{options_table(a)}\n" + "\n".join(f"note: {n}" for n in a["notes"])
@@ -728,6 +729,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--seed", type=int, default=None,
                     help="random seed (default: derived from the position, as in the web "
                          "game and the coach)")  # fmt: skip
+    sp.add_argument("--worlds", choices=ADVICE_WORLDS, default=ADVICE_WORLDS[0],
+                    help="card play: weight worlds by the opponent's bid (default) or "
+                         "draw them uniformly")  # fmt: skip
     sp.set_defaults(func=cmd_advise)
 
     def coach_options(sp: argparse.ArgumentParser, default: str) -> None:

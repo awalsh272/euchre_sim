@@ -207,6 +207,13 @@ On `develop`, not released (since 0.7.0):
 - `feature/pimc-bid-worlds`: `PIMCAgent(worlds="bid")`, PIMC worlds conditioned on the
   opponent's bid (off by default; gain +0.003 ± 0.007 per deal over 4,400 deals, see "Card play" and
   [docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)).
+- `feature/coach-bid-worlds`: **the Hint panel, the coach and the reviews weight their
+  card-play worlds by the opponent's bid** (`advise(worlds="bid")`, the new default;
+  `cardsim advise --worlds uniform` gives the old analysis; bids and the bots are
+  unchanged). Decided by the owner 2026-12-06. On 3,630 play decisions the best card
+  changes no more often than seed noise changes it, but against a caller the quoted EV
+  drops by about 0.21 early in the hand (findings section e). The FAQ's limits, the
+  coach's `explain_rules` biases text, README and AGENTS say so.
 
 In 0.7.0 (since 0.6.1):
 
@@ -301,8 +308,8 @@ In order of expected payoff. Details are in the sections below.
    `PIMCAgent(worlds="bid")`, off by default
    ([docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)). The worlds now
    match the opponent's real trump count, but play gains nothing measurable:
-   +0.003 ± 0.007 per deal over plain PIMC (4,400 deals). Done; the coach's use of it is
-   an open question for the owner (see "Card play").
+   +0.003 ± 0.007 per deal over plain PIMC (4,400 deals). Done; the bots stay uniform,
+   and the advice (Hint panel, coach, reviews) uses it since `feature/coach-bid-worlds`.
 3. **Coach tools for card play:** done as coach 1.3.0's play `explain` block
    (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
    opponent reading are computed for `get_advice` and `review_play` rather than offered
@@ -350,11 +357,13 @@ Left:
   the trump excess (called +0.297 → −0.016 ± 0.013, stuck +0.249 → −0.026;
   `bid_worlds_calibration_2k`). Against plain PIMC: **+0.003 ± 0.007** per deal
   (`bid_worlds_pilot_400_w100` + `bid_worlds_4k_w100`, 4,400 held-out deals, 100
-  worlds), so the bot's default stays uniform. Open, for the owner to decide: whether
-  the coach's play advice should quote odds from bid worlds (`trump_weight` in
-  `advise` → `recommend_play`). Its odds would rest on the right trump counts even
-  though the bot's choices barely change; how much the quoted numbers move is not
-  measured. Rejecting
+  worlds), so the bot's default stays uniform. The advice uses it: `advise` defaults to
+  `worlds="bid"` (`feature/coach-bid-worlds`, owner's decision 2026-12-06). On 3,630
+  play decisions at 200 worlds (`advice_bid_worlds_200`) the best card changes as
+  often as with a second uniform seed early (26% against 24%, close calls) and in 0.6%
+  of decisions late; against a caller or a stuck dealer the quoted EV drops by
+  0.21 early and 0.06 late and the caller's P(make) rises by 7 points early. Whether
+  the hosted bot should use bid worlds too is open (no gain measured). Rejecting
   worlds against the count rule was considered and set aside: it needs each world's
   bid-time hand and assumes the opponent is our bot (see the findings).
 - **Against PIMC, the rules' ablation and the source A/B are not measured:** effects of

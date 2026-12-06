@@ -231,6 +231,13 @@ hand is drawn first from the allowed cards, then the rest are shuffled into the
 face-down slots. The number of shuffles doesn't depend on which hand was drawn, so this
 is uniform over consistent worlds.
 
+The advice the Hint panel and the coach give for card play (`advise`) instead weights
+each world by how the opponent bid: each unseen trump is `w` times as likely to be in
+their hand (`TRUMP_WEIGHTS`: 2.8 after a call, 2.6 stuck, 1.3 after a pass, 0.84 if they
+never bid), so the quoted odds rest on hands that hold as many trumps as a caller
+really does ([pimc_bid_worlds.md](docs/findings/pimc_bid_worlds.md)). The bots and the
+studies keep uniform worlds; bids are always analyzed with uniform worlds.
+
 ### Double-dummy solver
 
 Within one world every card is known, so the hand is a two-player, zero-sum,
@@ -309,8 +316,10 @@ difference therefore has a smaller error than the two standard errors suggest.
   both players play as if they knew it. Measured late in the hand, this picks a different
   card in 4–14% of decisions at about 0.002–0.006 points each and does not bias the values
   ([chance_flips_phase0.md](docs/findings/chance_flips_phase0.md)).
-- **No inference from actions.** Worlds are uniform apart from shown-out suits. PIMC does
-  not reason that, for example, an opponent who passed is probably weak.
+- **Little inference from actions.** Worlds are uniform apart from shown-out suits,
+  except that play advice weights the opponent's trump count by how they bid (weights
+  fitted on the bots' bidding). Nothing else is read from a bid or a play: PIMC does not
+  reason that, for example, an opponent who passed probably lacks aces.
 - **Per-hand objective.** Values are expected points for one hand. They do not account
   for the match score (for example, needing 1 point to win).
 

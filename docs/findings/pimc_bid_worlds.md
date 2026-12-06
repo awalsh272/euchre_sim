@@ -8,7 +8,10 @@ option that weights each world by how the opponent bid.
 
 - **No measurable gain in play.** Over 4,400 held-out deals, bid-world PIMC beats plain
   PIMC by +0.003 ± 0.007 net points per deal (95% interval −0.011 to +0.017). It stays
-  off by default; the coach and the hosted bot are unchanged.
+  off by default for the bots.
+- **The advice uses it** (since `feature/coach-bid-worlds`): the Hint panel, the coach
+  and the reviews weight their play worlds by the bid, because their quoted figures
+  move (section e) even though the best card does not.
 - The trump weights were fitted on games where both seats bid with `HeuristicAgent`
   (count ≥ 11) and played by the rules bot. Against a person who bids differently,
   the weights could be wrong in either direction.
@@ -111,12 +114,50 @@ non-dealer against uniform PIMC (`bu`) and the reverse (`ub`); the either-seat g
 
 - **Keep `worlds="uniform"` as the default** for the bot: conditioning costs nothing but
   buys nothing measurable in bot-against-bot play.
-- **For the coach it may still be worth it**, for a different reason: its advice
-  quotes PIMC's odds and EVs, and with bid worlds those rest on hands that hold the
-  right number of trumps. Whether the quoted numbers (not the chosen card) move enough
-  to matter is not measured here; that and the hosted bot are the owner's call.
+- **For the advice, use it** (decided by the owner 2026-12-06, measured in section e):
+  the Hint panel and the coach quote PIMC's odds and EVs, and with bid worlds those rest
+  on hands that hold the right number of trumps. The best card is the same, but against
+  a caller the quoted EV drops by about 0.2 early in the hand. `advise` now defaults to
+  `worlds="bid"`; the hosted bot stays uniform.
 - Not tried: richer conditioning (the count rule's suit choice, aces and voids), or
   against people, whose bids may say more or less than the bot's.
+
+## e. What changes in the advice
+
+Does `advise` (the Hint panel, the coach and the reviews) say something different with
+bid worlds? On 200 self-played deals (seeds 610000–610199, count bidder, rules-bot play,
+`advice_bid_worlds_200`), every play decision with a choice (3,630) was analyzed from
+the acting seat's view at the hint's 200 worlds, with uniform and with bid worlds on the
+same seed. When worlds are sampled, the two models draw different worlds, so a second
+uniform run on another seed gives the change that sampling noise alone makes.
+Late in the hand the worlds are enumerated, so there is no noise.
+
+| Worlds | Opponent | n | Best card changes | Noise alone | ΔEV of the uniform best | ΔP(make) |
+|---|---|---|---|---|---|---|
+| sampled (early) | called | 280 | 20.4% | 20.0% | −0.208 ± 0.010 | +0.069 |
+| sampled | stuck | 294 | 24.8% | 25.2% | −0.207 ± 0.010 | +0.068 |
+| sampled | passed | 280 | 25.0% | 23.6% | −0.055 ± 0.007 | −0.018 |
+| sampled | never bid | 335 | 32.8% | 28.4% | −0.003 ± 0.006 | −0.001 |
+| enumerated (late) | called | 605 | 0.5% | 0 | −0.057 ± 0.005 | +0.019 |
+| enumerated | stuck | 596 | 1.0% | 0 | −0.065 ± 0.006 | +0.022 |
+| enumerated | passed | 598 | 0.3% | 0 | −0.020 ± 0.002 | −0.007 |
+| enumerated | never bid | 642 | 0.5% | 0 | +0.006 ± 0.001 | +0.002 |
+
+ΔEV is the change in the advised player's expected net points for the card uniform
+worlds rank best; ΔP(make) the change in the caller's chance to make it.
+
+- **The best card hardly changes.** Early on, where worlds are sampled, it changes as
+  often as a second uniform seed changes it (26.1% against 24.5% over all sampled
+  decisions): those are close calls either way. Late, with every world counted, it
+  changes in 0.6% of decisions.
+- **The figures move, in one direction.** Against an opponent who called or was stuck,
+  the quoted EV drops by about 0.21 points early in the hand and 0.06 late, and the
+  caller's P(make) rises by about 7 points early: the uniform worlds gave the caller too
+  few trumps, so they flattered the defender. Seed noise moves the same figures by
+  about 0.09 on average but in no direction (mean −0.01). After a pass the shift is
+  smaller (−0.06 early); if the opponent never bid, nil.
+- So bid worlds keep the advice's choices and correct its numbers, chiefly when the
+  opponent called, which is when a player most asks "can I still euchre them?".
 
 ## Reproduce
 
@@ -130,6 +171,14 @@ uv run python scripts/pimc_bid_worlds.py versus --n 4000 --start 400400 \
     --run-id bid_worlds_4k_w100
 uv run --with tabulate python scripts/pimc_bid_worlds.py analyse \
     bid_worlds_pilot_400_w100+bid_worlds_4k_w100
+```
+
+Section e (about 8 min on 10 cores):
+
+```bash
+uv run python scripts/advice_bid_worlds.py run --n 200 --start 610000 \
+    --run-id advice_bid_worlds_200
+uv run python scripts/advice_bid_worlds.py analyse advice_bid_worlds_200
 ```
 
 The calibrations take about 10 s each on 10 cores, the pilot about 9 min, the main run

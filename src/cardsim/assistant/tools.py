@@ -563,9 +563,12 @@ RULES_TEXT = {
         "Known biases: (1) strategy fusion - the solver assumes both players play as if "
         "they could see all cards afterwards, so values are optimistic, most early in the "
         "hand; (2) for 'pass', the dealer's choice is modelled (default: the bots' "
-        "visible-card suit value, which flatters passing); (3) no inference from bids or "
-        "plays beyond "
-        "suits a player has shown out of; (4) values are per hand, ignoring the match score."
+        "visible-card suit value, which flatters passing); (3) for card play, worlds "
+        "weight the opponent's trumps by how they bid (a caller holds about 0.3 more "
+        "trumps than an even spread), with weights fitted on the bots' bidding, so a "
+        "person who bids more loosely or tightly is read less well; no other inference "
+        "from bids or plays beyond suits a player has shown out of; bids use an even "
+        "spread; (4) values are per hand, ignoring the match score."
     ),
 }
 
