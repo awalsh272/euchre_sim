@@ -407,8 +407,12 @@ config, deploy guide, study data on the volume. Left:
   study lookups both work. The rendered page is cached in
   `/data/results/.dashboard-cache/`, so it is built once per data change (~10 s) rather
   than on every cold start. Copy steps: [docs/deploy.md](deploy.md), "Study data".
-- Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2), and a CI job
-  that builds the Docker image (today it is only built by `fly deploy`).
+- Done: a CI job, `docker` in `.github/workflows/ci.yml`, builds the image on every PR
+  (build only, never pushed; GitHub Actions layer cache) and starts it to check
+  `/healthz`, so a broken `Dockerfile`, entrypoint or dependency fails on the PR rather
+  than at `fly deploy`. Only `check` is required by the ruleset; adding `docker` is the
+  owner's call.
+- Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2).
 
 ### Later phases
 
