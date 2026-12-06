@@ -69,7 +69,8 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
     sides' play and makes early-hand values optimistic. Measured against own-view PIMC
     play in `docs/findings/playouts_6k_w100.md`: the gain of calling is overstated by
     about 0.06 per deal, 0.15–0.3 on marginal hands (count 9–13). To check a rule in
-    own-view play, use `scripts/playout_rules.py`.
+    own-view play, use `scripts/playout_rules.py` (call/pass) or
+    `scripts/suit_rule_playouts.py` (suit choice; no measurable bias found there).
   - PIMC ignores what bids signal about hidden cards.
 
 ## 4. Writing it up
