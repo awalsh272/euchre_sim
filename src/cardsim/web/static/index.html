@@ -190,7 +190,7 @@
           <option value="500">500 worlds</option>
         </select>
         <button class="btn primary" id="hintbtn">Hint</button></span></h2>
-      <div id="hint"><div class="note">Ask for a hint on your turn: every option's expected points and odds, from your view of the table.</div></div>
+      <div id="hint"><div class="note">Ask for a hint on your turn: every option's expected points and odds, from your view of the table. <a href="/faq#hint" target="_blank" rel="noopener">What do the numbers mean?</a></div></div>
     </div>
     <div class="panel">
       <h2>Coach <select id="effort" title="How hard the coach thinks: higher is slower and costs more">
@@ -561,7 +561,7 @@ $("setupdeal").onclick = async () => {
 };
 
 function clearHint() {
-  $("hint").innerHTML = '<div class="note">Ask for a hint on your turn: every option\'s expected points and odds, from your view of the table.</div>';
+  $("hint").innerHTML = '<div class="note">Ask for a hint on your turn: every option\'s expected points and odds, from your view of the table. <a href="/faq#hint" target="_blank" rel="noopener">What do the numbers mean?</a></div>';
 }
 
 function pct(x) { return Math.round(100 * x) + "%"; }
@@ -582,7 +582,7 @@ async function hint() {
     });
     h += "</table>";
     const close = a.margin_in_se !== null && a.margin_in_se < 2;
-    h += `<div class="note">Best: <b>${a.best}</b>${close ? " (close call)" : ""} · ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}.</div>`;
+    h += `<div class="note">Best: <b>${a.best}</b>${close ? " (close call)" : ""} · ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}. <a href="/faq#pass-pmake" target="_blank" rel="noopener">Reading the table</a></div>`;
     $("hint").innerHTML = h;
   } catch (e) {
     const d = document.createElement("div"); d.className = "err"; d.textContent = e.message;

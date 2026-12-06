@@ -9,6 +9,7 @@ path                  method  body / result
 ====================  ======  ==============================================
 ``/``, ``/setup``     GET     the game page (play, or set up a practice deal)
 ``/dashboard``        GET     the study dashboard, built from ``results_dir``
+``/faq``              GET     questions and answers: rules, the app, terms, method
 ``/api/state``        GET     :meth:`WebGame.view`
 ``/api/new``          POST    start the next hand (``{"reset": true}``: new match;
                               ``{"setup": {...}}``: a practice deal, see
@@ -554,9 +555,8 @@ class WebGame:
         """Review the human's decisions this hand, with a win-chance timeline.
 
         Runs :func:`~cardsim.assistant.tools.hand_review`: the same worlds and cache as
-        the coach's ``review_hand`` tool, so the page's
-        chart and the coach's review give the same figures (the page sends the Hint
-        panel's world count to both).
+        the coach's ``review_hand`` tool, so the page's chart and the coach's review give
+        the same figures (the page sends the Hint panel's world count to both).
 
         Parameters
         ----------
@@ -616,12 +616,24 @@ NAV = """<nav class="appnav">
 <a href="/" data-spa>Play</a>
 <a href="/setup" data-spa>Set up a deal</a>
 <a href="/dashboard">Dashboard</a>
+<a href="/faq">FAQ</a>
 </nav>"""
 
 
 def _page() -> bytes:
     page = resources.files("cardsim.web").joinpath("static/index.html").read_text("utf-8")
     return page.replace("<!--NAV-->", NAV).encode()
+
+
+def _plain_nav(active: str) -> str:
+    """Return the nav bar for a page outside the game's router, with ``active`` marked."""
+    nav = NAV.replace(f'href="{active}"', f'href="{active}" class="active"')
+    return nav.replace(" data-spa", "")  # plain links: this page has no router
+
+
+def _faq_page() -> bytes:
+    page = resources.files("cardsim.web").joinpath("static/faq.html").read_text("utf-8")
+    return page.replace("<!--NAV-->", _plain_nav("/faq")).encode()
 
 
 class _Dashboard:
@@ -672,8 +684,7 @@ class _Dashboard:
             if key != self.key:
                 html = self._load_cache(key)
                 if html is None:
-                    nav = NAV.replace('href="/dashboard"', 'href="/dashboard" class="active"')
-                    nav = nav.replace(" data-spa", "")  # plain links: this page has no router
+                    nav = _plain_nav("/dashboard")
                     html = render_html(dashboard_data(self.results_dir), nav=nav).encode()
                     if key[1]:  # no runs: nothing worth saving (the folder may not exist)
                         self._save_cache(key, html)
@@ -696,7 +707,7 @@ GATE_BAD_LINK = "That invite link is not valid any more. Ask whoever sent it for
 AUTH_COOKIE = "cardsim_auth"
 SESSION_COOKIE = "cardsim_sid"
 AUTH_DAYS = 90
-HTML_PATHS = ("/", "/index.html", "/setup", "/dashboard")
+HTML_PATHS = ("/", "/index.html", "/setup", "/dashboard", "/faq")
 COMPUTE_PATHS = ("/api/new", "/api/act", "/api/undo", "/api/bot", "/api/hint", "/api/review")
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "::1")
 
@@ -859,6 +870,8 @@ def make_server(
                 return
             if path in ("/", "/index.html", "/setup"):
                 self._send(200, _page(), "text/html; charset=utf-8")
+            elif path == "/faq":
+                self._send(200, _faq_page(), "text/html; charset=utf-8")
             elif path == "/dashboard":
                 try:
                     self._send(200, dashboard.page(), "text/html; charset=utf-8")
