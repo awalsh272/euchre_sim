@@ -65,6 +65,10 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
 - **Bias caveats to state wherever they apply:**
   - Pass values depend on `pass_mode`: heuristic overstates passing by about 0.05,
     omniscient understates it by about 0.4, nested lies between them.
+    They also depend on the heuristic dealer's suit rule (manifest `suit_rule`; missing
+    means `strength`): runs before 2026-12-06 used `suit_strength`, about 0.025 more
+    generous to passing than today's `linear`. Don't pool or compare pass values across
+    the two; rerun old settings with `--suit-rule strength`.
   - Play after the bid is double-dummy per world (strategy fusion), which flatters both
     sides' play and makes early-hand values optimistic. Measured against own-view PIMC
     play in `docs/findings/playouts_6k_w100.md`: the gain of calling is overstated by

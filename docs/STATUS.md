@@ -114,6 +114,20 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   call and +0.046 ± 0.009 for the stuck dealer in own-view play, as in the study (+0.038,
   +0.047): no measurable double-dummy bias for suit choice. In the whole bid (count ≥ 11)
   the non-dealer's switch is worth +0.006 ± 0.004 per deal, the dealer's +0.023 ± 0.006.
+- `feature/linear-suit-default`: **the owner switched both seats to the linear suit rule
+  (decision 2026-12-06).** `agents.pick_suit` / `suit_value` with per-role weights
+  `SUIT_RULE_WEIGHTS` baked in from `suit_playouts_6k_w100`'s fit (deals 6000–9999; it
+  reproduces all 12,000 picks of that run). `HeuristicAgent(suit_rule="linear")` is the
+  default for both seats (so every web bot, `PIMCAgent`'s and `RulePlayAgent`'s bidder,
+  the Hint panel and `cardsim advise` through the `heuristic` pass mode), and the count is
+  taken in the linear suit. `suit_rule="strength"` (`StudySpec`, `evaluate_bid`,
+  `--suit-rule` on `study` and `analyze-deal`) reproduces older runs. Results schema 1.2:
+  manifests record `suit_rule`, records gain `linear_suit`, and `heuristic_rule` names the
+  suit rule; `query.best_call_for` reuses a stored non-dealer pass value only from runs
+  with the same dealer rule. The coach's bid `explain` block now names the bots' suit
+  (`suit_rule`, a `value` per suit, `suit_choice` when another suit counts more) instead
+  of the highest-count suit with a `suit_strength` tie-break. The playout scripts pin
+  `suit_strength` for the runs they reproduce.
 
 - `feature/hosting`: `play-web --public` for sharing with friends: invite links
   (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
@@ -223,7 +237,7 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 `ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`),
 `playouts_6k_w100` (own-view playouts of seeds 0–5999; `playouts.csv`, not a bid study),
 `suit_playouts_6k_w100` (the same deals with the linear suit rule where its pick differs;
-needs `playouts_6k_w100`).
+needs `playouts_6k_w100`). All of these used `suit_strength` for the suit (schema < 1.2).
 
 ## Remaining work
 
@@ -243,8 +257,8 @@ In order of expected payoff. Details are in the sections below.
    (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
    opponent reading are computed for `get_advice` and `review_play` rather than offered
    as separate tools, so the tool specs did not change.
-4. **Settle the suit-choice decision:** the own-view check is done and recommends
-   switching for both seats; the owner decides (see "Studies").
+4. ~~**Settle the suit-choice decision**~~: done 2026-12-06, both seats use the linear
+   suit rule (`feature/linear-suit-default`).
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
 6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
    [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding (coach 1.2.0)
@@ -292,17 +306,16 @@ Left:
 
 ### Studies
 
-- **Decision for the owner:** whether the fitted linear suit rule replaces `suit_strength`
-  for choosing the suit (the call/pass count is now the default, see above). That also
-  changes the stuck dealer's pick and so the pass value in every later study.
-  **Recommendation: switch for both seats** ([suit_rule_playouts.md](findings/suit_rule_playouts.md)).
-  In own-view playouts the rule gains +0.046 ± 0.009 per stuck deal for the dealer
-  (+0.023 ± 0.006 per deal, counting the non-dealer's pass rate) and +0.036 ± 0.008 on the
-  non-dealer's suit choice, of which +0.006 ± 0.004 survives in the whole bid at count ≥ 11;
-  both match the study, with no double-dummy bias. If switched: take the count in the
-  linear suit, record the dealer's suit rule in study manifests (the heuristic pass value
-  drops by about 0.025, halving its known 0.05 bias), and keep `suit_strength` available
-  as an option, as `call_rule="strength"` is.
+- **Decided 2026-12-06: the linear suit rule is the bots' suit choice for both seats**
+  ([suit_rule_playouts.md](findings/suit_rule_playouts.md), `feature/linear-suit-default`).
+  In own-view playouts it gains +0.046 ± 0.009 per stuck deal for the dealer and
+  +0.036 ± 0.008 on the non-dealer's suit choice (+0.006 ± 0.004 in the whole bid at
+  count ≥ 11). Every study before this, and `playouts_6k_w100`, has a `suit_strength`
+  dealer: about 0.025 per deal more generous to passing.
+- Follow-ups of the switch: the dashboard's and `guides.call_guide`'s point count is still
+  fitted and shown on `best_strength_suit`; for new runs it could use `linear_suit`. No
+  study has been run with the linear dealer yet (a new pass-value baseline would need one;
+  ask the owner before a long run).
 - ~~Check the linear suit rule under own-view play~~: done (`suit_playouts_6k_w100`).
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
