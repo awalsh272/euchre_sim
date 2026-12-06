@@ -83,7 +83,9 @@ Smaller local models work, but they handle multi-step tool calls less reliably.
 The coach is versioned (`--coach VERSION`; see [docs/coach_eval_plan.md](docs/coach_eval_plan.md)).
 `--trace jsonl|langfuse|both` records every question (tools, tokens, cost, the reply)
 to daily JSONL files under `.cardsim-state/coach_traces/` and/or Langfuse
-(`uv sync --extra trace` and the `LANGFUSE_*` variables); `play-web` takes the same
+(`uv sync --extra trace` and the `LANGFUSE_*` variables; local traces go to the
+Langfuse environment `development` unless `LANGFUSE_TRACING_ENVIRONMENT` says otherwise,
+and `CARDSIM_TRACE_NAMES=1` records invite names instead of hashed ids); `play-web` takes the same
 options and, with the Langfuse keys set, serves the version labelled `production`.
 
 ### The web app: play, practise deals, dashboard

@@ -137,9 +137,15 @@ the README's Methodology section, or the `notes` field in results and manifests)
   only by a release. Model and effort come from the version unless `--model`/`--effort`
   override them. A web conversation keeps its version for the life of its game.
 - **Tracing never breaks the coach:** every tracer call is guarded (`QuestionTrace`),
-  and unit tests use `tests/fake_langfuse.py`, never the network. Traces hold a salted
-  hash of the player name (`trace_salt` in the state dir, or `CARDSIM_TRACE_SALT`),
-  never the name, token, cookies or IP. `--trace` is `off` by default everywhere.
+  and unit tests use `tests/fake_langfuse.py`, never the network. By default traces hold a
+  salted hash of the player name (`trace_salt` in the state dir, or `CARDSIM_TRACE_SALT`);
+  with `CARDSIM_TRACE_NAMES=1` (set in `fly.toml`) they hold the invite name itself, so
+  the Langfuse Users page shows who asked. Never the token, cookies or IP. `--trace` is
+  `off` by default everywhere.
+- **Langfuse environments:** `langfuse_client` sets the environment from
+  `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets `production`. Eval
+  uploads (`run_experiment`) are tagged `sdk-experiment` by the SDK. Filter by
+  environment in Langfuse to keep live play, local testing and evals apart.
 
 ## How to add a new game
 
