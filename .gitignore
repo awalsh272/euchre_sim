@@ -188,3 +188,6 @@ results/
 
 # play-web --public state (coach spending)
 .cardsim-state/
+
+# Local editor settings
+.vscode/

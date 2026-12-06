@@ -377,3 +377,17 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   rate), and each time the coach said it had recorded nothing and asked what the player
   bid. The one 1.1.0 failure is the other known slip: answering "should I have led
   trump?" without calling `review_play`. Cost $0.15 per 120 conversations.
+- `1.2.0` (default and `production` since 2026-12-06): **explanations for bids**
+  ([coach_explanations_plan.md](coach_explanations_plan.md)). Bid analyses carry an
+  `explain` block (`explain = true`; tool specs unchanged) and the prompt answers bids
+  with the move, the point count, the risk in words, then one line of figures; card play
+  keeps 1.1.0's answer. New monitors `cites_reason` and `grounded_count`. Against 1.1.0
+  on the same 12 cases, 10 runs each on Haiku at low effort (run
+  `20261206T003109Z-1.1.0-vs-1.2.0`): cases passed 99.2% → 97.5% (−1.7 ± 1.6), no
+  scorer outside its interval; `cites_reason` and `grounded_count` 100%, grounded cards
+  99.6% → 100%. Over the three comparison runs of the day, cases passed pool to about
+  98.6% for 1.1.0 and 97.5% for 1.2.0; the failures are the known slips (the web coach
+  answering a look-back without `review_play`, 3 in 30 for both versions). An earlier
+  1.2.0 draft that also asked for reasons on card play invented reasons about unseen
+  cards (grounded cards −1.6 ± 1.1); see the explanations plan. Cost $0.18 per 120
+  conversations (1.1.0: $0.15).
