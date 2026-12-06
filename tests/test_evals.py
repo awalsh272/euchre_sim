@@ -26,14 +26,17 @@ SETUP = "My hand is JH JD AH 9C, face-up KH QS TD AC, opponent AS KS 9H JC. Set 
 
 def test_case_file_loads_and_uses_known_expectations():
     cases = load_cases(DEFAULT_CASES)
-    assert len(cases) == 13 and len({c.id for c in cases}) == 13
+    assert len(cases) == 14 and len({c.id for c in cases}) == 14
     for c in cases:
         assert c.turns and all("{" not in t["user"] for t in c.turns), c.id
         for t in c.turns:
             assert set(t["expect"]) <= EXPECT_KEYS, (c.id, t["expect"])
     lead = next(c for c in cases if c.id == "reviews-a-past-lead")
     assert len(lead.turns) == 4  # three prelude turns, then the question
-    assert [c.id for c in load_cases(DEFAULT_CASES, ["read-only"])] == ["web-coach-reviews-a-play"]
+    assert [c.id for c in load_cases(DEFAULT_CASES, ["read-only"])] == [
+        "web-coach-reviews-a-play",
+        "web-coach-reviews-the-hand",
+    ]
 
 
 def _setup_case():
@@ -44,7 +47,7 @@ def _setup_case():
 
 
 def test_run_case_scores_a_good_and_a_bad_coach():
-    coach = CoachConfig.load("1.0.0")
+    coach = CoachConfig.load()
     good = ScriptedBackend([[("start_hand", SETUP_ARGS)], "Done.", [("get_advice", {})],
                             "Call diamonds."], usage_per_call=Usage(1000, 100, calls=1),
                            model="claude-haiku-5-5")  # fmt: skip
@@ -61,7 +64,8 @@ def test_run_case_scores_a_good_and_a_bad_coach():
     assert not run.passed
     fails = "\n".join(run.failures())
     assert "records_only_named_cards" in fails and "QC" in fails
-    assert "expect.events" in fails and "expect.state" not in fails
+    assert "expect.state" not in fails
+    assert "expect.events" not in fails  # the bid guard refused the recommended bid
 
 
 def test_run_case_starts_from_a_table_and_actions():
@@ -70,7 +74,7 @@ def test_run_case_starts_from_a_table_and_actions():
                 read_only=True, table=SETUP_ARGS,
                 actions=[["bid", "diamonds"], ["play", "JD"]])  # fmt: skip
     backend = ScriptedBackend([[("review_play", {}), ("record_play", {"card": "9H"})], "Fine."])
-    run = run_case(case, CoachConfig.load("1.0.0"), backend, samples=10)
+    run = run_case(case, CoachConfig.load(), backend, samples=10)
     fails = run.failures()
     assert fails == ["turn 1: read_only_respected: tried ['record_play']"]
 
@@ -80,12 +84,12 @@ def test_run_case_records_a_crash():
         def complete(self):
             raise RuntimeError("API down")
 
-    run = run_case(_setup_case(), CoachConfig.load("1.0.0"), Broken([]))
+    run = run_case(_setup_case(), CoachConfig.load(), Broken([]))
     assert not run.passed and run.error == "RuntimeError: API down"
 
 
 def test_suite_summary_and_compare(tmp_path):
-    coach = CoachConfig.load("1.0.0")
+    coach = CoachConfig.load()
     scripts = {
         "good": [[("start_hand", SETUP_ARGS)], "Done.", [("get_advice", {})], "Call diamonds."],
         "bad": [[("start_hand", SETUP_ARGS)], "Done.", "Call diamonds."],  # no advice
@@ -96,7 +100,10 @@ def test_suite_summary_and_compare(tmp_path):
         [_setup_case()], list(runs.values()), repeats=3, out_dir=tmp_path, samples=10,
         jobs=2, make=lambda cr: ScriptedBackend(list(scripts[which[id(cr)]])),
     )  # fmt: skip
-    good, bad = summary["coaches"]["1.0.0"], summary["coaches"]["1.0.0@claude-haiku-5-5/high"]
+    good, bad = (
+        summary["coaches"][coach.version],
+        summary["coaches"][f"{coach.version}@{coach.model}/high"],
+    )
     assert good["case_runs"]["rate"] == 1 and bad["case_runs"]["rate"] == 0
     assert bad["scorers"]["expect.tools"]["passed"] == 0
     assert good["fingerprint"] != bad["fingerprint"]
@@ -110,7 +117,7 @@ def test_suite_summary_and_compare(tmp_path):
 
 
 def test_rescore_reads_a_saved_run(tmp_path, monkeypatch):
-    coach = CoachConfig.load("1.0.0")
+    coach = CoachConfig.load()
     script = [[("start_hand", SETUP_ARGS)], "Done.", [("get_advice", {})], "Call diamonds."]
     folder, summary = run_suite([_setup_case()], [CoachRun(coach)], repeats=2,
                                 out_dir=tmp_path, samples=10,
@@ -121,8 +128,8 @@ def test_rescore_reads_a_saved_run(tmp_path, monkeypatch):
         '[[case.turn]]\nuser = "y"\n[case.turn.expect]\ntools = ["record_bid"]\n'
     )
     again = rescore(folder, cases_file)
-    assert summary["coaches"]["1.0.0"]["case_runs"]["rate"] == 1
-    assert again["coaches"]["1.0.0"]["case_runs"]["rate"] == 0  # the new expectation fails
+    assert summary["coaches"][coach.version]["case_runs"]["rate"] == 1
+    assert again["coaches"][coach.version]["case_runs"]["rate"] == 0  # the new expectation fails
     assert again["skipped"] == [] and (folder / "summary.rescored.json").exists()
 
 

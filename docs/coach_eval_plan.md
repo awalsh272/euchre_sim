@@ -424,3 +424,17 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   (−4.1 ± 2.9, mostly `review_play` and card-recording retries in both versions). Bid
   answers now read "Hearts has the highest suit value (3.22, against 3.17 for
   diamonds) ... count of 12". Cost $0.18 per 104 conversations (1.3.0: $0.17).
+- `2.0.0` (default since 2026-12-06): **hand reviews**, built on 1.4.0. A new tool,
+  `review_hand` (every decision of the hand graded on what was visible then, `explain`
+  blocks for the worst and best moves, the biggest swings in the chance of winning the
+  hand), so a major version: 1.x configs no longer match the tools and cannot run. The
+  prompt adds a review answer (Overall, Best moves, Worst moves, Turning points,
+  Advice) for the web game's **Review game** button, which sends a fixed message. New
+  case `web-coach-reviews-the-hand` (14 cases). On Haiku at low effort, 8 runs of
+  every case (run `20261206T053621Z-2.0.0`): **cases passed 112/112 (100%)**; against
+  run `20261206T052050Z-1.3.0-vs-1.4.0` (`evals.compare` on the summaries), no
+  regression against 1.3.0 or 1.4.0. 1.x cannot run beside it, so
+  `coach_registry.py promote 2.0.0` takes an explicit pair of runs: `--run` the
+  1.3.0-vs-1.4.0 run and this one. Until the label moves, `--coach auto` finds the
+  `production` label on a 1.x version with other tools and falls back to the bundled
+  default, 2.0.0, with a logged warning. Cost $0.20 per 112 conversations.

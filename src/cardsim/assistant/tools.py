@@ -9,6 +9,7 @@ can read the message and correct itself.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
 from collections.abc import Callable, Iterator
@@ -16,16 +17,25 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from cardsim.analysis.advice import advise
+from cardsim.analysis.advice import advise, position_seed
 from cardsim.analysis.features import hand_features
 from cardsim.analysis.query import DEFAULT_RESULTS, call_success_rate, list_runs, load_manifest
+from cardsim.analysis.review import review_hand as _review_hand
 from cardsim.assistant.explain import cost_in_words, explain_bid
 from cardsim.assistant.explain_play import contrast_cards, equal_cards, explain_play
 from cardsim.games.euchre.rules import EUCHRE_SPEC
 from cardsim.games.euchre.tracker import TableTracker, parse_card
 from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
 
-__all__ = ["RULES_TEXT", "TOOL_SPECS", "TableSession", "ToolError", "run_tool", "tool_specs"]
+__all__ = [
+    "RULES_TEXT",
+    "TOOL_SPECS",
+    "TableSession",
+    "ToolError",
+    "hand_review",
+    "run_tool",
+    "tool_specs",
+]
 
 
 class ToolError(ValueError):
@@ -82,6 +92,7 @@ class TableSession:
     player_message: str | None = None
     explain: bool = False
     explain_play: bool = False
+    _review: tuple[tuple[Any, ...], Any] | None = field(default=None, repr=False)
 
     @classmethod
     def from_file(cls, path: str | Path, **kwargs: Any) -> TableSession:
@@ -371,6 +382,96 @@ def review_play(
     return a
 
 
+def hand_review(session: TableSession) -> dict[str, Any]:
+    """Return :func:`~cardsim.analysis.review.review_hand` of the tracked hand, cached.
+
+    The review (with the win-chance ``timeline``) is kept for the last position and
+    settings, so the web game's chart and the coach's ``review_hand`` tool, asked about
+    the same hand, run the analysis once and give the same figures.
+
+    Parameters
+    ----------
+    session : TableSession
+        The session; analyzes with ``samples`` worlds per decision.
+
+    Returns
+    -------
+    dict
+        The review (JSON-serializable).
+
+    Raises
+    ------
+    ValueError
+        If the player has made no decision yet this hand.
+    """
+    return _cached_review(session)[0]
+
+
+def _cached_review(
+    session: TableSession,
+) -> tuple[dict[str, Any], dict[int, tuple[TableTracker, dict[str, Any]]]]:
+    """Return the review and, per decision index, the tracker before it and its analysis."""
+    t = session.need_tracker()
+    n = _n_samples(session, None)
+    key = (position_seed(t), n, session.pass_mode)
+    if session._review is not None and session._review[0] == key:
+        return session._review[1]
+    kept: dict[int, tuple[TableTracker, dict[str, Any]]] = {}
+
+    def keep(d: dict[str, Any], before: TableTracker, a: dict[str, Any]) -> None:
+        kept[d["index"]] = (before, a)
+
+    r = _review_hand(t, n_samples=n, pass_mode=session.pass_mode, on_decision=keep)
+    session._review = (key, (r, kept))
+    return r, kept
+
+
+def _swings(timeline: list[dict[str, Any]], k: int = 3) -> list[dict[str, Any]]:
+    """Return the ``k`` moves that changed the player's win chance the most."""
+    out = []
+    for prev, p in itertools.pairwise(timeline):
+        out.append({"move": p["label"], "trick": p["trick"], "before": prev["win"],
+                    "after": p["win"], "change": round(p["win"] - prev["win"], 3)})  # fmt: skip
+    return sorted(out, key=lambda x: -abs(x["change"]))[:k]
+
+
+def review_hand(session: TableSession) -> dict[str, Any]:
+    """Look back over every decision the player made this hand (the coach's tool).
+
+    Gives each decision's grade and cost, the worst and best moves with plain-words
+    reasons (``explain``, when the coach version has it), the moves that swung the
+    player's chance of winning the hand most, and the result.
+    """
+    t = session.need_tracker()
+    r, kept = _cached_review(session)
+    picked = set(r["summary"]["worst"]) | set(r["summary"]["best_moves"])
+    decisions = []
+    for d in r["decisions"]:
+        out = dict(d)
+        if d["index"] in picked and not d["forced"]:
+            before, a = kept[d["index"]]
+            a = dict(a)
+            _add_explain(session, before, a)
+            if "explain" in a:
+                e = a["explain"]
+                e["cost_in_words"] = cost_in_words(d["ev_lost"])
+                if d["kind"] == "play" and d["move"] != d["best"]:
+                    s = before.state
+                    if not equal_cards(s, parse_card(d["move"]), parse_card(d["best"])):
+                        e["your_card_vs_best"] = contrast_cards(e["cards"], d["move"], d["best"])
+                out["explain"] = e
+        decisions.append(out)
+    return {
+        "hand_over": r["hand_over"],
+        "result": r["result"],
+        "summary": r["summary"],
+        "decisions": decisions,
+        "biggest_swings": _swings(r["timeline"]),
+        "final_table": t.summary() if r["hand_over"] else None,
+        "notes": r["notes"],
+    }
+
+
 def current_hand_features(session: TableSession) -> dict[str, Any]:
     """Return the study-record features of the tracked hand's visible cards."""
     t = session.need_tracker()
@@ -559,6 +660,19 @@ TOOL_SPECS: list[dict[str, Any]] = [
         "mutates": False,
     },
     {
+        "name": "review_hand",
+        "description": "Look back over the whole hand (e.g. 'review the hand I just played', "
+        "'what were my best and worst moves?'). Re-analyzes every bid and card the player "
+        "chose, each using only what was visible then, and returns per decision: kind, "
+        "trick, move, best, ev_lost and grade (best, good = within the analysis's noise, "
+        "inaccuracy, mistake, blunder, forced); summary (counts, ev_lost_total, worst and "
+        "best_moves as decision indices); explain blocks for those worst and best moves; "
+        "biggest_swings (the moves that changed the player's chance of winning the hand "
+        "most); and the result. Works mid-hand too (hand_over false). Takes several seconds.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+        "mutates": False,
+    },
+    {
         "name": "start_hand",
         "description": "Start tracking a new hand from the player's seat. Replaces any "
         "current hand. " + _CARDS,
@@ -692,6 +806,7 @@ _FUNCS: dict[str, Callable[..., dict[str, Any]]] = {
     "get_advice": get_advice,
     "review_bid": review_bid,
     "review_play": review_play,
+    "review_hand": review_hand,
     "start_hand": start_hand,
     "record_bid": record_bid,
     "record_play": record_play,

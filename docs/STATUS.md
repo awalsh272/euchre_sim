@@ -234,6 +234,26 @@ In 0.6.0 (since 0.5.0):
   Langfuse keys `--trace both` now logs a warning and keeps JSONL only (it used to stop
   the server, which the CI Docker smoke test caught).
 
+Since 0.6.0 (not released yet):
+- `feature/review-game`: a **Review game** button beside **Next hand** (and on a
+  finished practice deal). It opens a review panel: every bid and card you chose,
+  graded on what you could see then (`analysis/review.py`: best, close to best = within
+  2 SE, inaccuracy, mistake from 0.15 points given up, blunder from 0.5, forced), a
+  chart of your chance of winning the hand after every move (double-dummy over 100
+  worlds from your view, so both sides play perfectly from each point; exact at the
+  end) with your moves marked by grade and a hover tooltip, and a table of your moves.
+  About 4 s a hand at 200 worlds. Then it sends the coach a fixed request; **coach
+  2.0.0** (new default) has the tool `review_hand` and answers with Overall, Best moves,
+  Worst moves, Turning points and Advice. The page and the tool share one cached
+  analysis (`tools.hand_review`), so their figures match. New eval case
+  `web-coach-reviews-the-hand`; 2.0.0 is built on 1.4.0 and passed all 112 runs of the suite (14 cases × 8). A tool
+  change is a major version, so 1.x configs no longer run (the eval and registry tests
+  now use 2.0.0). Left for the owner: move the Langfuse `production` label to 2.0.0
+  (`promote` with `--run` the 1.3.0-vs-1.4.0 run and `20261206T053621Z-2.0.0`, see the coach versions list in
+  [coach_eval_plan.md](coach_eval_plan.md)); until then the app falls back to the
+  bundled 2.0.0 with a warning. The review covers one hand; a whole-match review (win
+  chance of the match after each hand) was considered and not built.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
