@@ -34,7 +34,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
+Released and deployed **0.6.1** (tag `v0.6.1`): the FAQ page and the suit-rule playouts study
+(under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
 registry, the bid guard, plain-words explanations for bids and card play (coach
 1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
 trump badge, a CI Docker build and deploys from release tags (under "In 0.6.0" below),
@@ -184,6 +185,12 @@ In 0.5.0 (since 0.4.1):
   for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
+
+In 0.6.1 (since 0.6.0):
+
+- `feature/faq-page`: an FAQ page in the web app (see "Web app").
+- `feature/suit-rule-playouts`: the suit-rule playouts study (scripts and findings only;
+  the app is unchanged).
 
 In 0.6.0 (since 0.5.0):
 
@@ -520,7 +527,12 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-06: 0.6.0 is live at `https://cardsim-euchre.fly.dev`**, the first
+- **Deployed 2026-12-06: 0.6.1 is live at `https://cardsim-euchre.fly.dev`** (the FAQ
+  page), by the `Deploy` Action (run 47612870569 on the `v0.6.1` tag push; all steps
+  passed, including its `/healthz` smoke check). Checked after it from outside:
+  `/healthz` 200, and `/faq` without an invite gives the invite-only page (403) rather
+  than the API's 401 for an unknown path, so the new route is served.
+- 0.6.0 (2026-12-06) was the first
   release deployed by the `Deploy` Action (run 47609941992 on the `v0.6.0` tag push:
   ruff + pytest, `flyctl deploy`, `/healthz`). Checked after it: machine version 3,
   `/healthz` 200, `cardsim.__version__` 0.6.0 on the machine, the staged `LANGFUSE_*`
