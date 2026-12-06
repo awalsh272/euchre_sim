@@ -124,6 +124,9 @@
   .deck { display: grid; grid-template-columns: repeat(6, 38px); gap: 6px 6px; margin: 8px 0 4px; }
   .mini.used { opacity: .22; }
   .setupfoot { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .btn .spin { width: 10px; height: 10px; border-color: rgba(255,255,255,.4); border-top-color: #fff; margin-right: 6px; }
+  .btn.working:disabled { opacity: .85; cursor: progress; }
+  .dealing { color: var(--muted); font-size: 12.5px; margin-top: 8px; text-align: right; animation: banner-in .3s ease-out; }
   .review { grid-column: 1 / -1; }
   .review h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
   .revsum { font-size: 14px; margin: 0 0 6px; }
@@ -223,6 +226,7 @@
     <button class="btn" id="setupclear">Clear</button>
     <button class="btn primary" id="setupdeal">Deal it</button>
   </div>
+  <div class="dealing" id="setupdealing" hidden>Shuffling and setting up the hand; this takes a few seconds.</div>
   <div class="err" id="setuperr"></div>
 </div>
 </div>
@@ -556,8 +560,19 @@ document.querySelectorAll(".appnav a[data-spa]").forEach(a =>
 $("setupclear").onclick = () => { for (const [k] of TARGETS) setupCards[k] = []; activeTarget = "hand"; renderSetup(); };
 $("setupdeal").onclick = async () => {
   const setup = {...Object.fromEntries(TARGETS.map(([k]) => [k, [...setupCards[k]]])), dealer: $("setupdealer").value};
+  const btn = $("setupdeal"), label = btn.textContent;
+  btn.disabled = $("setupclear").disabled = true;
+  btn.classList.add("working");
+  btn.innerHTML = '<span class="spin"></span>Dealing…';
+  $("setuperr").textContent = "";
+  $("setupdealing").hidden = false;
   try { await newHand(false, setup); go("/"); }
   catch (e) { $("setuperr").textContent = e.message; }
+  finally {
+    btn.textContent = label; btn.classList.remove("working");
+    btn.disabled = $("setupclear").disabled = false;
+    $("setupdealing").hidden = true;
+  }
 };
 
 function clearHint() {
