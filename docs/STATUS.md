@@ -168,6 +168,10 @@ In 0.5.0 (since 0.4.1):
   for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
+- `feature/coach-clear`: a **Clear** button in the web coach panel (or `/clear` typed in
+  the chat box) empties the chat and starts the coach afresh on the same hand
+  (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
+  `cardsim assistant` takes `/clear` as well as `/reset`.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
@@ -201,8 +205,9 @@ In order of expected payoff. Details are in the sections below.
 6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
    [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding is done
    (coach 1.2.0); card play next, which takes in priority 3's tools.
-7. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1 done
-   (configs, scorers, cases, runner, baseline); PR 2 (Langfuse) and PR 3 left. Not
+7. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1
+   (configs, scorers, cases, runner, baseline) and PR 2 (tracing, Langfuse registry,
+   eval upload) done; PR 3 left. Not
    ranked against the others by the owner yet.
 
 ### Card play
@@ -276,10 +281,23 @@ for the whole run.** The failures are real slips: recording the bid it just
 recommended (about 13% of setup turns) and once skipping `review_play` in the web
 coach. Details in the plan's "Baseline" section.
 
-Left: PR 2 (JSONL and Langfuse tracing, `coach_registry.py` push/promote/rollback, the
-hosted app following the `production` label, `--upload`; the owner creates the
-Langfuse project and keys), PR 3 (online scores, feedback buttons, logging notice,
-weekly judge review with its calibration, trace-to-case). Grow the cases toward 25.
+Done on `feature/coach-evals-pr2` (PR 2): `assistant/tracing.py` (`NullTracer`,
+`JsonlTracer` with 90-day daily files, `LangfuseTracer` on the Langfuse SDK 5.3 /
+OpenTelemetry, one shared trace id; `--trace off|jsonl|langfuse|both` on `assistant`
+and `play-web`, off by default), `assistant/registry.py` + `scripts/coach_registry.py`
+(`push`, `status`, `promote` gated on a saved eval comparison, `rollback` via a
+`previous` label), the web app following the `production` label (`--coach auto`,
+bundled config only, logged fallback to the default), and `scripts/coach_eval.py
+--upload` / `--upload-run` (dataset `coach-cases`, one experiment per coach replayed
+from the saved run, no new model calls). The `langfuse` package is the `trace` extra,
+installed in the Docker image. Details in the plan's "PR 2 as built".
+
+Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
+its calibration, trace-to-case); then turn tracing on in the `Dockerfile` `CMD`
+(`--trace both`) once the panel tells friends questions are logged. For the hosted app
+the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
+`LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
+`LANGFUSE_HOST` for the URL. Grow the cases toward 25.
 A tool spec change now needs a new major coach version (a test fails until there is
 one). Open for the owner: Langfuse region, the online judge model, a feedback comment
 box.
@@ -309,8 +327,13 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 - The 1.2.0 prompt answers: the move in bold, why (the count), the risk in words, then
   one line of figures.
 - Scorers `cites_reason` and `grounded_count` (monitors).
-- 1.2.0 is the default coach. Eval against 1.1.0 (12 cases × 10): no scorer outside
-  its interval; details in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+- 1.2.0 is a candidate: `DEFAULT_COACH_VERSION` and the Langfuse `production` label
+  stay on 1.1.0 until the owner has read some 1.2.0 answers. Eval against 1.1.0 (12
+  cases × 10): no scorer outside its interval; details in
+  [coach_eval_plan.md](coach_eval_plan.md), "Coach versions". To promote: `cardsim
+  assistant --coach 1.2.0` to try it, then `scripts/coach_registry.py push` and
+  `promote 1.2.0 --run 20261206T003109Z-1.1.0-vs-1.2.0` (the run is local, under
+  `results/`), and set `DEFAULT_COACH_VERSION` to match in a PR.
 - Left: card play (the play guide's rule for each candidate card, card facts, the
   opponent-reading figures), then phase 3. The owner should read a few 1.2.0 answers
   next to 1.1.0's.

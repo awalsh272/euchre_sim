@@ -20,6 +20,8 @@ path                  method  body / result
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
 ``/api/chat``         POST    ``{"message": text, "effort": "low"}`` (effort optional)
                               -> ``{"reply", "tools"}``
+``/api/chat/clear``   POST    forget the coach conversation (the hand is kept)
+                              -> ``{"state"}``
 ``/join/<token>``     GET     open an invite link: sets the sign-in cookie
 ``/healthz``          GET     ``ok`` (for a host's health check; never gated)
 ====================  ======  ==============================================
@@ -57,6 +59,7 @@ from cardsim.analysis.advice import advise
 from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import EFFORTS, Backend
+from cardsim.assistant.coaches import CoachConfig
 from cardsim.assistant.tools import TableSession
 from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent, RulePlayAgent
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
@@ -110,18 +113,26 @@ class WebGame:
         Worlds per hint.
     backend_factory : callable, optional
         Returns a chat :class:`~cardsim.assistant.backends.Backend` for the coach;
-        called on the first chat message. ``None`` disables the coach.
+        called on the first chat message (with the chosen
+        :class:`~cardsim.assistant.coaches.CoachConfig` when ``coach_source`` is set).
+        ``None`` disables the coach.
     results_dir : str, default "results"
         Study results the coach may quote.
-    coach_effort : str, default "low"
+    coach_effort : str, optional
         Reasoning effort for the coach's model (Anthropic backends only); the page can
-        change it per message.
+        change it per message. Default: the coach version's own effort.
     bot : str, default "heuristic"
         Opponent, a key of :data:`BOTS` (``cardsim play-web`` defaults to ``"pimc"``).
     coach_max_steps : int, default 8
         Model calls the coach may make per question.
     lock_effort : bool, default False
         Ignore effort changes from the page (a shared server fixes it).
+    coach_source : CoachSource, optional
+        Picks the coach version when the conversation starts (a fixed version or the
+        Langfuse ``production`` label, see :mod:`cardsim.assistant.registry`); the
+        conversation keeps it. Default: the bundled default version.
+    tracer : Tracer, optional
+        Traces every coach question (see :mod:`cardsim.assistant.tracing`).
     """
 
     def __init__(
@@ -133,10 +144,12 @@ class WebGame:
         samples: int = 200,
         backend_factory: Callable[[], Backend] | None = None,
         results_dir: str = "results",
-        coach_effort: str = "low",
+        coach_effort: str | None = None,
         bot: str = "heuristic",
         coach_max_steps: int = 8,
         lock_effort: bool = False,
+        coach_source: Any = None,
+        tracer: Any = None,
     ) -> None:
         self.game = game or TwoHandedEuchre()
         self.human = human
@@ -147,9 +160,14 @@ class WebGame:
         self.lock = threading.Lock()
         self.backend_factory = backend_factory
         self.results_dir = results_dir
+        self._effort_from_coach = coach_effort is None
+        coach_effort = coach_effort or CoachConfig.load().effort
         if coach_effort not in EFFORTS:
             raise ValueError(f"unknown effort {coach_effort!r}; choose from {EFFORTS}")
         self.coach_effort = coach_effort
+        self.coach_source = coach_source
+        self.tracer = tracer
+        self.game_id = secrets.token_hex(6)
         self.coach_max_steps = coach_max_steps
         self.lock_effort = lock_effort
         self.last_chat_cost = 0.0
@@ -450,7 +468,9 @@ class WebGame:
         n = max(10, min(int(samples or self.samples), 2000))
         return advise(self.tracker, n_samples=n, seed=self.hand_no)
 
-    def chat(self, message: str, effort: str | None = None) -> dict[str, Any]:
+    def chat(
+        self, message: str, effort: str | None = None, player: str | None = None
+    ) -> dict[str, Any]:
         """Ask the coach; returns ``reply`` and the ``tools`` it called.
 
         Parameters
@@ -461,6 +481,8 @@ class WebGame:
             New reasoning effort for this and later messages (one of
             :data:`~cardsim.assistant.backends.EFFORTS`; Anthropic backends only).
             Ignored when ``lock_effort`` is set.
+        player : str, optional
+            Who asked (an invite name; traces keep only a salted hash of it).
 
         Afterwards :attr:`last_chat_cost` holds what the question cost in US dollars
         (from the backend's token counts; 0 if it reports none), even if it failed.
@@ -477,15 +499,25 @@ class WebGame:
             if effort not in EFFORTS:
                 raise ValueError(f"unknown effort {effort!r}; choose from {EFFORTS}")
             self.coach_effort = effort
+            self._effort_from_coach = False
         if self.backend_factory is None:
             raise RuntimeError("the coach is off; start the server with a --backend")
         if self.assistant is None:
+            choice = self.coach_source.current() if self.coach_source is not None else None
             try:
-                backend = self.backend_factory()
+                backend = self.backend_factory(choice.coach) if choice else self.backend_factory()
             except Exception as exc:
                 self.assistant_error = str(exc)
                 raise RuntimeError(f"cannot start the coach: {exc}") from exc
-            self.assistant = Assistant(self.session, backend, max_steps=self.coach_max_steps)
+            self.assistant = Assistant(self.session, backend, max_steps=self.coach_max_steps,
+                                       coach=choice.coach if choice else None,
+                                       tracer=self.tracer)  # fmt: skip
+            self.assistant.trace_context.update(
+                conversation=self.game_id, prompt=choice.prompt if choice else None
+            )
+            if self._effort_from_coach:
+                self.coach_effort = self.assistant.coach.effort
+        self.assistant.trace_context.update(player=player or "local", hand=self.hand_no)
         if hasattr(self.assistant.backend, "effort"):
             self.assistant.backend.effort = self.coach_effort
         calls: list[dict[str, Any]] = []
@@ -501,6 +533,11 @@ class WebGame:
             if usage is not None:
                 self.last_chat_cost = usage.minus(before).cost(getattr(backend, "model", ""))
         return {"reply": reply, "tools": calls}
+
+    def clear_chat(self) -> None:
+        """Forget the coach conversation; the hand and the coach's view of it are kept."""
+        if self.assistant is not None:
+            self.assistant.reset()
 
 
 def warm_up(game: WebGame) -> None:
@@ -826,7 +863,7 @@ def make_server(
                 self._json({"error": f"bad request: {exc}"}, HTTPStatus.BAD_REQUEST)
                 return
             path = self.path.split("?")[0]
-            if path not in (*COMPUTE_PATHS, "/api/chat"):
+            if path not in (*COMPUTE_PATHS, "/api/chat", "/api/chat/clear"):
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 return
             try:
@@ -836,6 +873,9 @@ def make_server(
                         out = self._chat(g, str(body.get("message", "")), body.get("effort"))
                         if out is None:
                             return
+                    elif path == "/api/chat/clear":  # no model call: no quota or compute slot
+                        g.clear_chat()
+                        out = {"state": self._view(g)}
                     else:
                         if not hosting.slots.acquire(timeout=hosting.compute_wait):
                             self._json({"error": "the server is busy; try again in a moment"},
@@ -867,7 +907,7 @@ def make_server(
 
         def _chat(self, g: WebGame, message: str, effort: Any) -> dict[str, Any] | None:
             if guard is None:
-                return g.chat(message, effort)
+                return g.chat(message, effort, self._who())
             who = self._who()
             refused = guard.admit(who, message)
             if refused is not None:
@@ -875,7 +915,7 @@ def make_server(
                            HTTPStatus.TOO_MANY_REQUESTS)  # fmt: skip
                 return None
             try:
-                out = g.chat(message, effort)
+                out = g.chat(message, effort, who)
             finally:
                 guard.charge(who, g.last_chat_cost)
             out["coach_quota"] = guard.status(who)

@@ -14,9 +14,10 @@ the hosted app. This page plans three things:
 - **Online monitoring:** every question on the hosted app is traced and scored, with
   player feedback, so drift and new slips show up without anyone reporting them.
 
-> **Status (2026-12-05):** PR 1 is built: phase 1's coach configs (the Langfuse
-> registry is PR 2), phase 2's scorers (without the LLM judge) and phase 3's cases and
-> runner (without `--upload`). Baseline: [below](#baseline-coach-100-2026-12-05).
+> **Status (2026-12-05):** PR 1 is built: phase 1's coach configs, phase 2's scorers
+> (without the LLM judge) and phase 3's cases and runner. Baseline:
+> [below](#baseline-coach-100-2026-12-05). PR 2 is built: the Langfuse registry,
+> phase 3's `--upload` and phase 4's tracing ([as built](#pr-2-as-built-2026-12-05)).
 
 Agreed with the owner (2026-12-05):
 
@@ -251,7 +252,7 @@ behaviour was. Every real slip becomes a case, so the offline set follows the pl
   day, so about 30k units a month plus about 1–2k per eval run. If it gets close, drop
   tool spans' payloads or sample traces; the JSONL keeps everything regardless.
 - **Secrets:** the owner creates the Langfuse project and sets `LANGFUSE_PUBLIC_KEY`,
-  `LANGFUSE_SECRET_KEY` and `LANGFUSE_HOST` locally and as Fly secrets; never in chat or
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (the SDK also reads `LANGFUSE_HOST`) locally and as Fly secrets; never in chat or
   the repo. Claude asks before any `fly` command that changes resources.
 
 ## Order of work
@@ -299,6 +300,66 @@ fixes below; fingerprint `be45d941fbb3`).
   expectation now accepts a `review_play` call with both trick and card, as the old
   test did.
 
+## PR 2 as built (2026-12-05)
+
+- **Tracing** (`cardsim.assistant.tracing`): the `Assistant` calls
+  `tracer.start(self, message)` and reports each model call and tool call to the
+  returned `QuestionTrace`, which builds the record and feeds the sinks. Every sink
+  call is guarded: an error is logged, the sink is dropped for that question, the
+  coach answers anyway. A question gets one random 32-hex id, used as the JSONL
+  record's `id` and as the Langfuse trace id, so the two can be joined (and PR 3's
+  feedback can score the trace). JSONL records also hold `table_before`, so a turn can
+  be replayed. Langfuse: a root `agent` observation per question, a `generation` per
+  model call (tokens, cost from `PRICES`, latency, stop), a `tool` observation per tool
+  call; `propagate_attributes` sets the user (hashed player), session (hashed player +
+  game id), tags `coach_version:…`, `fingerprint:…`, `model:…`, `effort:…`,
+  `read_only`/`recording`, and the prompt link. `--trace` is **off by default** on both
+  commands until PR 3's notice tells friends.
+- **Registry** (`cardsim.assistant.registry`, `scripts/coach_registry.py`): `push`
+  makes each config not yet there a version of the text prompt `coach` (text = the
+  system prompt with its `{extra}` slot; JSON config = every other field of the
+  config, so later fields such as `bid_guard` go along, plus the git commit); the
+  first push labels the bundled default `production`. `promote VERSION` needs a saved
+  run (newest under `results/coach_evals/`, or `--run`) holding the production version
+  and VERSION each at its own model and effort, and refuses on any regression from
+  `evals.compare`; the old version gets the label `previous`, which `rollback` restores
+  (or `rollback --to VERSION`). Labels can also be moved by hand in the UI.
+- **Following the label** (`CoachSource`): `play-web --coach auto` (the default)
+  fetches `production` at startup and for each new game, through the SDK cache
+  (5 minutes, refreshed in the background). It runs the **bundled** config of the
+  labelled version, never the fetched text (a text mismatch is logged), and falls back
+  to `DEFAULT_COACH_VERSION`, logging why, when Langfuse is unreachable (then no new
+  fetch for 5 minutes), the version is not bundled, or its tools fingerprint differs.
+  A game's coach keeps its version; its model and effort come from the version unless
+  `--model`/`--effort` override them. `cardsim assistant` takes `--coach` too
+  (default: the bundled default).
+- **Upload** (`cardsim.assistant.langfuse_evals`): `scripts/coach_eval.py --upload`
+  (after a run) or `--upload-run RUN` (a saved one) syncs the case file to the dataset
+  `coach-cases` (item id `coach-cases-<case>`, removed cases archived) and records one
+  experiment per coach (run name `<label> <run time>`), through
+  `client.run_experiment`. Its task replays each saved conversation as spans (no model
+  calls, so an upload is free) and its evaluators report today's scorers
+  (`evals.saved_runs`): `case_passed`, each scorer's share of turns passed,
+  `cost_usd`, `latency_s`, and a run-level `case_pass_rate`.
+- **Tests** use `tests/fake_langfuse.py`, never the network.
+- **Smoke test against Langfuse Cloud:** 2026-12-06, US region (`LANGFUSE_BASE_URL`).
+  `coach_registry.py push` created prompt `coach` v1 (coach 1.0.0) and v2 (1.1.0,
+  labelled `production`, with `bid_guard = true` in its config); `push --candidate
+  1.0.0` showed that Langfuse label updates only add labels (a label leaves the version
+  that had it; an empty update removes nothing), which is how the code treats them.
+  One `cardsim assistant --coach production --trace both` question gave a JSONL record
+  and a Langfuse trace with the same id: an `agent` root, a generation per model call
+  linked to prompt `coach` v2 with tokens and cost, a tool span per tool call, the
+  hashed user, the session, and the version tags. It also showed the Anthropic SDK's
+  own OpenTelemetry spans (`anthropic.messages.create`) arriving beside ours, which
+  would count every call's cost twice; the client now exports only Langfuse's own spans
+  (`should_export_span=is_langfuse_span`). A 1-repeat `--upload` of two cases ($0.002)
+  created the dataset `coach-cases` (12 items) and an experiment with every scorer as a
+  score. Uploading the saved 10-repeat run `20261205T234055Z-1.0.0-vs-1.1.0` (no model
+  calls, 44 s) gave two experiments of 120 conversations each, repeats of one item
+  kept, with `case_pass_rate` 0.95 (1.0.0) and 0.992 (1.1.0), as in the run's summary.
+  Langfuse shows each experiment under its run name (`<label> <time>`).
+
 ## Coach versions
 
 Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
@@ -316,7 +377,7 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   rate), and each time the coach said it had recorded nothing and asked what the player
   bid. The one 1.1.0 failure is the other known slip: answering "should I have led
   trump?" without calling `review_play`. Cost $0.15 per 120 conversations.
-- `1.2.0` (default since 2026-12-05): **explanations for bids**
+- `1.2.0` (candidate, 2026-12-05; not yet promoted): **explanations for bids**
   ([coach_explanations_plan.md](coach_explanations_plan.md)). Bid analyses carry an
   `explain` block (`explain = true`; tool specs unchanged) and the prompt answers bids
   with the move, the point count, the risk in words, then one line of figures; card play

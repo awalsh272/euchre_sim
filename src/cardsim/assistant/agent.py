@@ -14,6 +14,7 @@ from typing import Any
 from cardsim.assistant.backends import Backend
 from cardsim.assistant.coaches import CoachConfig
 from cardsim.assistant.tools import TableSession, run_tool, tool_specs
+from cardsim.assistant.tracing import NullTracer, QuestionTrace, Tracer
 
 __all__ = ["SYSTEM_PROMPT", "Assistant"]
 
@@ -44,6 +45,8 @@ class Assistant:
     on_tool : callable, optional
         Called as ``on_tool(name, args, result)`` after every tool call (for progress
         display or logging).
+    tracer : Tracer, optional
+        Traces every question (default :class:`~cardsim.assistant.tracing.NullTracer`).
 
     Attributes
     ----------
@@ -52,6 +55,11 @@ class Assistant:
         ``"step_limit"``.
     last_model_calls : int
         Model calls the last :meth:`ask` made.
+    last_trace_id : str
+        Id of the last question's trace (empty when not traced).
+    trace_context : dict
+        What the tracer cannot know: ``player`` (a name, hashed by the tracer),
+        ``conversation``, ``hand`` and ``prompt`` (Langfuse prompt name and version).
     """
 
     def __init__(
@@ -62,12 +70,16 @@ class Assistant:
         coach: CoachConfig | None = None,
         max_steps: int | None = None,
         on_tool: Callable[[str, dict[str, Any], dict[str, Any]], None] | None = None,
+        tracer: Tracer | None = None,
     ) -> None:
         self.session = session
         self.backend = backend
         self.coach = coach or CoachConfig.load()
         self.max_steps = max_steps or self.coach.max_steps
         self.on_tool = on_tool
+        self.tracer = tracer or NullTracer()
+        self.trace_context: dict[str, Any] = {}
+        self.last_trace_id = ""
         self.last_stop = ""
         self.last_model_calls = 0
         self.reset()
@@ -103,24 +115,39 @@ class Assistant:
         str
             The model's answer.
         """
+        trace = self.tracer.start(self, text)
+        self.last_trace_id = trace.id
+        try:
+            answer = self._ask(text, trace)
+        except BaseException as exc:
+            trace.end("", "error", f"{type(exc).__name__}: {exc}")
+            raise
+        trace.end(answer, self.last_stop)
+        return answer
+
+    def _ask(self, text: str, trace: QuestionTrace) -> str:
         if self.coach.bid_guard:
             self.session.player_message = text
         self.backend.add_user(text)
         self.last_model_calls = 0
         for _ in range(self.max_steps):
+            trace.model_start()
             reply = self.backend.complete()
+            trace.model_end(reply)
             self.last_model_calls += 1
             if not reply.calls:
                 self.last_stop = "refusal" if reply.stop == "refusal" else "end"
                 return reply.text.strip()
             results = []
             for call in reply.calls:
+                trace.tool_start(call.name, call.args)
                 if call.bad_args is not None:
                     result: dict[str, Any] = {
                         "error": f"arguments were not a JSON object: {call.bad_args[:200]}"
                     }
                 else:
                     result = run_tool(self.session, call.name, call.args)
+                trace.tool_end(result)
                 if self.on_tool:
                     self.on_tool(call.name, call.args, result)
                 results.append((call, json.dumps(result, default=str), "error" in result))
