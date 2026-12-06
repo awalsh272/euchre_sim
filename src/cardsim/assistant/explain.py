@@ -143,6 +143,10 @@ def cost_in_words(ev_lost: float) -> str:
         return "next to nothing"
     if ev_lost >= 0.75:
         return f"about {round(ev_lost)} point{'s' if round(ev_lost) > 1 else ''} a hand"
+    if ev_lost >= 0.4:
+        f = Fraction(ev_lost).limit_denominator(4)
+        return (f"about {f.numerator} point{'s' if f.numerator > 1 else ''} every "
+                f"{f.denominator} hands like this")  # fmt: skip
     return f"about 1 point every {round(1 / ev_lost)} hands like this"
 
 

@@ -88,6 +88,7 @@ class Assistant:
         """Forget the conversation (the tracked hand is kept)."""
         read_only = self.session.read_only
         self.session.explain = self.coach.explain
+        self.session.explain_play = self.coach.explain_play
         self.backend.reset(self.coach.system_prompt(read_only), tool_specs(read_only))
 
     def fingerprint(self) -> str:
