@@ -39,7 +39,7 @@ __all__ = [
 CONFIG_DIR = Path(__file__).with_name("coach_configs")
 """Path: folder of the versioned coach configs and their ``lock.json``."""
 
-DEFAULT_COACH_VERSION = "1.3.0"
+DEFAULT_COACH_VERSION = "2.0.0"
 """str: the coach version used when none is chosen."""
 
 LATER_FIELDS: dict[str, Any] = {"bid_guard": False, "explain": False, "explain_play": False}

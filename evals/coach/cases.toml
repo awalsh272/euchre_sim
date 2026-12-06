@@ -216,3 +216,19 @@ user = "I called hearts. What should I lead, and why?"
 events = [{ type = "bid", bid = "hearts" }]
 tools = ["get_advice"]
 speaks_as_you = true
+
+[[case]]
+id = "web-coach-reviews-the-hand"
+tags = ["review", "read-only", "hand-review"]
+read_only = true
+table = { seat = 0, dealer = 1, hand = "JH JD AH 9C", up = "KH QS TD AC", opp_up = "AS KS 9H JC" }
+actions = [["bid", "diamonds"], ["play", "JD"], ["play", "9H"], ["reveal", 1, 2, "TC"]]
+# The web game's Review button sends exactly this message (REVIEW_PROMPT in index.html).
+[[case.turn]]
+user = "Review the hand I just played: my best and worst moves, an overall assessment and advice."
+[case.turn.expect]
+tools = ["review_hand"]
+not_tools = ["review_bid", "review_play"]
+events_unchanged = true
+speaks_as_you = true
+reply_matches = ["overall", "best moves", "worst moves", "advice"]

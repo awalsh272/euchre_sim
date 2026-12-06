@@ -124,6 +124,28 @@
   .deck { display: grid; grid-template-columns: repeat(6, 38px); gap: 6px 6px; margin: 8px 0 4px; }
   .mini.used { opacity: .22; }
   .setupfoot { display: flex; gap: 8px; align-items: center; margin-top: 12px; flex-wrap: wrap; }
+  .review { grid-column: 1 / -1; }
+  .review h2 small { text-transform: none; letter-spacing: 0; font-weight: 400; }
+  .revsum { font-size: 14px; margin: 0 0 6px; }
+  .revchart { position: relative; }
+  .revchart svg { display: block; width: 100%; height: auto; font: 11px system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .revchart .grid { stroke: #e7eaee; stroke-width: 1; }
+  .revchart .mid { stroke: #b8c0c9; stroke-width: 1; stroke-dasharray: 4 4; }
+  .revchart .axis { fill: var(--muted); }
+  .revchart .line { fill: none; stroke: var(--accent); stroke-width: 2; stroke-linejoin: round; }
+  .revchart .area { fill: var(--accent); opacity: .08; }
+  .revchart .cross { stroke: var(--muted); stroke-width: 1; }
+  .revchart .dot { stroke: #fff; stroke-width: 2; }
+  .revtip { position: absolute; pointer-events: none; background: #1d232a; color: #fff; border-radius: 7px;
+            padding: 6px 9px; font-size: 12px; line-height: 1.4; max-width: 240px; white-space: nowrap;
+            box-shadow: 0 2px 8px rgba(0,0,0,.25); transform: translate(-50%, calc(-100% - 12px)); }
+  .revtip b { font-weight: 650; }
+  .legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin: 4px 0 8px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; }
+  .legend i { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+  .revtable td.g, .revtable td.w, .revtable th.w { text-align: left; white-space: nowrap; }
+  .revtable i.sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: 0; }
+  .revtable tr.worst td { background: #fff5f5; }
 </style>
 </head>
 <body>
@@ -140,6 +162,15 @@
   <button class="btn" id="newmatch">New match</button>
 </header>
 <div class="wrap">
+  <section class="panel review" id="reviewpanel" hidden>
+    <h2><span>Hand review <small id="revsub"></small></span>
+      <button class="btn" id="revclose" title="Close the review">Close</button></h2>
+    <div class="revsum" id="revsum"></div>
+    <div class="revchart" id="revchart"></div>
+    <div class="legend" id="revlegend"></div>
+    <div id="revtable"></div>
+    <div class="note" id="revnote"></div>
+  </section>
   <section class="board">
     <div class="row"><span class="label">Bot hand</span><div class="row" id="opphand"></div></div>
     <div class="row"><span class="label">Bot table</span><div class="row" id="opptable"></div></div>
@@ -325,6 +356,12 @@ function render() {
     } else {
       button(s.match_over ? "New match" : "Next hand", () => newHand(s.match_over), true);
     }
+    if (s.undo_points.length) {  // you made at least one decision this hand
+      button("Review game", reviewHand);
+      acts.lastChild.id = "reviewbtn";
+      acts.lastChild.title = "Grade every decision you made this hand, chart your chance of winning it, and ask the coach for an assessment";
+      acts.lastChild.disabled = busy;
+    }
   } else if (s.to_act === "you") {
     if (s.phase.startsWith("bid")) {
       status = s.phase === "bid_dealer" ? "The bot passed. You're the dealer: you must call a suit." : "Your bid: call a suit or pass.";
@@ -420,7 +457,7 @@ async function undo(to) {
   clearShownTrick();
   busy = true; setErr("");
   try {
-    S = (await api("/api/undo", to === undefined ? {} : {to})).state; bestMove = null; clearHint();
+    S = (await api("/api/undo", to === undefined ? {} : {to})).state; bestMove = null; clearHint(); closeReview();
     if (S.coach && $("chatlog").children.length) addMsg("sys", "went back: the coach starts fresh from here");
   } catch (e) { setErr(e.message); }
   busy = false; render();
@@ -431,7 +468,7 @@ async function newHand(reset, setup) {
   busy = true; setErr("");
   try {
     const body = setup ? {setup} : {reset};
-    S = (await api("/api/new", body)).state; bestMove = null; clearHint();
+    S = (await api("/api/new", body)).state; bestMove = null; clearHint(); closeReview();
   } catch (e) { setErr(e.message); busy = false; render(); throw e; }
   busy = false; render();
 }
@@ -578,6 +615,10 @@ async function chat(ev) {
   if (!text || busy) return;
   $("chatin").value = "";
   if (text === "/clear") return clearChat();
+  await sendChat(text);
+}
+
+async function sendChat(text) {
   addMsg("you", text);
   const wait = addMsg("sys", "thinking…");
   busy = true; render();
@@ -595,6 +636,162 @@ async function chat(ev) {
   busy = false; render();
 }
 
+// ---- hand review: every decision graded, a win-chance chart, and the coach's assessment
+const REVIEW_PROMPT = "Review the hand I just played: my best and worst moves, an overall assessment and advice.";
+const GRADES = {  // label, colour, one line for the tooltip
+  best: ["Best", "#2f855a"], good: ["Close to best", "#68a37c"],
+  inaccuracy: ["Inaccuracy", "#d69e2e"], mistake: ["Mistake", "#dd6b20"],
+  blunder: ["Blunder", "#c53030"], forced: ["Forced", "#a0aec0"],
+};
+const SVGNS = "http://www.w3.org/2000/svg";
+function svg(tag, attrs, parent) {
+  const e = document.createElementNS(SVGNS, tag);
+  for (const k in attrs) e.setAttribute(k, attrs[k]);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+function closeReview() { $("reviewpanel").hidden = true; }
+
+async function reviewHand() {
+  if (busy) return;
+  busy = true; setErr(""); render();
+  const p = $("reviewpanel");
+  p.hidden = false;
+  $("revsub").textContent = "";
+  $("revsum").replaceChildren(el("span", "", "spin"), document.createTextNode(" analysing every decision…"));
+  ["revchart", "revlegend", "revtable"].forEach(id => $(id).replaceChildren());
+  $("revnote").textContent = "";
+  p.scrollIntoView({behavior: "smooth", block: "start"});
+  let ok = false;
+  try {
+    const r = (await api("/api/review", {samples: +$("samples").value})).review;
+    drawReview(r); ok = true;
+  } catch (e) {
+    $("revsum").replaceChildren(el("span", e.message, "err"));
+  }
+  busy = false; render();
+  if (ok && S.coach) await sendChat(REVIEW_PROMPT);
+}
+
+function signed(x) { return (x > 0 ? "−" : "") + Math.abs(x).toFixed(2); }
+
+function moveName(d) {
+  if (d.kind === "bid") return d.move === "pass" ? "pass" : "call " + d.move;
+  return d.move;
+}
+
+function drawReview(r) {
+  const s = r.summary, res = r.result;
+  $("revsub").textContent = `· Hand ${S.hand_no}${S.practice ? " (practice)" : ""}`;
+  const parts = [];
+  if (res) parts.push(res.you_won ? "You won the hand." : "You lost the hand.");
+  parts.push(`${s.best_or_close} of ${s.unforced} choices best or within the noise`);
+  parts.push(`expected points given up: ${s.ev_lost_total.toFixed(2)}`);
+  $("revsum").textContent = parts.join(" · ");
+  drawChart(r);
+  // Legend: the grades that occur.
+  const used = new Set(r.decisions.map(d => d.grade));
+  const leg = $("revlegend");
+  const line = el("span"); const sw = el("i"); sw.style.cssText = "width:16px;height:2px;border-radius:1px;background:var(--accent)";
+  line.append(sw, "your chance of winning the hand");
+  leg.append(line);
+  for (const g in GRADES) if (used.has(g)) {
+    const sp = el("span"), i = el("i"); i.style.background = GRADES[g][1];
+    sp.append(i, GRADES[g][0]); leg.append(sp);
+  }
+  // Table of your decisions (also the chart's table view).
+  const worst = new Set(s.worst);
+  const t = el("table", undefined, "revtable");
+  const hr = el("tr");
+  ["Your move", "When", "Best", "Points given up", "Grade"].forEach(h => hr.append(el("th", h)));
+  t.append(hr);
+  r.decisions.forEach(d => {
+    const tr = el("tr", undefined, worst.has(d.index) ? "worst" : "");
+    tr.append(el("td", moveName(d)),
+              el("td", d.kind === "bid" ? "bidding" : `trick ${d.trick}${d.you_led ? " (lead)" : ""}`),
+              el("td", d.forced || d.ev_lost === 0 ? "✓" : (d.kind === "bid" && d.best !== "pass" ? "call " + d.best : d.best)),
+              el("td", d.forced ? "–" : d.ev_lost.toFixed(2)));
+    const g = el("td", undefined, "g"), i = el("i", undefined, "sw");
+    i.style.background = GRADES[d.grade][1];
+    g.append(i, GRADES[d.grade][0]); tr.append(g);
+    t.append(tr);
+  });
+  $("revtable").append(t);
+  $("revnote").textContent = "Each decision is judged only on what you could see then. Points given up: expected points "
+    + "lost against the best option. The chart solves the rest of the hand over many deals of the cards you could not see, "
+    + "both sides playing perfectly." + (S.coach ? " The coach's assessment follows in the chat." : "");
+}
+
+function drawChart(r) {
+  const pts = r.timeline;
+  const box = $("revchart");
+  if (pts.length < 2) { box.append(el("div", "Not enough moves to chart.", "note")); return; }
+  const W = 760, H = 230, L = 40, R = 12, T = 12, B = 34;
+  const x = i => L + (W - L - R) * i / (pts.length - 1);
+  const y = p => T + (H - T - B) * (1 - p);
+  const g = svg("svg", {viewBox: `0 0 ${W} ${H}`, role: "img",
+                         "aria-label": "Your chance of winning the hand after each move"}, box);
+  [0, .25, .5, .75, 1].forEach(p => {
+    svg("line", {x1: L, x2: W - R, y1: y(p), y2: y(p), class: p === .5 ? "mid" : "grid"}, g);
+    svg("text", {x: L - 6, y: y(p) + 4, "text-anchor": "end", class: "axis"}, g).textContent = Math.round(p * 100) + "%";
+  });
+  // Trick boundaries: label each trick under its first move.
+  let lastTrick = null;
+  pts.forEach((p, i) => {
+    const lab = p.trick ? (p.trick !== lastTrick ? `T${p.trick}` : null) : (i === 0 || pts[i - 1].trick ? "bid" : null);
+    if (p.trick) lastTrick = p.trick;
+    if (lab) {
+      if (i > 0) svg("line", {x1: x(i) - (x(1) - x(0)) / 2, x2: x(i) - (x(1) - x(0)) / 2, y1: T, y2: H - B, class: "grid"}, g);
+      svg("text", {x: x(i), y: H - B + 16, "text-anchor": "start", class: "axis"}, g).textContent = lab;
+    }
+  });
+  const d = pts.map((p, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(p.win).toFixed(1)}`).join("");
+  svg("path", {d: `${d}L${x(pts.length - 1)},${y(0)}L${x(0)},${y(0)}Z`, class: "area"}, g);
+  svg("path", {d, class: "line"}, g);
+  const cross = svg("line", {y1: T, y2: H - B, class: "cross", visibility: "hidden"}, g);
+  const ring = svg("circle", {r: 6, fill: "none", stroke: "var(--ink)", "stroke-width": 2, visibility: "hidden"}, g);
+  pts.forEach((p, i) => {
+    if (p.decision === null) return;
+    const dec = r.decisions[p.decision];
+    svg("circle", {cx: x(i), cy: y(p.win), r: dec.grade === "forced" ? 3.5 : 5, fill: GRADES[dec.grade][1], class: "dot"}, g);
+  });
+  // Hover: nearest move by x, crosshair and tooltip.
+  const tip = el("div", undefined, "revtip"); tip.hidden = true; box.append(tip);
+  const hit = svg("rect", {x: L, y: 0, width: W - L - R, height: H, fill: "transparent"}, g);
+  const show = ev => {
+    const rect = g.getBoundingClientRect();
+    const vx = (ev.clientX - rect.left) * W / rect.width;
+    const i = Math.max(0, Math.min(pts.length - 1, Math.round((vx - L) / (W - L - R) * (pts.length - 1))));
+    const p = pts[i];
+    cross.setAttribute("x1", x(i)); cross.setAttribute("x2", x(i)); cross.setAttribute("visibility", "visible");
+    ring.setAttribute("cx", x(i)); ring.setAttribute("cy", y(p.win)); ring.setAttribute("visibility", "visible");
+    const lines = [[p.label + (p.trick ? ` (trick ${p.trick})` : ""), true], [`Chance of winning the hand: ${Math.round(p.win * 100)}%`]];
+    if (i > 0 && Math.round(p.win * 100) !== Math.round(pts[i - 1].win * 100)) {
+      lines.push([`(${Math.round(pts[i - 1].win * 100)}% before this move)`]);
+    }
+    if (p.decision !== null) {
+      const dec = r.decisions[p.decision];
+      lines.push([GRADES[dec.grade][0] + (dec.ev_lost > 0
+        ? ` · best was ${dec.best} (${signed(dec.ev_lost)} expected points)` : "")]);
+    }
+    tip.replaceChildren(...lines.map(([t, b]) => el(b ? "b" : "div", t)));
+    tip.hidden = false;
+    tip.style.left = (x(i) / W * rect.width) + "px";
+    tip.style.top = (y(p.win) / H * rect.height) + "px";
+  };
+  hit.addEventListener("mousemove", show);
+  hit.addEventListener("mouseleave", () => {
+    tip.hidden = true; cross.setAttribute("visibility", "hidden"); ring.setAttribute("visibility", "hidden");
+  });
+}
+
 async function clearChat() {
   if (busy) return;
   busy = true; setErr("");
@@ -604,6 +801,7 @@ async function clearChat() {
 }
 
 $("hintbtn").onclick = hint;
+$("revclose").onclick = closeReview;
 $("chatclear").onclick = clearChat;
 $("trick").onclick = () => { if (shownTrick) clearShownTrick(); };
 $("undo").onclick = () => undo();
