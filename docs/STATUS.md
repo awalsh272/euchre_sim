@@ -347,12 +347,9 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 - The 1.2.0 prompt answers: the move in bold, why (the count), the risk in words, then
   one line of figures.
 - Scorers `cites_reason` and `grounded_count` (monitors).
-- 1.2.0 is the default (`DEFAULT_COACH_VERSION`) and holds the Langfuse `production`
-  label since 2026-12-06 (prompt v3, promoted on the saved run
-  `20261206T003109Z-1.1.0-vs-1.2.0`; 1.1.0 is `previous`, so `coach_registry.py
-  rollback` undoes it). The local app serves it either way (label or bundled
-  default). The hosted app runs 0.5.0, which predates coach versions, and gets 1.2.0
-  with the next release. Eval against 1.1.0 (12 cases × 10): no scorer outside its
+- 1.2.0 was the default and held the Langfuse `production` label from 2026-12-06
+  (promoted on the saved run `20261206T003109Z-1.1.0-vs-1.2.0`) until 1.3.0 replaced
+  it (below). Eval against 1.1.0 (12 cases × 10): no scorer outside its
   interval; details in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
 - `registry.push` no longer reports an old version as changed because of a later
   config field at its default (`explain` on 1.0.0 and 1.1.0).
@@ -389,7 +386,11 @@ play**, the second half of phase 2 of the plan.
   `explains-a-lead` (13 cases).
 - `cost_in_words` said "1 point every 1 hands" for losses of 0.5–0.75; it now says
   "about 2 points every 3 hands".
-- EVAL_PLACEHOLDER
+- 1.3.0 is the default (`DEFAULT_COACH_VERSION`). Eval against 1.2.0 (13 cases × 8 on
+  Haiku, run `20261206T043206Z-1.2.0-vs-1.3.0`, rescored): cases passed 92.3% → 94.2%,
+  no scorer outside its interval, `cites_play_reason` 100%; details and the two drafts
+  the comparison rejected in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+  `grounded_numbers` now accepts figures quoted in a tool's text.
 
 #### More explanation work (ranked 2026-12-05)
 

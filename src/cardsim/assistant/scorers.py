@@ -250,7 +250,8 @@ def grounded_numbers(turn: Turn, history: Sequence[Turn] = ()) -> Score:
     A number matches a tool value after rounding to the digits it was written with
     (sign ignored, so "gives up 0.31" matches an ev_lost of -0.31 too); a percentage
     also matches a probability times 100; differences between two ``ev`` values are
-    allowed. Tool results of earlier turns (``history``) count too: the coach may quote
+    allowed, and so are figures written in a tool's text (the play guide's measured
+    gains). Tool results of earlier turns (``history``) count too: the coach may quote
     advice it already has. Numbers the player wrote are ignored.
     """
     nums = numbers_in_text(turn.reply)
@@ -265,6 +266,9 @@ def grounded_numbers(turn: Turn, history: Sequence[Turn] = ()) -> Score:
                 vals.append(float(v))
                 if k == "ev":
                     evs.append(float(v))
+            elif isinstance(v, str):  # figures quoted in tool text, e.g. "+0.02 a deal"
+                vals += [n for n, _, pct in numbers_in_text(v) if not pct]
+                vals += [n / 100 for n, _, pct in numbers_in_text(v) if pct]
     vals += [a - b for a in evs for b in evs]
     bad = []
     for x, dec, pct in nums:

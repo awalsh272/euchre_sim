@@ -211,3 +211,12 @@ def test_cites_play_reason():
     assert s["cites_play_reason"].passed is False
     s = _by_name(score_turn(_turn("Lead AC.", [ToolRecord("get_advice", {}, ADVICE)])))
     assert s["cites_play_reason"].passed is None
+
+
+def test_grounded_numbers_accepts_figures_quoted_in_tool_text():
+    res = {**PLAY_EXPLAINED, "explain": {"guide": {"measured": "+0.02 points a deal, 97% agree"}}}
+    calls = [ToolRecord("get_advice", {}, res)]
+    s = _by_name(score_turn(_turn("Worth about +0.02 a deal; it agrees 97% of the time.", calls)))
+    assert s["grounded_numbers"].passed
+    s = _by_name(score_turn(_turn("Worth about 0.07 a deal.", calls)))
+    assert s["grounded_numbers"].passed is False
