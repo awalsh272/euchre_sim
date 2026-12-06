@@ -91,7 +91,7 @@ def playout_deal(args: tuple[dict, int, int]) -> dict:
     state = game.new_state(np.random.default_rng(seed))
     p, d = 1 - state.dealer, state.dealer
     # The strength rule the playouts were run against (the agent's default until after 0.3.0).
-    heur = HeuristicAgent(call_rule="strength")
+    heur = HeuristicAgent(call_rule="strength", suit_rule="strength")
     strengths = [suit_strength(state, p, s) for s in range(4)]
     suit = int(np.argmax(strengths))
     agents = [PIMCAgent(n_worlds=worlds), PIMCAgent(n_worlds=worlds)]

@@ -34,8 +34,10 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released **0.6.1** (tag `v0.6.1`): the FAQ page and the suit-rule playouts study
-(under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
+Released **0.7.0** (tag `v0.7.0`): the **Review game** button with its win-chance
+chart and coach 2.0.0's `review_hand`, and the bots' linear suit rule with coach 1.4.0's
+suit reasons (under "In 0.7.0" below), on top of **0.6.1** (tag `v0.6.1`): the FAQ page
+and the suit-rule playouts study (under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
 registry, the bid guard, plain-words explanations for bids and card play (coach
 1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
 trump badge, a CI Docker build and deploys from release tags (under "In 0.6.0" below),
@@ -115,6 +117,20 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   call and +0.046 ± 0.009 for the stuck dealer in own-view play, as in the study (+0.038,
   +0.047): no measurable double-dummy bias for suit choice. In the whole bid (count ≥ 11)
   the non-dealer's switch is worth +0.006 ± 0.004 per deal, the dealer's +0.023 ± 0.006.
+- `feature/linear-suit-default`: **the owner switched both seats to the linear suit rule
+  (decision 2026-12-06).** `agents.pick_suit` / `suit_value` with per-role weights
+  `SUIT_RULE_WEIGHTS` baked in from `suit_playouts_6k_w100`'s fit (deals 6000–9999; it
+  reproduces all 12,000 picks of that run). `HeuristicAgent(suit_rule="linear")` is the
+  default for both seats (so every web bot, `PIMCAgent`'s and `RulePlayAgent`'s bidder,
+  the Hint panel and `cardsim advise` through the `heuristic` pass mode), and the count is
+  taken in the linear suit. `suit_rule="strength"` (`StudySpec`, `evaluate_bid`,
+  `--suit-rule` on `study` and `analyze-deal`) reproduces older runs. Results schema 1.2:
+  manifests record `suit_rule`, records gain `linear_suit`, and `heuristic_rule` names the
+  suit rule; `query.best_call_for` reuses a stored non-dealer pass value only from runs
+  with the same dealer rule. The coach's bid `explain` block now names the bots' suit
+  (`suit_rule`, a `value` per suit, `suit_choice` when another suit counts more) instead
+  of the highest-count suit with a `suit_strength` tie-break. The playout scripts pin
+  `suit_strength` for the runs they reproduce.
 
 - `feature/hosting`: `play-web --public` for sharing with friends: invite links
   (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
@@ -186,6 +202,17 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+In 0.7.0 (since 0.6.1):
+
+- `feature/linear-suit-default`: the bots pick the suit by the linear suit rule for
+  both seats, results schema 1.2, and coach 1.4.0 explaining the suit by its suit value
+  (see the entry under "Studies").
+- `feature/review-game`: the **Review game** button, `analysis/review.py`, the
+  `review_hand` tool and coach 2.0.0, `production` in Langfuse since 2026-12-06 (see
+  below). With this release the hosted app serves 2.0.0; before it, 0.6.1 kept its
+  bundled 1.x coach whatever the label said.
+- `feature/status-coach-2.0.0`: docs: `rollback` cannot cross a major version.
+
 In 0.6.1 (since 0.6.0):
 
 - `feature/faq-page`: an FAQ page in the web app (see "Web app").
@@ -201,8 +228,8 @@ In 0.6.0 (since 0.5.0):
 - `feature/consistent-advice`: the Hint panel and the coach draw the same worlds and
   give the same figures (see "Coach").
 - `feature/coach-explanations`, `feature/coach-play-explain`: coach 1.2.0 (reasons for
-  bids) and 1.3.0 (reasons for card play), now the default and `production` (see
-  "Coach").
+  bids) and 1.3.0 (reasons for card play, `production` in Langfuse); 1.4.0 (the bots'
+  linear suit rule in bid reasons) is the bundled default since 2026-12-06 (see "Coach").
 - `feature/coach-clear`: a **Clear** button in the web coach panel (or `/clear` typed in
   the chat box) empties the chat and starts the coach afresh on the same hand
   (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
@@ -220,6 +247,28 @@ In 0.6.0 (since 0.5.0):
   Langfuse keys `--trace both` now logs a warning and keeps JSONL only (it used to stop
   the server, which the CI Docker smoke test caught).
 
+The review game (in 0.7.0):
+- `feature/review-game`: a **Review game** button beside **Next hand** (and on a
+  finished practice deal). It opens a review panel: every bid and card you chose,
+  graded on what you could see then (`analysis/review.py`: best, close to best = within
+  2 SE, inaccuracy, mistake from 0.15 points given up, blunder from 0.5, forced), a
+  chart of your chance of winning the hand after every move (double-dummy over 100
+  worlds from your view, so both sides play perfectly from each point; exact at the
+  end) with your moves marked by grade and a hover tooltip, and a table of your moves.
+  About 4 s a hand at 200 worlds. Then it sends the coach a fixed request; **coach
+  2.0.0** (new default) has the tool `review_hand` and answers with Overall, Best moves,
+  Worst moves, Turning points and Advice. The page and the tool share one cached
+  analysis (`tools.hand_review`), so their figures match. New eval case
+  `web-coach-reviews-the-hand`; 2.0.0 is built on 1.4.0 and passed all 112 runs of the suite (14 cases × 8). A tool
+  change is a major version, so 1.x configs no longer run (the eval and registry tests
+  now use 2.0.0). 2.0.0 holds the Langfuse `production` label since 2026-12-06
+  (prompt version 6, promoted with `--run` the 1.3.0-vs-1.4.0 run and
+  `20261206T053621Z-2.0.0`: cases passed 102/104 → 112/112, no regressions; 1.3.0 is
+  `previous`). `rollback` cannot go back to 1.x: those configs no longer match the
+  code's tools, so it refuses; going back means reverting the code. The hosted app
+  (0.6.1) keeps its bundled 1.x coach until the next release. The review covers one hand; a whole-match review (win
+  chance of the match after each hand) was considered and not built.
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -230,7 +279,7 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 `ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`),
 `playouts_6k_w100` (own-view playouts of seeds 0–5999; `playouts.csv`, not a bid study),
 `suit_playouts_6k_w100` (the same deals with the linear suit rule where its pick differs;
-needs `playouts_6k_w100`).
+needs `playouts_6k_w100`). All of these used `suit_strength` for the suit (schema < 1.2).
 
 ## Remaining work
 
@@ -250,8 +299,8 @@ In order of expected payoff. Details are in the sections below.
    (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
    opponent reading are computed for `get_advice` and `review_play` rather than offered
    as separate tools, so the tool specs did not change.
-4. **Settle the suit-choice decision:** the own-view check is done and recommends
-   switching for both seats; the owner decides (see "Studies").
+4. ~~**Settle the suit-choice decision**~~: done 2026-12-06, both seats use the linear
+   suit rule (`feature/linear-suit-default`).
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
 6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
    [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding (coach 1.2.0)
@@ -299,17 +348,16 @@ Left:
 
 ### Studies
 
-- **Decision for the owner:** whether the fitted linear suit rule replaces `suit_strength`
-  for choosing the suit (the call/pass count is now the default, see above). That also
-  changes the stuck dealer's pick and so the pass value in every later study.
-  **Recommendation: switch for both seats** ([suit_rule_playouts.md](findings/suit_rule_playouts.md)).
-  In own-view playouts the rule gains +0.046 ± 0.009 per stuck deal for the dealer
-  (+0.023 ± 0.006 per deal, counting the non-dealer's pass rate) and +0.036 ± 0.008 on the
-  non-dealer's suit choice, of which +0.006 ± 0.004 survives in the whole bid at count ≥ 11;
-  both match the study, with no double-dummy bias. If switched: take the count in the
-  linear suit, record the dealer's suit rule in study manifests (the heuristic pass value
-  drops by about 0.025, halving its known 0.05 bias), and keep `suit_strength` available
-  as an option, as `call_rule="strength"` is.
+- **Decided 2026-12-06: the linear suit rule is the bots' suit choice for both seats**
+  ([suit_rule_playouts.md](findings/suit_rule_playouts.md), `feature/linear-suit-default`).
+  In own-view playouts it gains +0.046 ± 0.009 per stuck deal for the dealer and
+  +0.036 ± 0.008 on the non-dealer's suit choice (+0.006 ± 0.004 in the whole bid at
+  count ≥ 11). Every study before this, and `playouts_6k_w100`, has a `suit_strength`
+  dealer: about 0.025 per deal more generous to passing.
+- Follow-ups of the switch: the dashboard's and `guides.call_guide`'s point count is still
+  fitted and shown on `best_strength_suit`; for new runs it could use `linear_suit`. No
+  study has been run with the linear dealer yet (a new pass-value baseline would need one;
+  ask the owner before a long run).
 - ~~Check the linear suit rule under own-view play~~: done (`suit_playouts_6k_w100`).
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
@@ -426,11 +474,24 @@ play**, the second half of phase 2 of the plan.
   `explains-a-lead` (13 cases).
 - `cost_in_words` said "1 point every 1 hands" for losses of 0.5–0.75; it now says
   "about 2 points every 3 hands".
-- 1.3.0 is the default (`DEFAULT_COACH_VERSION`). Eval against 1.2.0 (13 cases × 8 on
+- 1.3.0 was the default (`DEFAULT_COACH_VERSION`) until 1.4.0. Eval against 1.2.0 (13 cases × 8 on
   Haiku, run `20261206T043206Z-1.2.0-vs-1.3.0`, rescored): cases passed 92.3% → 94.2%,
   no scorer outside its interval, `cites_play_reason` 100%; details and the two drafts
   the comparison rejected in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
   `grounded_numbers` now accepts figures quoted in a tool's text.
+
+Done on `feature/linear-suit-default` (2026-12-06): **coach 1.4.0, the bots' suit rule**.
+The bid `explain` block names the suit the bots now pick (the linear suit rule, by suit
+value) instead of the highest-count suit, and 1.4.0's prompt explains the suit by its
+suit value (`explain.suit_rule`, `explain.suit_choice`) and the call by the count; the
+count tie-break is gone. Tool specs unchanged. **1.4.0 is the default
+(`DEFAULT_COACH_VERSION`); not promoted in Langfuse (`production` is still 1.3.0: the
+owner promotes).** Eval against 1.3.0, both on the new explain code (13 cases × 8 on
+Haiku, run `20261206T052050Z-1.3.0-vs-1.4.0`): cases passed 98.1% → 100% (+1.9 ± 1.3),
+no gate scorer dropped; monitors `cites_reason` 98.6% → 95.6% (−3.0 ± 2.9) and
+`no_tool_errors` 91.6% → 87.5% (−4.1 ± 2.9, card-recording and `review_play` calls the
+prompt change does not touch), both within noise. Details in
+[coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
 
 #### More explanation work (ranked 2026-12-05)
 
@@ -527,7 +588,12 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-06: 0.6.0 is live at `https://cardsim-euchre.fly.dev`**, the first
+- **Deployed 2026-12-06: 0.6.1 is live at `https://cardsim-euchre.fly.dev`** (the FAQ
+  page), by the `Deploy` Action (run 47612870569 on the `v0.6.1` tag push; all steps
+  passed, including its `/healthz` smoke check). Checked after it from outside:
+  `/healthz` 200, and `/faq` without an invite gives the invite-only page (403) rather
+  than the API's 401 for an unknown path, so the new route is served.
+- 0.6.0 (2026-12-06) was the first
   release deployed by the `Deploy` Action (run 47609941992 on the `v0.6.0` tag push:
   ruff + pytest, `flyctl deploy`, `/healthz`). Checked after it: machine version 3,
   `/healthz` 200, `cardsim.__version__` 0.6.0 on the machine, the staged `LANGFUSE_*`

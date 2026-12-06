@@ -316,6 +316,7 @@ def best_call_for(
     n_samples: int = 400,
     pass_mode: str = "heuristic",
     seed: int = 0,
+    suit_rule: str = "linear",
 ) -> dict[str, Any]:
     """Return the best bid for a holding, from stored runs or a fresh evaluation.
 
@@ -337,6 +338,10 @@ def best_call_for(
         Worlds for a fresh evaluation.
     pass_mode : str, default "heuristic"
         Dealer model for a fresh evaluation (and required of stored runs).
+    suit_rule : {"linear", "strength"}, default "linear"
+        The heuristic dealer's suit rule. A stored non-dealer record with
+        ``pass_mode="heuristic"`` is used only if its run had this rule (runs from before
+        schema 1.2 have no ``suit_rule`` and used ``"strength"``).
     seed : int, default 0
         Seed for a fresh evaluation.
 
@@ -357,6 +362,9 @@ def best_call_for(
         if man.get("config") != config_to_dict(game.config):
             continue
         if man.get("pass_mode") != pass_mode:
+            continue
+        if (role == "non_dealer" and pass_mode == "heuristic"
+                and man.get("suit_rule", "strength") != suit_rule):  # fmt: skip
             continue
         df = load_run(rid, results_dir)
         match = apply_filters(df, decision_role=role, **key)
@@ -383,7 +391,7 @@ def best_call_for(
             }
 
     ev = evaluate_bid(game, hand_state(hand_spec, seed), pass_mode=pass_mode,
-                      n_samples=n_samples, seed=seed)  # fmt: skip
+                      n_samples=n_samples, suit_rule=suit_rule, seed=seed)  # fmt: skip
     options = {
         name: {
             "ev": a.metrics["ev"].mean,

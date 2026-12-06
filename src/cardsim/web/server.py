@@ -24,6 +24,9 @@ path                  method  body / result
                               -> ``{"reply", "tools"}``
 ``/api/chat/clear``   POST    forget the coach conversation (the hand is kept)
                               -> ``{"state"}``
+``/api/review``       POST    ``{"samples": n}`` -> ``{"review"}``: every decision of
+                              yours this hand graded, and your chance of winning
+                              the hand after each move (see :meth:`WebGame.review`)
 ``/join/<token>``     GET     open an invite link: sets the sign-in cookie
 ``/healthz``          GET     ``ok`` (for a host's health check; never gated)
 ====================  ======  ==============================================
@@ -62,7 +65,7 @@ from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import EFFORTS, Backend
 from cardsim.assistant.coaches import CoachConfig
-from cardsim.assistant.tools import TableSession
+from cardsim.assistant.tools import TableSession, hand_review
 from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent, RulePlayAgent
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.tracker import TableTracker, parse_bid, parse_card
@@ -94,8 +97,9 @@ BOTS: dict[str, Callable[[], Any]] = {
 """dict: opponent name -> factory. ``pimc`` picks each card by sampling the cards it
 cannot see (:class:`PIMCAgent`, no peeking); ``rules`` plays by the player guide's
 rules (:class:`RulePlayAgent`, instant); ``heuristic`` is the simple rule-based
-:class:`HeuristicAgent`. All bid with it: call the ``suit_strength`` suit at a
-point count (:func:`call_count`) of 11 or more."""
+:class:`HeuristicAgent`. All bid with it: call the linear suit rule's suit
+(:func:`~cardsim.games.euchre.agents.pick_suit`) at a point count (:func:`call_count`) of
+11 or more; the stuck dealer calls its pick."""
 
 BOT_LABELS = {"pimc": "PIMC bot", "rules": "Guide-rules bot", "heuristic": "Heuristic bot"}
 
@@ -548,6 +552,32 @@ class WebGame:
                 self.last_chat_cost = usage.minus(before).cost(getattr(backend, "model", ""))
         return {"reply": reply, "tools": calls}
 
+    def review(self, samples: int | None = None) -> dict[str, Any]:
+        """Review the human's decisions this hand, with a win-chance timeline.
+
+        Runs :func:`~cardsim.assistant.tools.hand_review`: the same worlds and cache as
+        the coach's ``review_hand`` tool, so the page's chart and the coach's review give
+        the same figures (the page sends the Hint panel's world count to both).
+
+        Parameters
+        ----------
+        samples : int, optional
+            Worlds per decision analysis; also becomes the coach's setting.
+
+        Returns
+        -------
+        dict
+            :func:`~cardsim.analysis.review.review_hand` output.
+
+        Raises
+        ------
+        ValueError
+            If the human has made no decision yet this hand.
+        """
+        if samples:
+            self.session.samples = self._clamp_samples(samples)
+        return hand_review(self.session)
+
     def clear_chat(self) -> None:
         """Forget the coach conversation; the hand and the coach's view of it are kept."""
         if self.assistant is not None:
@@ -679,7 +709,7 @@ AUTH_COOKIE = "cardsim_auth"
 SESSION_COOKIE = "cardsim_sid"
 AUTH_DAYS = 90
 HTML_PATHS = ("/", "/index.html", "/setup", "/dashboard", "/faq")
-COMPUTE_PATHS = ("/api/new", "/api/act", "/api/undo", "/api/bot", "/api/hint")
+COMPUTE_PATHS = ("/api/new", "/api/act", "/api/undo", "/api/bot", "/api/hint", "/api/review")
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "::1")
 
 log = logging.getLogger("cardsim.web")
@@ -968,6 +998,10 @@ def make_server(
                 g.undo(None if to is None else int(to))
             elif path == "/api/bot":
                 g.set_bot(str(body.get("bot", "")))
+            elif path == "/api/review":
+                g.session.max_samples = hosting.max_hint_samples  # as for the coach: same worlds
+                samples = body.get("samples")
+                return {"review": g.review(int(samples) if samples else None)}
             else:  # /api/hint
                 samples = min(int(body.get("samples") or g.samples), hosting.max_hint_samples)
                 return {"advice": g.hint(samples)}
