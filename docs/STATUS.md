@@ -20,9 +20,13 @@ that changes it. For commands, the architecture map and conventions see
 - pre-commit runs ruff on each commit (`uv run pre-commit install` once per clone).
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
-- Deploying the web app ([docs/deploy.md](deploy.md)): only releases, from a clean
-  checkout of `main`, with `fly deploy --ha=false` (one machine). Secrets are the
-  owner's (`fly secrets import`; never in chat or the repo). Ask before any `fly`
+- Deploying the web app ([docs/deploy.md](deploy.md)): only releases. Pushing a
+  release tag `vx.y.z` on `main` runs the `Deploy` Action (`.github/workflows/deploy.yml`:
+  guard that the commit is on `main`, ruff + pytest, `flyctl deploy --remote-only
+  --ha=false`, `/healthz` check); Claude never pushes tags without the owner's say-so.
+  By hand only if the Action is broken: `fly deploy --ha=false` from a clean checkout
+  of `main` (one machine). Secrets are the owner's (`fly secrets import`, and the
+  GitHub secret `FLY_API_TOKEN`; never in chat or the repo). Ask before any `fly`
   command that creates, changes or deletes Fly resources; read-only ones
   (`fly status`, `fly machines list`, `fly volumes list`) are fine. Keep the deployment
   notes under "Sharing the web app" current.
@@ -211,7 +215,10 @@ In order of expected payoff. Details are in the sections below.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
-6. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1
+6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
+   [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding is done
+   (coach 1.2.0); card play next, which takes in priority 3's tools.
+7. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1
    (configs, scorers, cases, runner, baseline) and PR 2 (tracing, Langfuse registry,
    eval upload) done; PR 3 left. Not
    ranked against the others by the owner yet.
@@ -318,6 +325,35 @@ asked what was bid). The remaining slip: sometimes answering a look-back without
 
 ### Coach
 
+Done on `feature/coach-explanations` (2026-12-05): **coach 1.2.0, explanations for
+bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.md)
+(agreed with the owner: numbers stay as one trailing line, bidding first, the
+"what has to go right" scenario contrast waits until bids and play are judged).
+
+- `cardsim.assistant.explain.explain_bid` adds an `explain` block to `get_advice` and
+  `review_bid` for bids when the coach version has `explain = true`: each suit's point
+  count part by part, the facts it leaves out (off-suit aces, the left bower, low
+  trumps, opponent face-up bowers), what the count would do against what the analysis
+  does, reasons when they differ, the odds in words, how often the stuck dealer is
+  euchred after a pass and what calling needs to beat passing, and for a review the cost
+  in words. Tool specs are unchanged (same fingerprint), so 1.1.0 still runs and sees
+  the old results.
+- The 1.2.0 prompt answers: the move in bold, why (the count), the risk in words, then
+  one line of figures.
+- Scorers `cites_reason` and `grounded_count` (monitors).
+- 1.2.0 is the default (`DEFAULT_COACH_VERSION`) and holds the Langfuse `production`
+  label since 2026-12-06 (prompt v3, promoted on the saved run
+  `20261206T003109Z-1.1.0-vs-1.2.0`; 1.1.0 is `previous`, so `coach_registry.py
+  rollback` undoes it). The local app serves it either way (label or bundled
+  default). The hosted app runs 0.5.0, which predates coach versions, and gets 1.2.0
+  with the next release. Eval against 1.1.0 (12 cases × 10): no scorer outside its
+  interval; details in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+- `registry.push` no longer reports an old version as changed because of a later
+  config field at its default (`explain` on 1.0.0 and 1.1.0).
+- Left: card play (the play guide's rule for each candidate card, card facts, the
+  opponent-reading figures), then phase 3. The owner should read a few 1.2.0 answers
+  next to 1.1.0's.
+
 Done on `feature/coach-review-play` (2026-12-05):
 
 - `review_play` looks back at a card the player played ("should I have led trump
@@ -387,9 +423,9 @@ config, deploy guide, study data on the volume. Left:
   and a bad invite 403, the API 401 without an invite, `cardsim.__version__` 0.5.0 on
   the machine, the invite file kept across the restart, coach on). The health check
   fails for about 15 s at start while the solvers warm up; that is expected.
-  ([docs/deploy.md](deploy.md); how deploys work is at its top). Run every `fly`
-  command from a clean checkout of `main` (the `hosting` worktree,
-  `.claude/worktrees/hosting`).
+  ([docs/deploy.md](deploy.md); how deploys work is at its top). Releases now deploy
+  through the `Deploy` Action on the tag push; run any manual `fly` command from a
+  clean checkout of `main` (the `hosting` worktree, `.claude/worktrees/hosting`).
   - Set up: the `euchre-sim` Anthropic workspace ($10 monthly spend limit) and its key,
     set as the only Fly secret, `ANTHROPIC_API_KEY` (the app's coach budget is $0.30 a
     day, about $9.30 a month at most). App `cardsim-euchre` (personal org, `iad`), one
@@ -422,7 +458,15 @@ config, deploy guide, study data on the volume. Left:
   `/healthz`, so a broken `Dockerfile`, entrypoint or dependency fails on the PR rather
   than at `fly deploy`. Only `check` is required by the ruleset; adding `docker` is the
   owner's call.
-- Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2).
+- **Automatic deploys**: `.github/workflows/deploy.yml`
+  deploys on a pushed `v*` tag (or Run workflow on a tag, to redeploy or roll back),
+  only for commits on `main`, after ruff + pytest, one deploy at a time, then checks
+  `/healthz`; the deploy job runs in the GitHub environment `production`. It has not
+  run yet; the first real run will be the next release. The `FLY_API_TOKEN` repository
+  secret was set 2026-12-05 (a deploy token for `cardsim-euchre`, named
+  `github-actions`, expiring after one year: recreate it then, see
+  [docs/deploy.md](deploy.md), "Automatic deploys"). Optional: required reviewers on
+  `production`.
 
 ### Later phases
 

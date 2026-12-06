@@ -170,7 +170,8 @@ With `--public`:
   ($10 for the default), so the app's friendlier limit always runs out first.
 
 To put it online, see [docs/deploy.md](docs/deploy.md) (Fly.io, with the repository's
-`Dockerfile` and `fly.toml`).
+`Dockerfile` and `fly.toml`). Releases deploy themselves: pushing a `vx.y.z` tag on
+`main` runs the `Deploy` GitHub Action (`.github/workflows/deploy.yml`).
 
 Every command accepts `--json`. Rules come from a TOML file via `--config`
 (default: the house rules in [configs/two_handed_euchre.toml](configs/two_handed_euchre.toml)).

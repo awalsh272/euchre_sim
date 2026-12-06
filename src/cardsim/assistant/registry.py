@@ -34,6 +34,7 @@ from typing import Any
 from cardsim.assistant.coaches import (
     CONFIG_DIR,
     DEFAULT_COACH_VERSION,
+    LATER_FIELDS,
     CoachConfig,
     list_versions,
     tools_fingerprint,
@@ -102,6 +103,17 @@ def prompt_payload(coach: CoachConfig, commit: str | None = None) -> tuple[str, 
     text = config.pop("system")
     config["commit"] = commit
     return text, config
+
+
+def _comparable(config: dict[str, Any]) -> dict[str, Any]:
+    """Return a pushed config without its commit and without later fields at their default.
+
+    A field added after a version was pushed (see
+    :data:`~cardsim.assistant.coaches.LATER_FIELDS`) is absent from that version's
+    Langfuse config and present at its default in the bundled one; both mean the same.
+    """
+    return {k: v for k, v in config.items()
+            if k != "commit" and not (k in LATER_FIELDS and v == LATER_FIELDS[k])}  # fmt: skip
 
 
 @dataclass
@@ -182,10 +194,7 @@ def push(client: Any, versions: list[str] | None = None, candidate: str | None =
         coach = CoachConfig.load(v)
         if v in remote:
             text, config = prompt_payload(coach, remote[v].config.get("commit"))
-            if remote[v].text != text or {**remote[v].config, "commit": None} != {
-                **config,
-                "commit": None,
-            }:
+            if remote[v].text != text or _comparable(remote[v].config) != _comparable(config):
                 log.warning("coach %s in Langfuse differs from the bundled config; the "
                             "bundled one is what runs", v)  # fmt: skip
             continue
