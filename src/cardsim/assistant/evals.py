@@ -46,6 +46,7 @@ __all__ = [
     "rescore",
     "run_case",
     "run_suite",
+    "saved_runs",
     "wilson",
 ]
 
@@ -405,12 +406,14 @@ def run_suite(
     return folder, summary
 
 
-def rescore(folder: str | Path, cases_path: str | Path = DEFAULT_CASES) -> dict[str, Any]:
-    """Score a saved run again with today's scorers and case expectations.
+def saved_runs(
+    folder: str | Path, cases_path: str | Path = DEFAULT_CASES
+) -> tuple[dict[str, Any], list[tuple[dict[str, Any], int, CaseRun]], list[str]]:
+    """Read a saved run and score it with today's scorers and case expectations.
 
-    No model is called: the stored turns are re-read from ``turns.jsonl``, so a fixed
-    scorer or a corrected expectation can be applied to old runs. Conversations whose
-    case is gone or now has a different number of turns are left out.
+    No model is called: the stored turns are re-read from ``turns.jsonl``.
+    Conversations whose case is gone or now has a different number of turns are left
+    out.
 
     Parameters
     ----------
@@ -421,9 +424,10 @@ def rescore(folder: str | Path, cases_path: str | Path = DEFAULT_CASES) -> dict[
 
     Returns
     -------
-    dict
-        A summary like ``summary.json``'s, also written to ``summary.rescored.json``,
-        with ``skipped`` listing what was left out.
+    (dict, list, list of str)
+        The run's ``summary.json``; ``(meta, repeat, CaseRun)`` for every
+        conversation, where ``meta`` is as in :func:`summarize`; and the
+        conversations left out.
     """
     folder = Path(folder)
     old = json.loads((folder / "summary.json").read_text())
@@ -453,9 +457,34 @@ def rescore(folder: str | Path, cases_path: str | Path = DEFAULT_CASES) -> dict[
             "label": label,
             **{k: info[k] for k in ("version", "fingerprint", "model", "effort")},
         }
-        runs.append((meta, run))
+        runs.append((meta, repeat, run))
+    return old, runs, skipped
+
+
+def rescore(folder: str | Path, cases_path: str | Path = DEFAULT_CASES) -> dict[str, Any]:
+    """Score a saved run again with today's scorers and case expectations.
+
+    No model is called (see :func:`saved_runs`), so a fixed scorer or a corrected
+    expectation can be applied to old runs.
+
+    Parameters
+    ----------
+    folder : str or Path
+        A run folder written by :func:`run_suite`.
+    cases_path : str or Path
+        The case file whose expectations to apply.
+
+    Returns
+    -------
+    dict
+        A summary like ``summary.json``'s, also written to ``summary.rescored.json``,
+        with ``skipped`` listing what was left out.
+    """
+    folder = Path(folder)
+    old, runs, skipped = saved_runs(folder, cases_path)
     summary = {**old, "rescored": datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ"),
-               "skipped": skipped, "coaches": summarize(runs)}  # fmt: skip
+               "skipped": skipped,
+               "coaches": summarize([(m, r) for m, _, r in runs])}  # fmt: skip
     (folder / "summary.rescored.json").write_text(json.dumps(summary, indent=2) + "\n")
     return summary
 

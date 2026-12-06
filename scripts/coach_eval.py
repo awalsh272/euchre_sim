@@ -22,6 +22,12 @@ Examples::
     # list coach versions
     uv run python scripts/coach_eval.py --versions
 
+    # also record the run in Langfuse: the cases sync to the dataset `coach-cases` and
+    # each coach becomes an experiment with the scorers' results as scores (needs
+    # `uv sync --extra trace` and the LANGFUSE_* variables); or upload a saved run
+    uv run python scripts/coach_eval.py --repeats 5 --upload
+    uv run python scripts/coach_eval.py --upload-run RUN
+
 Costs money: a few cents per conversation on Haiku at low effort. Results go to
 ``results/coach_evals/<time>-<coaches>/`` (``turns.jsonl``, ``summary.json``).
 """
@@ -104,7 +110,18 @@ def main() -> None:
     ap.add_argument("--compare", nargs="+", metavar="RUN", help="compare saved runs")
     ap.add_argument("--versions", action="store_true", help="list coach versions")
     ap.add_argument("--rescore", metavar="RUN", help="score a saved run again (no model calls)")
+    ap.add_argument(
+        "--upload",
+        action="store_true",
+        help="record the run in Langfuse (dataset coach-cases + experiments)",
+    )
+    ap.add_argument("--upload-run", metavar="RUN", help="record a saved run in Langfuse")
     a = ap.parse_args()
+
+    if a.upload_run:
+        upload(a.upload_run, a.cases, a.jobs)
+        return
+    client = _client() if a.upload else None  # fail before spending money
 
     if a.versions:
         tools = tools_fingerprint()
@@ -150,6 +167,26 @@ def main() -> None:
         (la, sa), (lb, sb) = summary["coaches"].items()
         print_compare(la, sa, lb, sb)
     print(f"\nwritten to {folder}")
+    if client is not None:
+        upload(folder, a.cases, a.jobs, client)
+
+
+def _client():
+    from cardsim.assistant.tracing import langfuse_client
+
+    try:
+        return langfuse_client()
+    except RuntimeError as exc:
+        sys.exit(f"--upload: {exc}")
+
+
+def upload(folder, cases: str, jobs: int, client=None) -> None:
+    """Record a saved run in Langfuse and print what was done."""
+    from cardsim.assistant.langfuse_evals import upload_run
+
+    client = client or _client()
+    for line in upload_run(client, folder, cases, jobs=jobs):
+        print(line)
 
 
 if __name__ == "__main__":

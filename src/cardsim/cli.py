@@ -36,7 +36,9 @@ from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import BACKENDS, EFFORTS, make_backend
+from cardsim.assistant.coaches import DEFAULT_COACH_VERSION, CoachConfig, list_versions
 from cardsim.assistant.tools import TableSession
+from cardsim.assistant.tracing import TRACE_KINDS, Tracer, load_salt, make_tracer
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
@@ -373,6 +375,42 @@ def _show_tool(name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
     print(f"  [{name}({shown}) -> {status}]", file=sys.stderr)
 
 
+def _coach_source(choice: str) -> Any:
+    """Return the :class:`~cardsim.assistant.registry.CoachSource` for ``--coach``.
+
+    ``auto`` follows the Langfuse ``production`` label when the keys are set and the
+    package is installed, else the bundled default; ``production`` (or any label)
+    always follows it; a version number fixes the version.
+    """
+    from cardsim.assistant.registry import CoachSource
+    from cardsim.assistant.tracing import langfuse_client, langfuse_configured
+
+    if choice in list_versions():
+        return CoachSource(version=choice)
+    if choice == "auto" and not langfuse_configured():
+        return CoachSource()
+    try:
+        client = langfuse_client()
+    except RuntimeError as exc:
+        if choice == "auto":
+            print(f"coach: not following the production label ({exc})", file=sys.stderr)
+            return CoachSource()
+        raise SystemExit(f"--coach {choice}: {exc}") from exc
+    return CoachSource(client, label="production" if choice == "auto" else choice)
+
+
+def _tracer(kind: str, state_dir: str, trace_dir: str | None) -> Tracer:
+    """Build the tracer for ``--trace`` (JSONL files under ``<state-dir>/coach_traces``)."""
+    from pathlib import Path
+
+    folder = Path(trace_dir) if trace_dir else Path(state_dir) / "coach_traces"
+    salt = load_salt(state_dir) if kind != "off" else None
+    try:
+        return make_tracer(kind, folder=folder, salt=salt)
+    except RuntimeError as exc:
+        raise SystemExit(f"--trace {kind}: {exc}") from exc
+
+
 def cmd_assistant(args: argparse.Namespace) -> None:
     """Run ``assistant``: a chat loop (or one-shot ``--ask``) with the LLM coach.
 
@@ -384,18 +422,35 @@ def cmd_assistant(args: argparse.Namespace) -> None:
     session = TableSession.from_file(args.table, game=_game(args.config), samples=args.samples,
                                      pass_mode=args.pass_mode,
                                      results_dir=args.results_dir)  # fmt: skip
+    choice = _coach_source(args.coach).current()
+    coach = choice.coach
+    model = args.model or (coach.model if args.backend == "anthropic" else None)
     try:
-        backend = make_backend(args.backend, model=args.model, base_url=args.base_url,
-                           effort=args.effort)  # fmt: skip
+        backend = make_backend(args.backend, model=model, base_url=args.base_url,
+                               effort=args.effort or coach.effort)  # fmt: skip
     except RuntimeError as exc:
         raise SystemExit(str(exc)) from exc
-    bot = Assistant(session, backend, on_tool=None if args.quiet else _show_tool)
+    tracer = _tracer(args.trace, args.state_dir, args.trace_dir)
+    bot = Assistant(session, backend, coach=coach, tracer=tracer,
+                    on_tool=None if args.quiet else _show_tool)  # fmt: skip
+    import secrets
+
+    bot.trace_context.update(conversation=secrets.token_hex(6), prompt=choice.prompt)
+    try:
+        _assistant_loop(args, session, backend, bot)
+    finally:
+        tracer.close()
+
+
+def _assistant_loop(args: argparse.Namespace, session: TableSession, backend: Any,
+                    bot: Assistant) -> None:  # fmt: skip
     if args.ask:
         for q in args.ask:
             print(bot.ask(q))
         return
     where = "tracking " + args.table if session.tracker else f"no hand yet ({args.table})"
-    print(f"euchre coach ({backend.name}: {getattr(backend, 'model', '')}), {where}.")
+    print(f"euchre coach {bot.coach.version} ({backend.name}: {getattr(backend, 'model', '')}), "
+          f"{where}.")  # fmt: skip
     print("Type a question or what happened. /table shows the hand, /reset clears the chat, "
           "/quit exits.")  # fmt: skip
     while True:
@@ -435,12 +490,30 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     factory = None
     if args.backend != "none":
 
-        def factory() -> Any:
+        def factory(coach: CoachConfig | None = None) -> Any:
             # Shared servers keep each answer and the resent history small.
             limits = {"max_tokens": args.coach_max_tokens,
                       "max_history_turns": args.coach_history} if public else {}  # fmt: skip
-            return make_backend(args.backend, model=args.model, base_url=args.base_url,
-                                effort=args.effort, **limits)  # fmt: skip
+            coach = coach or CoachConfig.load()
+            model = args.model or (coach.model if args.backend == "anthropic" else None)
+            return make_backend(args.backend, model=model, base_url=args.base_url,
+                                effort=args.effort or coach.effort, **limits)  # fmt: skip
+
+    if public:
+        import logging
+
+        logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
+    source = _coach_source(args.coach) if factory is not None else None
+    if source is not None:
+        first = source.current()  # fetch the label at startup (and log a fallback)
+        print(f"coach: version {first.coach.version}"
+              + (f" from Langfuse prompt version {first.prompt['version']}" if first.prompt
+                 else f" (bundled; {first.reason})" if first.reason else " (bundled)"),
+              flush=True)  # fmt: skip
+    tracer = _tracer(args.trace if factory is not None else "off", args.state_dir,
+                     args.trace_dir)  # fmt: skip
+    if tracer.enabled:
+        print(f"coach tracing: {args.trace}", flush=True)
 
     rules = _game(args.config)
 
@@ -448,17 +521,19 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         return WebGame(rules, human=args.seat, seed=args.seed, samples=args.samples,
                        backend_factory=factory, results_dir=args.results_dir,
                        coach_effort=args.effort, bot=args.bot,
-                       coach_max_steps=6 if public else 8, lock_effort=public)  # fmt: skip
+                       coach_max_steps=6 if public else 8, lock_effort=public,
+                       coach_source=source, tracer=tracer)  # fmt: skip
 
     if not args.public:
-        serve(new_game(), args.host, args.port, open_browser=not args.no_browser)
+        try:
+            serve(new_game(), args.host, args.port, open_browser=not args.no_browser)
+        finally:
+            tracer.close()
         return
-    import logging
     from pathlib import Path
 
     from cardsim.web.hosting import CoachGuard, HostConfig, InviteFile, Invites, SessionStore
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     invite_file = args.invites or os.environ.get("CARDSIM_INVITES_FILE")
     invites: Invites | InviteFile | None
     if invite_file and os.environ.get("CARDSIM_INVITES"):
@@ -497,8 +572,11 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         f"{guard.per_friend_daily} questions per friend per day",
         flush=True,
     )
-    serve(store, args.host, args.port, open_browser=False, hosting=hosting,
-          results_dir=args.results_dir)  # fmt: skip
+    try:
+        serve(store, args.host, args.port, open_browser=False, hosting=hosting,
+              results_dir=args.results_dir)  # fmt: skip
+    finally:
+        tracer.close()
 
 
 def cmd_invite(args: argparse.Namespace) -> None:
@@ -643,21 +721,40 @@ def build_parser() -> argparse.ArgumentParser:
                          "game and the coach)")  # fmt: skip
     sp.set_defaults(func=cmd_advise)
 
+    def coach_options(sp: argparse.ArgumentParser, default: str) -> None:
+        sp.add_argument(
+            "--coach",
+            default=default,
+            help="coach version, 'production' to follow the Langfuse label, or 'auto' "
+            f"(the label when LANGFUSE_* keys are set; default {default})",
+        )
+        sp.add_argument(
+            "--trace",
+            choices=TRACE_KINDS,
+            default="off",
+            help="trace each question: JSONL files, Langfuse, both, or off",
+        )
+        sp.add_argument("--trace-dir", help="JSONL trace folder (default <state-dir>/coach_traces)")
+
     sp = sub.add_parser("assistant", help="chat with the LLM coach about a tracked hand")
     sp.add_argument("--config", help="TOML rules file for a new hand (default: standard)")
     sp.add_argument("--table", default="table.json", help="tracked-hand file")
     sp.add_argument("--backend", choices=BACKENDS, default="anthropic",
                     help="anthropic (Claude, default Haiku) or openai (any compatible "
                     "endpoint, e.g. a local Ollama)")  # fmt: skip
-    sp.add_argument("--model", help="model id (default: claude-haiku-5-5 / $OPENAI_MODEL)")
+    sp.add_argument("--model", help="model id (default: the coach version's / $OPENAI_MODEL)")
     sp.add_argument("--base-url", help="openai: endpoint (default $OPENAI_BASE_URL or Ollama)")
-    sp.add_argument("--effort", choices=EFFORTS, default="low",
-                    help="anthropic: reasoning effort (higher is slower and dearer)")  # fmt: skip
+    sp.add_argument("--effort", choices=EFFORTS,
+                    help="anthropic: reasoning effort (default: the coach version's)")  # fmt: skip
+    coach_options(sp, DEFAULT_COACH_VERSION)
     sp.add_argument("--samples", type=int, default=200, help="worlds per advice call")
     sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
     sp.add_argument("--results-dir", default="results", help="study results for stats")
     sp.add_argument("--ask", action="append", help="ask one question and exit (repeatable)")
     sp.add_argument("--quiet", action="store_true", help="hide tool-call progress")
+    sp.add_argument("--state-dir", default=os.environ.get("CARDSIM_STATE_DIR", ".cardsim-state"),
+                    help="where traces and their salt are kept "
+                         "(default $CARDSIM_STATE_DIR or .cardsim-state)")  # fmt: skip
     sp.set_defaults(func=cmd_assistant)
 
     sp = sub.add_parser("play-web", help="the web app: play the bot, set up deals, dashboard")
@@ -674,8 +771,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="coach model provider, or none to hide the coach")  # fmt: skip
     sp.add_argument("--model", help="coach model id")
     sp.add_argument("--base-url", help="openai: endpoint")
-    sp.add_argument("--effort", choices=EFFORTS, default="low",
-                    help="anthropic: coach reasoning effort (changeable in the page)")  # fmt: skip
+    sp.add_argument("--effort", choices=EFFORTS,
+                    help="anthropic: coach reasoning effort (default: the coach version's; "
+                         "changeable in the page)")  # fmt: skip
+    coach_options(sp, "auto")
     sp.add_argument("--results-dir", default="results")
     sp.add_argument("--no-browser", action="store_true", help="do not open a browser")
     sp.add_argument(
@@ -725,7 +824,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="--public: questions kept in the coach's conversation",
     )
     sp.add_argument("--state-dir", default=os.environ.get("CARDSIM_STATE_DIR", ".cardsim-state"),
-                    help="--public: where the coach's daily spending is kept "
+                    help="where the coach's daily spending (--public) and traces are kept "
                          "(default $CARDSIM_STATE_DIR or .cardsim-state)")  # fmt: skip
     sp.set_defaults(func=cmd_play_web)
 
