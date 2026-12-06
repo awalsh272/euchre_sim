@@ -18,23 +18,30 @@ from cardsim.games.euchre.two_handed import (
 )
 
 __all__ = [
+    "COUNT_THRESHOLD",
     "COUNT_WEIGHTS",
     "DEFAULT_PLAY_RULES",
     "PLAY_RULES",
     "SOURCE_ORDERS",
+    "SUIT_RULES",
+    "SUIT_RULE_WEIGHTS",
     "HeuristicAgent",
     "PIMCAgent",
     "PlayView",
     "RulePlayAgent",
     "call_count",
+    "pick_suit",
     "play_fallback",
     "rule_caller_leads_trump",
     "rule_lead_off_suit",
     "rule_pull_trump",
+    "suit_features",
     "suit_strength",
+    "suit_value",
 ]
 
 _ACE = 5
+_KING = 4
 
 
 def suit_strength(state: TwoHandedState, player: int, trump: int) -> float:
@@ -110,14 +117,136 @@ def call_count(state: TwoHandedState, player: int, trump: int) -> int:
     return w["trumps"] * trumps + w["right"] * right + w["voids"] * voids + w["opp_trumps"] * opp
 
 
+COUNT_THRESHOLD = 11
+"""int: :class:`HeuristicAgent`'s default ``count_threshold``."""
+
+SUIT_RULES = ("linear", "strength")
+"""tuple of str: suit-choice rules: ``"linear"`` (:func:`suit_value`, the default since
+2026-12-06) and ``"strength"`` (:func:`suit_strength`, the rule before)."""
+
+SUIT_RULE_WEIGHTS = {
+    "non_dealer": {
+        "trumps": 0.5635, "right": 0.4558, "left": 0.2115, "trump_ace": 0.0877,
+        "trump_king": -0.0386, "low_trumps": -0.1528, "off_aces": 0.4824, "voids": 0.116,
+        "opp_trumps": -0.227, "opp_bowers": -0.2009, "hand_trumps": -0.0014,
+    },
+    "dealer": {
+        "trumps": 0.5404, "right": 0.4565, "left": 0.2058, "trump_ace": 0.0714,
+        "trump_king": -0.0532, "low_trumps": -0.1402, "off_aces": 0.4744, "voids": 0.1858,
+        "opp_trumps": -0.1834, "opp_bowers": -0.1921, "hand_trumps": -0.0137,
+    },
+}  # fmt: skip
+"""dict: per role, expected points per unit of each :func:`suit_features` feature of a
+candidate trump suit. Least-squares fits of the study EV of each suit on its features,
+per role, on deals 6000-9999 of ``pilot_2k_w200+ext_8k_w200`` (run
+``suit_playouts_6k_w100``'s ``manifest.json``; the intercepts, -2.14 and -2.46, do not
+affect the pick). In own-view playouts on deals 0-5999 the pick gains +0.036 ± 0.008
+points per deal for the non-dealer and +0.046 ± 0.009 for the stuck dealer over
+:func:`suit_strength` (docs/findings/suit_rule_playouts.md). Do not refit at runtime."""
+
+
+def suit_features(state: TwoHandedState, player: int, trump: int) -> dict[str, int]:
+    """Visible-card features of ``trump`` for ``player`` (see :data:`SUIT_RULE_WEIGHTS`).
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        Game state.
+    player : int
+        Seat being evaluated.
+    trump : int
+        Candidate trump suit.
+
+    Returns
+    -------
+    dict of str to int
+        ``trumps`` (own visible trumps, bowers included), ``right``, ``left``,
+        ``trump_ace``, ``trump_king``, ``low_trumps`` (Q, 10, 9 of trump), ``off_aces``,
+        ``voids`` (off suits with no own visible card), ``opp_trumps`` and ``opp_bowers``
+        (on the opponent's face-up cards) and ``hand_trumps`` (own trumps in hand). The
+        same features as ``cardsim.analysis.guides`` computes from study records.
+    """
+    t = trump_tables(trump)
+    mine = list(iter_bits(state.available(player)))
+    trumps = [c for c in mine if t.eff_suit[c] == trump]
+    plain = [c for c in trumps if c != t.left_bower]  # cards of the trump suit itself
+    present = {int(t.eff_suit[c]) for c in mine}
+    opp = [c for c in iter_bits(state.up_mask(1 - player)) if t.eff_suit[c] == trump]
+    return {
+        "trumps": len(trumps),
+        "right": int(t.right_bower in trumps),
+        "left": int(t.left_bower in trumps),
+        "trump_ace": sum(EUCHRE_SPEC.rank(c) == _ACE for c in plain),
+        "trump_king": sum(EUCHRE_SPEC.rank(c) == _KING for c in plain),
+        "low_trumps": sum(EUCHRE_SPEC.rank(c) < 2 or EUCHRE_SPEC.rank(c) == 3 for c in plain),
+        "off_aces": sum(t.eff_suit[c] != trump and EUCHRE_SPEC.rank(c) == _ACE for c in mine),
+        "voids": sum(s not in present for s in range(4) if s != trump),
+        "opp_trumps": len(opp),
+        "opp_bowers": sum(c in (t.right_bower, t.left_bower) for c in opp),
+        "hand_trumps": sum(t.eff_suit[c] == trump for c in iter_bits(state.hands[player])),
+    }
+
+
+def suit_value(state: TwoHandedState, player: int, trump: int, role: str = "non_dealer") -> float:
+    """Return the linear suit rule's value of ``trump`` for ``player`` (no intercept).
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        Game state.
+    player : int
+        Seat being evaluated.
+    trump : int
+        Candidate trump suit.
+    role : {"non_dealer", "dealer"}, default "non_dealer"
+        Which fit of :data:`SUIT_RULE_WEIGHTS` to use.
+
+    Returns
+    -------
+    float
+        Sum of feature times weight; only differences between suits matter.
+    """
+    w = SUIT_RULE_WEIGHTS[role]
+    return sum(w[k] * v for k, v in suit_features(state, player, trump).items())
+
+
+def pick_suit(state: TwoHandedState, player: int, role: str, rule: str = "linear") -> int:
+    """Return the suit ``player`` would call by a suit-choice rule.
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        Game state (only visible cards are used).
+    player : int
+        Seat choosing.
+    role : {"non_dealer", "dealer"}
+        The chooser's seat in the bid.
+    rule : {"linear", "strength"}, default "linear"
+        :func:`suit_value` or :func:`suit_strength`; see :data:`SUIT_RULES`.
+
+    Returns
+    -------
+    int
+        The suit with the highest score (ties to the lowest suit index).
+    """
+    if rule == "linear":
+        scores = [suit_value(state, player, s, role) for s in range(4)]
+    elif rule == "strength":
+        scores = [suit_strength(state, player, s) for s in range(4)]
+    else:
+        raise ValueError(f"suit rule must be one of {SUIT_RULES}")
+    return int(np.argmax(scores))
+
+
 @dataclass
 class HeuristicAgent:
     """Simple rule-based two-handed euchre player.
 
-    Bidding: pick the strongest suit by :func:`suit_strength`. The non-dealer calls it if
-    its :func:`call_count` is at least ``count_threshold`` (``call_rule="count"``, the
+    Bidding: pick a suit by ``suit_rule`` (:func:`pick_suit`: the linear suit rule by
+    default, :func:`suit_strength` before 2026-12-06). The non-dealer calls it if its
+    :func:`call_count` is at least ``count_threshold`` (``call_rule="count"``, the
     default) or if its strength is at least ``call_threshold`` (``call_rule="strength"``,
-    the rule before December 2026). The stuck dealer always calls the strongest suit.
+    the rule before December 2026). The stuck dealer always calls its pick.
 
     Play: lead the highest trump while holding the top remaining trump, else an
     off-suit ace, else the lowest card; when following, win as cheaply as possible
@@ -132,22 +261,33 @@ class HeuristicAgent:
         Minimum :func:`call_count` to call (``call_rule="count"``).
     call_threshold : float, default 6.0
         Minimum :func:`suit_strength` to call (``call_rule="strength"``).
+    suit_rule : {"linear", "strength"}, default "linear"
+        How both seats pick the suit (:data:`SUIT_RULES`). ``"strength"`` reproduces
+        runs from before 2026-12-06.
     """
 
     call_rule: str = "count"
-    count_threshold: int = 11
+    count_threshold: int = COUNT_THRESHOLD
     call_threshold: float = 6.0
+    suit_rule: str = "linear"
 
     def __post_init__(self) -> None:
         if self.call_rule not in ("count", "strength"):
             raise ValueError("call_rule must be 'count' or 'strength'")
+        if self.suit_rule not in SUIT_RULES:
+            raise ValueError(f"suit_rule must be one of {SUIT_RULES}")
+
+    @property
+    def suit_rule_name(self) -> str:
+        """str: The suit-choice rule's name in manifests (``linear`` or ``suit_strength``)."""
+        return "linear" if self.suit_rule == "linear" else "suit_strength"
 
     @property
     def rule_name(self) -> str:
         """str: Short description of the bidding rule, for manifests and logs."""
         if self.call_rule == "count":
-            return f"count>={self.count_threshold} in the suit_strength suit"
-        return f"suit_strength>={self.call_threshold:g}"
+            return f"count>={self.count_threshold} in the {self.suit_rule_name} suit"
+        return f"suit_strength>={self.call_threshold:g} in the {self.suit_rule_name} suit"
 
     def act(self, game: TwoHandedEuchre, state: TwoHandedState, rng: np.random.Generator) -> int:
         """Choose an action.
@@ -173,13 +313,13 @@ class HeuristicAgent:
 
     def _bid(self, state: TwoHandedState, legal: list[int]) -> int:
         p = state.to_act
-        scores = {s: suit_strength(state, p, s) for s in range(4)}
-        best = max(scores, key=scores.__getitem__)
+        role = "non_dealer" if state.phase == Phase.BID_NON_DEALER else "dealer"
+        best = pick_suit(state, p, role, self.suit_rule)
         if PASS in legal:
             if self.call_rule == "count":
                 call = call_count(state, p, best) >= self.count_threshold
             else:
-                call = scores[best] >= self.call_threshold
+                call = suit_strength(state, p, best) >= self.call_threshold
             if not call:
                 return PASS
         return CALL_BASE + best

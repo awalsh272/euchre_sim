@@ -42,7 +42,7 @@ from cardsim.assistant.tracing import TRACE_KINDS, Tracer, load_salt, make_trace
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
-from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent, RulePlayAgent
+from cardsim.games.euchre.agents import SUIT_RULES, HeuristicAgent, PIMCAgent, RulePlayAgent
 from cardsim.games.euchre.tracker import TableTracker
 from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre
 
@@ -142,7 +142,8 @@ def cmd_analyze_deal(args: argparse.Namespace) -> None:
         if args.role == "dealer_stuck":
             state = game.apply(state, PASS)
     ev = evaluate_bid(game, state, pass_mode=args.pass_mode, mode=args.mode,
-                      n_samples=args.samples, seed=args.seed)  # fmt: skip
+                      n_samples=args.samples, suit_rule=args.suit_rule,
+                      seed=args.seed)  # fmt: skip
     obs = game.observation(state, state.to_act)
     data = {"seed": args.seed, "view": str(obs), **ev.to_dict()}
     _emit(data, args.json, f"{obs}\n\n{_bid_table(ev)}")
@@ -164,6 +165,7 @@ def cmd_study(args: argparse.Namespace) -> None:
         n_samples=args.samples,
         mode=args.mode,
         pass_mode=args.pass_mode,
+        suit_rule=args.suit_rule,
         nested_samples=args.nested_samples,
     )
     run_dir = run_study(game, spec, args.out, run_id=args.run_id, workers=args.workers,
@@ -661,6 +663,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--samples", type=int, default=samples, help="worlds per decision")
         sp.add_argument("--mode", choices=("auto", "sample", "exhaustive"), default="auto")
         sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
+        sp.add_argument("--suit-rule", choices=SUIT_RULES, default="linear",
+                        help="suit rule of the heuristic bot and dealer (strength: before "
+                        "2026-12-06)")  # fmt: skip
 
     sp = sub.add_parser("analyze-deal", help="value every bid option for one deal")
     common(sp)

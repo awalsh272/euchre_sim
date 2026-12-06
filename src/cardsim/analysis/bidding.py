@@ -18,7 +18,13 @@ from typing import Any
 
 import numpy as np
 
-from cardsim.games.euchre.agents import suit_strength
+from cardsim.games.euchre.agents import (
+    COUNT_THRESHOLD,
+    SUIT_RULES,
+    call_count,
+    pick_suit,
+    suit_strength,
+)
 from cardsim.games.euchre.dd import make_solver, play_metrics, with_call
 from cardsim.games.euchre.rules import SUIT_NAMES
 from cardsim.games.euchre.two_handed import (
@@ -37,8 +43,8 @@ PASS_MODES = ("heuristic", "omniscient", "nested")
 
 PASS_MODE_NOTES = {
     "heuristic": (
-        "pass value assumes the dealer picks trump with the visible-card suit_strength "
-        "heuristic; a stronger dealer would make passing look worse"
+        "pass value assumes the dealer picks trump by a visible-card suit rule ({rule}); "
+        "a stronger dealer would make passing look worse"
     ),
     "omniscient": (
         "pass value lets the dealer pick the best suit for the actual deal, seeing every "
@@ -177,6 +183,7 @@ def evaluate_bid(
     max_exhaustive: int = 2000,
     nested_samples: int = 30,
     call_threshold: float = 6.0,
+    suit_rule: str = "linear",
     backend: str = "numba",
     rng: np.random.Generator | None = None,
     seed: int | None = None,
@@ -194,8 +201,8 @@ def evaluate_bid(
     pass_mode : {"heuristic", "omniscient", "nested"}, default "heuristic"
         How the dealer picks trump after the non-dealer passes:
 
-        * ``"heuristic"``: the strongest suit by
-          :func:`~cardsim.games.euchre.agents.suit_strength` (visible cards only).
+        * ``"heuristic"``: the suit picked by ``suit_rule`` from the dealer's visible
+          cards (:func:`~cardsim.games.euchre.agents.pick_suit`).
         * ``"omniscient"``: the double-dummy best suit for the actual world. Biased
           against passing.
         * ``"nested"``: the best suit by an inner PIMC of ``nested_samples`` worlds
@@ -211,7 +218,12 @@ def evaluate_bid(
     nested_samples : int, default 30
         Inner worlds per outer world when ``pass_mode="nested"``.
     call_threshold : float, default 6.0
-        Without stick-the-dealer, a heuristic dealer passes below this strength.
+        Without stick-the-dealer, a heuristic dealer with ``suit_rule="strength"``
+        passes below this strength (with ``"linear"``, below a count of 11).
+    suit_rule : {"linear", "strength"}, default "linear"
+        The heuristic dealer's suit rule
+        (:data:`~cardsim.games.euchre.agents.SUIT_RULES`); ``"strength"`` reproduces
+        studies from before 2026-12-06.
     backend : {"numba", "python"}, default "numba"
         Double-dummy solver backend.
     rng : numpy.random.Generator, optional
@@ -238,6 +250,8 @@ def evaluate_bid(
         raise ValueError("player must be the seat to act")
     if pass_mode not in PASS_MODES:
         raise ValueError(f"pass_mode must be one of {PASS_MODES}")
+    if suit_rule not in SUIT_RULES:
+        raise ValueError(f"suit_rule must be one of {SUIT_RULES}")
     if rng is None:
         rng = np.random.default_rng(seed)
 
@@ -250,9 +264,12 @@ def evaluate_bid(
 
     def dealer_choice(world: TwoHandedState, ws: _WorldSolver) -> int | None:
         if pass_mode == "heuristic":
-            scores = [suit_strength(world, dealer, s) for s in range(4)]
-            best = int(np.argmax(scores))
-            return best if stuck or scores[best] >= call_threshold else None
+            best = pick_suit(world, dealer, "dealer", suit_rule)
+            if stuck:
+                return best
+            if suit_rule == "strength":
+                return best if suit_strength(world, dealer, best) >= call_threshold else None
+            return best if call_count(world, dealer, best) >= COUNT_THRESHOLD else None
         if pass_mode == "omniscient":
             nets = [ws.net(s, dealer) for s in range(4)]
             best = int(np.argmax(nets))
@@ -288,5 +305,6 @@ def evaluate_bid(
                   max_exhaustive=max_exhaustive, rng=rng)  # fmt: skip
     notes = GENERAL_NOTES
     if can_pass and role == "non_dealer":
-        notes = (PASS_MODE_NOTES[pass_mode], *GENERAL_NOTES)
+        rule = "linear suit rule" if suit_rule == "linear" else "suit_strength"
+        notes = (PASS_MODE_NOTES[pass_mode].format(rule=rule), *GENERAL_NOTES)
     return BidEvaluation(player, role, pass_mode if role == "non_dealer" else "", result, notes)
