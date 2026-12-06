@@ -741,7 +741,8 @@ def make_tracer(
     ValueError
         On an unknown kind or a missing folder.
     RuntimeError
-        If Langfuse is asked for but not installed or not configured.
+        If ``kind="langfuse"`` but Langfuse is not installed or not configured. With
+        ``"both"`` that only logs a warning and returns the JSONL tracer.
     """
     if kind not in TRACE_KINDS:
         raise ValueError(f"unknown trace kind {kind!r}; choose from {TRACE_KINDS}")
@@ -752,6 +753,12 @@ def make_tracer(
         if folder is None:
             raise ValueError("JSONL tracing needs a folder")
         tracers.append(JsonlTracer(folder, salt=salt, names=names))
-    if kind in ("langfuse", "both"):
+    if kind == "langfuse":
         tracers.append(LangfuseTracer(salt=salt, names=names))
+    elif kind == "both":
+        try:
+            tracers.append(LangfuseTracer(salt=salt, names=names))
+        except RuntimeError as exc:
+            # The JSONL log is the source of truth: keep it and start without Langfuse.
+            log.warning("coach tracing: JSONL only, Langfuse is unavailable (%s)", exc)
     return tracers[0] if len(tracers) == 1 else CombinedTracer(tracers, salt=salt, names=names)

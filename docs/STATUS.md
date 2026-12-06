@@ -185,7 +185,9 @@ Since 0.5.0 (on `develop`):
   `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets both `production`
   and names on. Eval uploads were already tagged `sdk-experiment` by the SDK. The
   `Dockerfile` `CMD` now runs `--trace both`, so the hosted app traces every question
-  (JSONL on the volume and Langfuse) from the next release deploy.
+  (JSONL on the volume and Langfuse) from the next release deploy. Without the
+  Langfuse keys `--trace both` now logs a warning and keeps JSONL only (it used to stop
+  the server, which the CI Docker smoke test caught).
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,

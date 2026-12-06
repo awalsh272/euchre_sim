@@ -192,6 +192,14 @@ def test_cli_reads_trace_names(tmp_path, monkeypatch):
     assert _tracer("jsonl", str(tmp_path), None).names is True
 
 
+def test_both_without_langfuse_keys_keeps_jsonl(tmp_path, monkeypatch):
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    assert isinstance(make_tracer("both", folder=tmp_path, salt="s"), JsonlTracer)
+    with pytest.raises(RuntimeError):
+        make_tracer("langfuse", salt="s")
+
+
 def test_langfuse_environment(monkeypatch):
     monkeypatch.delenv("LANGFUSE_TRACING_ENVIRONMENT", raising=False)
     assert langfuse_environment() == "development"
