@@ -167,3 +167,29 @@ def test_expectations():
 def test_turn_round_trips():
     turn = _turn("x", [ToolRecord("show_table", {}, {"a": 1})])
     assert Turn.from_dict(turn.to_dict()) == turn
+
+
+EXPLAINED = {**ADVICE, "explain": {
+    "suits": [{"suit": "hearts", "count": 12, "parts": ["4 trumps (JD JH KH AH): +12",
+               "right bower (JH): +2", "opponent's face-up trump (9H): -2"]},
+              {"suit": "diamonds", "count": 11, "parts": ["3 trumps (TD JD JH): +9",
+               "right bower (JD): +2"]}],
+    "hands_like_this": {"count": 12},
+}}  # fmt: skip
+
+
+def test_cites_reason_and_grounded_count():
+    calls = [ToolRecord("get_advice", {}, EXPLAINED)]
+    s = _by_name(score_turn(_turn("**Call diamonds.** Your count is 11: 9 for trumps.", calls)))
+    assert s["cites_reason"].passed and s["grounded_count"].passed
+    s = _by_name(score_turn(_turn("**Call diamonds.** It has 3 trumps and two aces.", calls)))
+    assert s["cites_reason"].passed is False
+    s = _by_name(score_turn(_turn("**Call diamonds**: a count of 13.", calls)))
+    assert s["grounded_count"].passed is False and "13" in s["grounded_count"].reason
+    # No explain block (an older coach version): neither applies.
+    s = _by_name(score_turn(_turn("Count of 13.", [ToolRecord("get_advice", {}, ADVICE)])))
+    assert s["cites_reason"].passed is None and s["grounded_count"].passed is None
+    # A count quoted later, from an earlier turn's advice, is grounded too.
+    earlier = _turn("Call diamonds.", calls)
+    later = _turn("As I said, hearts counts 12.", [])
+    assert _by_name(score_turn(later, [earlier]))["grounded_count"].passed

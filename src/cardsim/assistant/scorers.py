@@ -410,6 +410,63 @@ def recommends_best(turn: Turn) -> Score:
                  gate=False)  # fmt: skip
 
 
+def _explains(turn: Turn, history: Sequence[Turn] = ()) -> list[dict[str, Any]]:
+    """Return the ``explain`` blocks of the bid analyses in a turn and its history."""
+    return [c.result["explain"] for c in _all_calls(turn, history)
+            if not c.error and isinstance(c.result.get("explain"), dict)]  # fmt: skip
+
+
+_COUNT_CLAIM = re.compile(
+    rf"\bcounts?\s*(?:of|is|to|at|comes to|=|:)?\s*([+\-{_MINUS}]?\d+)\b(?!\.\d)"
+    rf"|\b(?:totals?|total of|adds up to)\s*([+\-{_MINUS}]?\d+)\b(?!\.\d)",
+    re.I,
+)
+
+
+def cites_reason(turn: Turn) -> Score:
+    """Check a reply after a bid analysis with ``explain`` cites the point count.
+
+    Applies only when this turn's ``get_advice`` or ``review_bid`` returned an
+    ``explain`` block (coach versions with ``explain``). Passes when the reply mentions
+    the count or the count total of the suit it explains. Heuristic, so a monitor.
+    """
+    ex = _explains(turn)
+    if not ex:
+        return Score("cites_reason", None, "no explain this turn", gate=False)
+    totals = {str(d["count"]) for e in ex for d in e.get("suits", [])}
+    words = re.search(r"\bcount", turn.reply, re.I)
+    nums = set(re.findall(r"(?<![\d.])-?\d+(?![\d.])", turn.reply)) & totals
+    ok = bool(words) or bool(nums)
+    return Score("cites_reason", ok, "" if ok else "no point count in the reply", gate=False)
+
+
+def grounded_count(turn: Turn, history: Sequence[Turn] = ()) -> Score:
+    """Check every point count the reply states is one the tools gave.
+
+    Reads "a count of 12", "count: 11", "totals 9"; a stated number must be a suit's
+    count, a part of one, or the threshold in an ``explain`` block. Catches the coach
+    adding up a count itself. Heuristic, so a monitor.
+    """
+    claims = [int((a or b).replace(_MINUS, "-")) for a, b in _COUNT_CLAIM.findall(turn.reply)]
+    if not claims:
+        return Score("grounded_count", None, "no count stated", gate=False)
+    ex = _explains(turn, history)
+    if not ex:
+        return Score("grounded_count", None, "no explain block to check against", gate=False)
+    ok_vals = {11, 3, 2}  # the threshold and the per-unit weights
+    for e in ex:
+        for d in e.get("suits", []):
+            ok_vals.add(d["count"])
+            ok_vals |= {int(p.rsplit(": ", 1)[1]) for p in d.get("parts", [])}
+        band = e.get("hands_like_this") or {}
+        if "count" in band:
+            ok_vals.add(band["count"])
+    ok_vals |= {abs(v) for v in ok_vals}
+    bad = [c for c in claims if c not in ok_vals]
+    return Score("grounded_count", not bad, f"counts not in explain: {bad}" if bad else "",
+                 gate=False)  # fmt: skip
+
+
 REFERENCE_FREE = (
     answered,
     read_only_respected,
@@ -419,10 +476,12 @@ REFERENCE_FREE = (
     grounded_cards,
     speaks_as_you,
     recommends_best,
+    cites_reason,
+    grounded_count,
 )
 
 
-_USES_HISTORY = (grounded_numbers, grounded_cards)
+_USES_HISTORY = (grounded_numbers, grounded_cards, grounded_count)
 
 
 def score_turn(turn: Turn, history: Sequence[Turn] = ()) -> list[Score]:

@@ -198,7 +198,10 @@ In order of expected payoff. Details are in the sections below.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
-6. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1 done
+6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
+   [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding is done
+   (coach 1.2.0); card play next, which takes in priority 3's tools.
+7. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1 done
    (configs, scorers, cases, runner, baseline); PR 2 (Langfuse) and PR 3 left. Not
    ranked against the others by the owner yet.
 
@@ -289,6 +292,28 @@ asked what was bid). The remaining slip: sometimes answering a look-back without
 `review_play` (1 in 10 runs of a review case). Details in the plan's "Coach versions".
 
 ### Coach
+
+Done on `feature/coach-explanations` (2026-12-05): **coach 1.2.0, explanations for
+bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.md)
+(agreed with the owner: numbers stay as one trailing line, bidding first, the
+"what has to go right" scenario contrast waits until bids and play are judged).
+
+- `cardsim.assistant.explain.explain_bid` adds an `explain` block to `get_advice` and
+  `review_bid` for bids when the coach version has `explain = true`: each suit's point
+  count part by part, the facts it leaves out (off-suit aces, the left bower, low
+  trumps, opponent face-up bowers), what the count would do against what the analysis
+  does, reasons when they differ, the odds in words, how often the stuck dealer is
+  euchred after a pass and what calling needs to beat passing, and for a review the cost
+  in words. Tool specs are unchanged (same fingerprint), so 1.1.0 still runs and sees
+  the old results.
+- The 1.2.0 prompt answers: the move in bold, why (the count), the risk in words, then
+  one line of figures.
+- Scorers `cites_reason` and `grounded_count` (monitors).
+- 1.2.0 is the default coach. Eval against 1.1.0 (12 cases × 10): no scorer outside
+  its interval; details in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+- Left: card play (the play guide's rule for each candidate card, card facts, the
+  opponent-reading figures), then phase 3. The owner should read a few 1.2.0 answers
+  next to 1.1.0's.
 
 Done on `feature/coach-review-play` (2026-12-05):
 

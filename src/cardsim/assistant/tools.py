@@ -19,6 +19,7 @@ from typing import Any
 from cardsim.analysis.advice import advise
 from cardsim.analysis.features import hand_features
 from cardsim.analysis.query import DEFAULT_RESULTS, call_success_rate, list_runs, load_manifest
+from cardsim.assistant.explain import cost_in_words, explain_bid
 from cardsim.games.euchre.rules import EUCHRE_SPEC
 from cardsim.games.euchre.tracker import TableTracker, parse_card
 from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
@@ -54,6 +55,9 @@ class TableSession:
         The player's current message, set by the assistant when its coach version has
         ``bid_guard``: then :func:`record_bid` accepts only a bid this message names.
         ``None`` (the default) turns the guard off.
+    explain : bool
+        Add plain-words reasons (:func:`cardsim.assistant.explain.explain_bid`) to bid
+        analyses; set by the assistant when its coach version has ``explain``.
     """
 
     tracker: TableTracker | None = None
@@ -64,6 +68,7 @@ class TableSession:
     results_dir: str = DEFAULT_RESULTS
     read_only: bool = False
     player_message: str | None = None
+    explain: bool = False
 
     @classmethod
     def from_file(cls, path: str | Path, **kwargs: Any) -> TableSession:
@@ -230,10 +235,18 @@ def _analyze(session: TableSession, tracker: TableTracker, n: int) -> dict[str, 
     return a
 
 
+def _add_explain(session: TableSession, tracker: TableTracker, a: dict[str, Any]) -> None:
+    """Add ``explain`` (plain-words reasons) to a bid analysis if the session asks for it."""
+    if session.explain and a["decision"] == "bid":
+        a["explain"] = explain_bid(tracker, a)
+
+
 def get_advice(session: TableSession, samples: int | None = None) -> dict[str, Any]:
     """Analyze the player's current decision."""
     t = session.need_tracker()
-    return _analyze(session, t, _n_samples(session, samples))
+    a = _analyze(session, t, _n_samples(session, samples))
+    _add_explain(session, t, a)
+    return a
 
 
 def _replays(t: TableTracker) -> Iterator[tuple[dict[str, Any], TableTracker]]:
@@ -273,10 +286,13 @@ def review_bid(session: TableSession, samples: int | None = None) -> dict[str, A
         raise ToolError("you did not bid this hand: the opponent called before your turn")
     before, your_bid = found
     a = _analyze(session, before, _n_samples(session, samples))
+    _add_explain(session, before, a)
     opts = a["options"]
     a["your_bid"] = your_bid
     a["your_bid_was_best"] = your_bid == a["best"]
     a["ev_lost"] = round(opts[a["best"]]["ev"] - opts[your_bid]["ev"], 3)
+    if "explain" in a:
+        a["explain"]["cost_in_words"] = cost_in_words(a["ev_lost"])
     a["seen_at_bid"] = before.summary()
     return a
 
