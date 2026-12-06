@@ -34,8 +34,10 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released and deployed **0.6.1** (tag `v0.6.1`): the FAQ page and the suit-rule playouts study
-(under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
+Released **0.7.0** (tag `v0.7.0`): the **Review game** button with its win-chance
+chart and coach 2.0.0's `review_hand`, and the bots' linear suit rule with coach 1.4.0's
+suit reasons (under "In 0.7.0" below), on top of **0.6.1** (tag `v0.6.1`): the FAQ page
+and the suit-rule playouts study (under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
 registry, the bid guard, plain-words explanations for bids and card play (coach
 1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
 trump badge, a CI Docker build and deploys from release tags (under "In 0.6.0" below),
@@ -200,6 +202,17 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+In 0.7.0 (since 0.6.1):
+
+- `feature/linear-suit-default`: the bots pick the suit by the linear suit rule for
+  both seats, results schema 1.2, and coach 1.4.0 explaining the suit by its suit value
+  (see the entry under "Studies").
+- `feature/review-game`: the **Review game** button, `analysis/review.py`, the
+  `review_hand` tool and coach 2.0.0, `production` in Langfuse since 2026-12-06 (see
+  below). With this release the hosted app serves 2.0.0; before it, 0.6.1 kept its
+  bundled 1.x coach whatever the label said.
+- `feature/status-coach-2.0.0`: docs: `rollback` cannot cross a major version.
+
 In 0.6.1 (since 0.6.0):
 
 - `feature/faq-page`: an FAQ page in the web app (see "Web app").
@@ -234,7 +247,7 @@ In 0.6.0 (since 0.5.0):
   Langfuse keys `--trace both` now logs a warning and keeps JSONL only (it used to stop
   the server, which the CI Docker smoke test caught).
 
-Since 0.6.0 (not released yet):
+The review game (in 0.7.0):
 - `feature/review-game`: a **Review game** button beside **Next hand** (and on a
   finished practice deal). It opens a review panel: every bid and card you chose,
   graded on what you could see then (`analysis/review.py`: best, close to best = within
