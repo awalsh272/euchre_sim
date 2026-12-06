@@ -32,9 +32,13 @@ that changes it. For commands, the architecture map and conventions see
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-05)
+## Current state (2026-12-06)
 
-Released **0.5.0** (tag `v0.5.0`): card-play rules (a guide-rules bot, the player
+Released **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
+registry, the bid guard, plain-words explanations for bids and card play (coach
+1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
+trump badge, a CI Docker build and deploys from release tags (under "In 0.6.0" below),
+on top of **0.5.0** (tag `v0.5.0`): card-play rules (a guide-rules bot, the player
 guide and findings), the coach's `review_play` and strong-dealer view, 12 live coach
 tests, and the trick display in the web game (under "In 0.5.0" below), on top of
 **0.4.1** (tag `v0.4.1`): invites kept in a file on the volume, managed
@@ -172,13 +176,25 @@ In 0.5.0 (since 0.4.1):
   for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
+
+In 0.6.0 (since 0.5.0):
+
+- Coach evaluation and versions (`feature/coach-evals-pr1`, `-pr2`, `coach-bid-guard`):
+  versioned coach configs, scorers, eval cases and runner, tracing (JSONL, Langfuse),
+  the Langfuse registry with a `production` label, and coach 1.1.0's bid guard (see
+  "Coach evaluation").
+- `feature/consistent-advice`: the Hint panel and the coach draw the same worlds and
+  give the same figures (see "Coach").
+- `feature/coach-explanations`, `feature/coach-play-explain`: coach 1.2.0 (reasons for
+  bids) and 1.3.0 (reasons for card play), now the default and `production` (see
+  "Coach").
 - `feature/coach-clear`: a **Clear** button in the web coach panel (or `/clear` typed in
   the chat box) empties the chat and starts the coach afresh on the same hand
   (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
   `cardsim assistant` takes `/clear` as well as `/reset`.
-
-Since 0.5.0 (on `develop`):
-
+- `feature/trump-badge`: the called trump shows as a small badge on the trick area.
+- `feature/ci-docker-build`, `feature/cd-fly-deploy`: CI builds the image and checks
+  `/healthz`; pushing a `v*` tag on `main` deploys to Fly (see "Sharing the web app").
 - `feature/trace-names`: `CARDSIM_TRACE_NAMES=1` makes the invite name the trace's
   player id (and Langfuse `user_id`) instead of a salted hash; the owner wants to see
   who asked ("me", "Dad"). Langfuse traces carry an environment:
