@@ -5,6 +5,7 @@ import pytest
 
 from cardsim.analysis.advice import advise, options_table, position_seed
 from cardsim.analysis.play import recommend_play
+from cardsim.analysis.play_features import TRUMP_WEIGHTS, opponent_bid
 from cardsim.cli import main
 from cardsim.core.agents import RandomAgent
 from cardsim.games.euchre.agents import HeuristicAgent
@@ -170,6 +171,36 @@ def test_advise_bid_and_play():
         advise(t)  # opponent's turn
 
 
+def test_advise_weights_play_worlds_by_the_bid():
+    t = TableTracker.new(seat=1, dealer=0, **VIEW)
+    # Bids always use uniform worlds, whatever ``worlds`` says.
+    a = advise(t, n_samples=8)
+    assert a["worlds"] == "uniform"
+    assert a == advise(t, n_samples=8, worlds="uniform")
+    t.bid("pass")
+    t.bid("hearts")  # the dealer was stuck: weight TRUMP_WEIGHTS["stuck"]
+    assert opponent_bid(t.state, t.seat) == "stuck"
+    seed = position_seed(t)
+
+    def evs(rec):
+        return {name: m["ev"]["mean"] for name, m in rec.to_dict()["cards"].items()}
+
+    def advised(a):
+        return {name: o["ev"] for name, o in a["options"].items()}
+
+    p = advise(t, n_samples=30)
+    assert p["worlds"] == "bid" and any("how they bid" in n for n in p["notes"])
+    weighted = recommend_play(t.game, t.state, n_samples=30, seed=seed,
+                              trump_weight=TRUMP_WEIGHTS["stuck"])  # fmt: skip
+    assert advised(p) == pytest.approx(evs(weighted), abs=1e-4)
+    u = advise(t, n_samples=30, worlds="uniform")
+    assert u["worlds"] == "uniform"
+    plain = recommend_play(t.game, t.state, n_samples=30, seed=seed)
+    assert advised(u) == pytest.approx(evs(plain), abs=1e-4)
+    with pytest.raises(ValueError):
+        advise(t, worlds="bad")
+
+
 def test_advise_seed_follows_the_position():
     t = TableTracker.new(seat=1, dealer=0, **VIEW)
     replayed = TableTracker.from_dict(t.to_dict())
@@ -195,7 +226,9 @@ def test_cli_table_and_advise(capsys, tmp_path):
     out = run(capsys, "table", "bid", "hearts", "--table", f, "--json")
     assert out["trump"] == "hearts" and out["caller"] == 0
     a = run(capsys, "advise", "--table", f, "--samples", "5", "--json")
-    assert a["decision"] == "play"
+    assert a["decision"] == "play" and a["worlds"] == "bid"
+    a = run(capsys, "advise", "--table", f, "--samples", "5", "--worlds", "uniform", "--json")
+    assert a["worlds"] == "uniform"
     out = run(capsys, "table", "play", "KH", "--table", f, "--json")
     out = run(capsys, "table", "play", "9H", "--table", f, "--json")
     assert {(r["seat"], r["stack"]) for r in out["pending_reveals"]} == {(1, 0), (0, 2)}

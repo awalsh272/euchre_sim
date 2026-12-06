@@ -42,7 +42,7 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/analysis/bidding.py` | `evaluate_bid` (calls + pass, `pass_mode`). |
 | `src/cardsim/analysis/play.py` | `recommend_play`. |
 | `src/cardsim/analysis/review.py` | `review_hand(tracker)`: replays a hand and runs `advise` at each of the player's decisions as it stood then (`ev_lost`, a grade: best, good = within 2 SE, inaccuracy, mistake ≥ 0.15, blunder ≥ 0.5, forced; worst and best moves), and `win_chance` after every move (double-dummy over worlds from the player's view; exact at the end) for the web game's win-chance chart. |
-| `src/cardsim/analysis/advice.py` | `advise(tracker)`: bid or play analysis for the tracked player's turn, as a compact JSON-safe dict (`best`, `ranked`, `margin_in_se`, `options`, `notes`); `options_table`. |
+| `src/cardsim/analysis/advice.py` | `advise(tracker, worlds="bid")`: bid or play analysis for the tracked player's turn, as a compact JSON-safe dict (`best`, `ranked`, `margin_in_se`, `options`, `worlds`, `notes`); `options_table`. Play worlds are weighted by the opponent's bid by default (`ADVICE_WORLDS`; `worlds="uniform"` is the old analysis, `cardsim advise --worlds`); bids always use uniform worlds. The Hint panel, the coach and the reviews all go through it. |
 | `src/cardsim/analysis/play_features.py` | Visible-card features of a play decision (`decision_features`, `candidate_features`), `card_source` (hand / covered / bare stack), `card_class`, `opponent_trump_odds` (uniform-model chance the opponent's hand holds trump), `opponent_bid` and `weighted_trump_odds` with `TRUMP_WEIGHTS` (the same chance corrected for how the opponent bid, findings section e). Used by `scripts/play_study.py` (PIMC decision log; `load_log` repairs the pilot's duplicate decision ids) and `scripts/play_rules.py` (rule fits, regret, playouts against the heuristic and PIMC, trump-odds calibration). |
 | `src/cardsim/analysis/features.py` | `hand_features` (visible-card features per candidate trump). |
 | `src/cardsim/analysis/study.py` | `run_study` writes `results/<run_id>/manifest.json` + `records.csv`. |
@@ -109,8 +109,9 @@ the README's Methodology section, or the `notes` field in results and manifests)
   show it (summary prints `??`).
 - **Uniform determinization:** draw the opponent's hand uniformly from the allowed cards,
   then a uniform permutation of the rest into the down slots. `recommend_play(...,
-  trump_weight=w)` / `PIMCAgent(worlds="bid")` are the only non-uniform path; leave them
-  off wherever results must match older runs.
+  trump_weight=w)` is the only non-uniform path: `advise` (Hint panel, coach, reviews)
+  uses it by default since 0.8.0, `PIMCAgent(worlds="bid")` only when asked. Pass
+  `worlds="uniform"` to `advise` wherever results must match older runs.
 - **Minimax sign:** `Minimax` has seat 0 maximize `value_fn`; negate for seat 1 (see
   `minimax_caller_tricks` in `tests/test_solvers.py`).
 - **numba cache table:** one process-wide transposition table, entries tagged by a
