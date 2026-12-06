@@ -596,6 +596,9 @@ Left:
   when P(make) > P(dealer euchred) + 1/3), method and limits. Its figures are written by
   hand: update it when the rules of thumb, the bots or the coach's wording change. Add
   questions friends actually ask.
+- Done on `feature/dealing-indicator` (2026-12-06): **Deal it** on the Set up a deal
+  page shows a spinner and "Dealing…", locks Deal it and Clear, and shows a note that
+  setting up takes a few seconds, until the hand opens (or an error shows).
 - A stronger suit choice for the bots: the linear suit rule (both bots bid with
   `HeuristicAgent`, which now calls at count ≥ 11 but still picks the `suit_strength`
   suit).
