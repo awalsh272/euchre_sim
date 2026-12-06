@@ -16,11 +16,14 @@ app").
   spending and counts across restarts, and holds a copy of the study results in
   `/data/results` for the Dashboard page and the coach's study lookups (see
   "Study data" below).
-- **Releases are what get deployed.** Work happens on `develop` and feature branches;
-  a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) is deployed from a clean
-  checkout of `main`. `fly deploy` uploads the folder it runs in, uncommitted changes
-  included, so never deploy from a checkout with local edits. Nothing deploys on its
-  own: CI only runs the checks on PRs; no GitHub Action deploys.
+- **Releases are what get deployed, automatically.** Work happens on `develop` and
+  feature branches; a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) deploys
+  when its tag is pushed: the `Deploy` GitHub Action (`.github/workflows/deploy.yml`)
+  refuses commits not on `main`, reruns ruff and pytest, runs `flyctl deploy
+  --remote-only --ha=false` from a clean checkout and checks `/healthz`. See
+  "Automatic deploys" below. Pushes to `develop`, `main` or a feature branch deploy
+  nothing. By hand, `fly deploy` uploads the folder it runs in, uncommitted changes
+  included, so never deploy by hand from a checkout with local edits.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY`, optionally
   `COACH_ENABLED`, and for the coach registry and traces `LANGFUSE_PUBLIC_KEY`,
   `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`; plus `CARDSIM_TRACE_SALT` if the salt
@@ -92,6 +95,71 @@ checkout of another branch.
 
 7. **Study data.** Copy the bid-study runs to the volume, as in "Study data" below.
 
+## Automatic deploys
+
+`.github/workflows/deploy.yml` deploys a release when its tag is pushed. It has two
+jobs: `check` (refuses a commit that is not on `main`, then ruff and pytest, as in CI)
+and `deploy` (needs `check`; `flyctl deploy --remote-only --ha=false`, building on
+Fly's builder, then `curl --fail` on `/healthz` for about two minutes). Deploys never
+overlap: a second one waits for the first.
+
+### One-time setup (the owner)
+
+1. **A deploy token.** From a checkout with `fly.toml`, create a token that can only
+   deploy this app (not the whole account), and copy what it prints:
+
+   ```bash
+   fly tokens create deploy -a cardsim-euchre -x 999999h
+   ```
+
+   `-x` is how long it lasts (999999h is about 114 years; pick less to rotate it). It
+   shows once; never paste it in a chat or commit it.
+2. **Give it to GitHub** as the repository secret `FLY_API_TOKEN` (it prompts; paste
+   the whole token, starting `FlyV1 `):
+
+   ```bash
+   gh secret set FLY_API_TOKEN --repo awalsh272/euchre_sim
+   ```
+
+3. **Optional: approve each deploy.** The `deploy` job runs in the GitHub environment
+   `production` (created on the first run if it does not exist). To make each deploy
+   wait for your click: Settings -> Environments -> `production` -> Required reviewers,
+   add yourself, and under "Deployment branches and tags" allow only tags `v*`. To
+   keep the token there instead of in the repository, add `FLY_API_TOKEN` as an
+   environment secret and delete the repository one.
+
+To revoke the token: `fly tokens list -a cardsim-euchre`, then
+`fly tokens revoke <id>`, and set a new one as above.
+
+### How a release now deploys
+
+1. Merge the `release/x.y.z` PR into `main` as before.
+2. Tag the merge commit on `main` and push the tag:
+
+   ```bash
+   git switch main && git pull
+   git tag vx.y.z && git push origin vx.y.z
+   ```
+
+3. The Actions tab shows the `Deploy` run (approve it if you set up reviewers). A
+   green run means the site answered `/healthz`; `fly logs` shows the start-up.
+4. Merge `main` back into `develop` (a PR) as before.
+
+**Redeploy or roll back:** Actions -> Deploy -> Run workflow, and pick the tag (an
+older one, `v0.4.1` say, to roll back) under "Use workflow from". Picking `main`
+deploys its tip. Anything not on `main` is refused.
+
+### Deploying by hand (if the Action is broken)
+
+From a clean checkout of `main` (or of the tag) with no local edits, signed in with
+`fly auth login`:
+
+```bash
+git status                 # must say "nothing to commit, working tree clean"
+fly deploy --ha=false
+curl --fail https://cardsim-euchre.fly.dev/healthz
+```
+
 ## Study data
 
 The site reads study results from `/data/results` on the volume (`--results-dir` in the
@@ -115,11 +183,12 @@ Dashboard page says there are no runs.
 
 ## Day to day
 
-- **Ship a new version:** cut a release into `main`, then from a clean checkout of
-  `main` run `fly deploy --ha=false`. Your own work on `develop` or feature branches
-  never touches the site.
-- **Undo a bad deploy:** check out the previous release tag (`git switch --detach
-  v0.3.0`, say) and run `fly deploy --ha=false` from it.
+- **Ship a new version:** cut a release into `main` and push its `vx.y.z` tag; the
+  `Deploy` Action does the rest ("Automatic deploys" above). Your own work on
+  `develop` or feature branches never touches the site.
+- **Undo a bad deploy:** Actions -> Deploy -> Run workflow on the previous release tag
+  (`v0.3.0`, say). By hand: `git switch --detach v0.3.0` in a clean checkout and
+  `fly deploy --ha=false`.
 - **A deploy or restart ends games in progress**, and so does the machine stopping when
   nobody is playing. Coach spending and counts survive both.
 - **Add, list or remove friends** (each takes effect at once, no restart; the machine
