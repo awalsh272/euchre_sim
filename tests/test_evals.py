@@ -26,14 +26,17 @@ SETUP = "My hand is JH JD AH 9C, face-up KH QS TD AC, opponent AS KS 9H JC. Set 
 
 def test_case_file_loads_and_uses_known_expectations():
     cases = load_cases(DEFAULT_CASES)
-    assert len(cases) == 13 and len({c.id for c in cases}) == 13
+    assert len(cases) == 14 and len({c.id for c in cases}) == 14
     for c in cases:
         assert c.turns and all("{" not in t["user"] for t in c.turns), c.id
         for t in c.turns:
             assert set(t["expect"]) <= EXPECT_KEYS, (c.id, t["expect"])
     lead = next(c for c in cases if c.id == "reviews-a-past-lead")
     assert len(lead.turns) == 4  # three prelude turns, then the question
-    assert [c.id for c in load_cases(DEFAULT_CASES, ["read-only"])] == ["web-coach-reviews-a-play"]
+    assert [c.id for c in load_cases(DEFAULT_CASES, ["read-only"])] == [
+        "web-coach-reviews-a-play",
+        "web-coach-reviews-the-hand",
+    ]
 
 
 def _setup_case():

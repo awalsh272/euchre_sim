@@ -110,6 +110,10 @@ One local app with four pages:
   the **Log** to go back to just before it, then ask for a hint or try another line.
   Undo works until the next hand is dealt, so a finished hand's points come off the
   score; the bot plays deterministically, so replaying the same moves gives the same hand.
+  **Review game**, next to **Next hand** once a hand ends, grades every bid and card you
+  chose (best, close to best, inaccuracy, mistake, blunder, forced) on what you could
+  see at the time, charts your chance of winning the hand after every move, and asks the
+  coach for an assessment: overall, best and worst moves, the turning point and advice.
 - **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
   cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
   face-down card, is dealt at random. The practice hand is played on the Play page with
