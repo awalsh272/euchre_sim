@@ -20,7 +20,8 @@ app").
   a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) is deployed from a clean
   checkout of `main`. `fly deploy` uploads the folder it runs in, uncommitted changes
   included, so never deploy from a checkout with local edits. Nothing deploys on its
-  own: CI only runs the checks on PRs; no GitHub Action deploys.
+  own: CI runs the checks on PRs and builds the image (job `docker`, which starts it
+  and checks `/healthz`) but pushes nothing; no GitHub Action deploys.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY`, optionally
   `COACH_ENABLED`, and for the coach registry and traces `LANGFUSE_PUBLIC_KEY`,
   `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`; plus `CARDSIM_TRACE_SALT` if the salt
