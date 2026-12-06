@@ -705,6 +705,52 @@ class TwoHandedEuchre:
         rest = [int(c) for c in rng.permutation(list(iter_bits(unknown & ~opp_hand)))]
         return self._assign(state, player, opp_hand, slots, rest)
 
+    def determinize_trump_weighted(
+        self, state: TwoHandedState, player: int, rng: np.random.Generator, trump_weight: float
+    ) -> TwoHandedState:
+        """Sample a consistent full state with the opponent's trumps weighted.
+
+        Each world of :meth:`determinize` is drawn with probability proportional to
+        ``trump_weight ** t``, where ``t`` is the number of trumps in the opponent's
+        hand: the opponent's hand follows Fisher's noncentral hypergeometric
+        distribution (each allowed trump ``trump_weight`` times as likely as another
+        allowed card). The draw is exact: first the trump count ``t`` from its
+        distribution, then ``t`` trumps and the other cards uniformly, then the rest
+        shuffled into the face-down slots as in :meth:`determinize`.
+
+        Parameters
+        ----------
+        state : TwoHandedState
+            True play-phase state (trump called).
+        player : int
+            Observing seat.
+        rng : numpy.random.Generator
+            Random source.
+        trump_weight : float
+            Relative weight of a trump (1 is uniform, but draws a different stream of
+            random numbers from :meth:`determinize`).
+
+        Returns
+        -------
+        TwoHandedState
+            A consistent full state.
+        """
+        unknown, k, slots, forbidden = self._unknown_slots(state, player)
+        trump_mask = trump_tables(state.trump).trump_mask
+        allowed = unknown & ~forbidden
+        trumps = list(iter_bits(allowed & trump_mask))
+        others = list(iter_bits(allowed & ~trump_mask))
+        lo, hi = max(0, k - len(others)), min(k, len(trumps))
+        xs = np.arange(lo, hi + 1)
+        n_t, n_o = len(trumps), len(others)
+        pmf = np.array([math.comb(n_t, x) * math.comb(n_o, k - x) * trump_weight**x for x in xs])
+        t = int(rng.choice(xs, p=pmf / pmf.sum()))
+        pick_t = rng.choice(len(trumps), size=t, replace=False) if t else []
+        pick_o = rng.choice(len(others), size=k - t, replace=False) if k - t else []
+        opp_hand = mask_of(trumps[int(i)] for i in pick_t) | mask_of(others[int(i)] for i in pick_o)
+        rest = [int(c) for c in rng.permutation(list(iter_bits(unknown & ~opp_hand)))]
+        return self._assign(state, player, opp_hand, slots, rest)
+
     def enumerate_worlds(self, state: TwoHandedState, player: int) -> Iterator[TwoHandedState]:
         """Yield every full state consistent with ``player``'s observation.
 

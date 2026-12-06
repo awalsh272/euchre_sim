@@ -379,6 +379,11 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   first. A caller holds about one trump more than the visible cards suggest. Player
   guide: [docs/play_guide.md](docs/play_guide.md); details:
   [docs/findings/play_rules.md](docs/findings/play_rules.md).
+- **PIMC that reads the bid.** `PIMCAgent(worlds="bid")` weights each world by how
+  the opponent bid (each unseen trump 2.8 times as likely in a caller's hand). Its worlds
+  match the opponent's real trump count, but play gains nothing measurable over plain
+  PIMC (+0.003 ± 0.007 per deal, 4,400 deals); off by default
+  ([docs/findings/pimc_bid_worlds.md](docs/findings/pimc_bid_worlds.md)).
 
 ## Project layout
 

@@ -202,6 +202,12 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+On `develop`, not released (since 0.7.0):
+
+- `feature/pimc-bid-worlds`: `PIMCAgent(worlds="bid")`, PIMC worlds conditioned on the
+  opponent's bid (off by default; gain +0.003 ± 0.007 per deal over 4,400 deals, see "Card play" and
+  [docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)).
+
 In 0.7.0 (since 0.6.1):
 
 - `feature/linear-suit-default`: the bots pick the suit by the linear suit rule for
@@ -291,10 +297,12 @@ In order of expected payoff. Details are in the sections below.
    over the heuristic's play (the best bidding gain is about +0.05); the rules bot, the
    player guide and the coach's card-play reasons are done. Left: measuring the rules'
    parts against PIMC, and better rules for the rest of the gap.
-2. **Condition PIMC's worlds on the bid** (see "Card play" and "Later phases"). Callers
-   hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
-   count, worlds where the opponent would not have bid as they did can be rejected.
-   Improves both the bot and the coach's advice.
+2. **Condition PIMC's worlds on the bid** (see "Card play"): built as
+   `PIMCAgent(worlds="bid")`, off by default
+   ([docs/findings/pimc_bid_worlds.md](findings/pimc_bid_worlds.md)). The worlds now
+   match the opponent's real trump count, but play gains nothing measurable:
+   +0.003 ± 0.007 per deal over plain PIMC (4,400 deals). Done; the coach's use of it is
+   an open question for the owner (see "Card play").
 3. **Coach tools for card play:** done as coach 1.3.0's play `explain` block
    (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
    opponent reading are computed for `get_advice` and `review_play` rather than offered
@@ -335,9 +343,20 @@ the owner 2026-12-04) are done on `feature/play-rules`, written up in
 
 Left:
 
-- **Condition PIMC's worlds on the bid** (priority 2): weight sampled worlds by w to the
-  power of the opponent's trumps (or reject against the count rule), then measure the
-  bot in playouts.
+- **Condition PIMC's worlds on the bid** (priority 2, `feature/pimc-bid-worlds`):
+  `PIMCAgent(worlds="bid")` draws the opponent's hand with each trump w times as likely
+  (`TRUMP_WEIGHTS` by `opponent_bid`; exact draw in sample mode, weighted worlds when
+  enumerating). Off by default, bit-identical when off. The conditioned worlds remove
+  the trump excess (called +0.297 → −0.016 ± 0.013, stuck +0.249 → −0.026;
+  `bid_worlds_calibration_2k`). Against plain PIMC: **+0.003 ± 0.007** per deal
+  (`bid_worlds_pilot_400_w100` + `bid_worlds_4k_w100`, 4,400 held-out deals, 100
+  worlds), so the bot's default stays uniform. Open, for the owner to decide: whether
+  the coach's play advice should quote odds from bid worlds (`trump_weight` in
+  `advise` → `recommend_play`). Its odds would rest on the right trump counts even
+  though the bot's choices barely change; how much the quoted numbers move is not
+  measured. Rejecting
+  worlds against the count rule was considered and set aside: it needs each world's
+  bid-time hand and assumes the opponent is our bot (see the findings).
 - **Against PIMC, the rules' ablation and the source A/B are not measured:** effects of
   0.02–0.04 need about 10,000 deals per variant (about 1.3 h each at 100 worlds). Ask
   the owner before running. The source A/B inside `PIMCAgent` (tie-break among
@@ -656,7 +675,8 @@ config, deploy guide, study data on the volume. Left:
 - CFR or ISMCTS to remove strategy fusion and get mixed or bluffing strategies.
 - Opponent modelling from bids (PIMC ignores what a pass or call signals). The card-play
   pilot measured the size of it (callers hold 0.3–0.5 more trumps than uniform worlds
-  assume); a first step is listed under "Card play", phase 3.
+  assume); the trump-count part is `PIMCAgent(worlds="bid")` (see "Card play"). Inference
+  from the opponent's plays (beyond showing out) is not done.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
 - More games: 3- and 4-handed euchre (reuse `rules.py`), other decks via `DeckSpec`.
 

@@ -8,8 +8,9 @@ from typing import Any
 
 import numpy as np
 
+from cardsim.core.cards import popcount
 from cardsim.games.euchre.dd import evaluate_play
-from cardsim.games.euchre.rules import EUCHRE_SPEC
+from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
 from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre, TwoHandedState
 from cardsim.solvers.pimc import ActionStats, PIMCResult, pimc
 
@@ -19,6 +20,12 @@ PLAY_NOTES = (
     "PIMC assumes hidden cards are revealed after this play (strategy fusion), so EVs "
     "are optimistic, most of all early in the hand",
     "worlds respect suits the opponent has shown out of, but no other inference",
+)
+
+WEIGHTED_PLAY_NOTES = (
+    PLAY_NOTES[0],
+    "worlds respect suits the opponent has shown out of, and weight the opponent's "
+    "trumps by how they bid",
 )
 
 
@@ -94,6 +101,7 @@ def recommend_play(
     backend: str = "numba",
     rng: np.random.Generator | None = None,
     seed: int | None = None,
+    trump_weight: float | None = None,
 ) -> PlayRecommendation:
     """Value every legal card for the player to act.
 
@@ -117,6 +125,12 @@ def recommend_play(
         Random source.
     seed : int, optional
         Seed used when ``rng`` is not given.
+    trump_weight : float, optional
+        Weight each world by ``trump_weight`` to the power of the trumps in the
+        opponent's hand (sampled worlds are drawn from that distribution with
+        :meth:`TwoHandedEuchre.determinize_trump_weighted`; enumerated worlds are
+        weighted). ``None`` (the default) samples uniformly, as before. See
+        :data:`cardsim.analysis.play_features.TRUMP_WEIGHTS` for values by bid.
 
     Returns
     -------
@@ -135,6 +149,19 @@ def recommend_play(
     if player != state.to_act:
         raise ValueError("player must be the seat to act")
     evaluate = partial(evaluate_play, game, player=player, backend=backend)
+    if trump_weight is None:
+        result = pimc(game, state, player, evaluate, mode=mode, n_samples=n_samples,
+                      max_exhaustive=max_exhaustive, rng=rng, seed=seed)  # fmt: skip
+        return PlayRecommendation(player, result, PLAY_NOTES)
+    opp, trump_mask = 1 - player, trump_tables(state.trump).trump_mask
+
+    def sample_world(r: np.random.Generator) -> TwoHandedState:
+        return game.determinize_trump_weighted(state, player, r, trump_weight)
+
+    def world_weight(world: TwoHandedState) -> float:
+        return trump_weight ** popcount(world.hands[opp] & trump_mask)
+
     result = pimc(game, state, player, evaluate, mode=mode, n_samples=n_samples,
-                  max_exhaustive=max_exhaustive, rng=rng, seed=seed)  # fmt: skip
-    return PlayRecommendation(player, result, PLAY_NOTES)
+                  max_exhaustive=max_exhaustive, rng=rng, seed=seed,
+                  sample_world=sample_world, world_weight=world_weight)  # fmt: skip
+    return PlayRecommendation(player, result, WEIGHTED_PLAY_NOTES)
