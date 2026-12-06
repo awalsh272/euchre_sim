@@ -160,7 +160,8 @@ beating, so it is lower than the study's P(call best) everywhere:
   9–13, and by 0.06–0.11 averaged over all hands. Read the "close" cells of the study's
   chart as leaning to pass.
 - **Suit choice was not tested here.** Every rule called the `suit_strength` suit. The
-  linear suit rule from the study should get the same check.
+  linear suit rule has since had the same check ([suit_rule_playouts.md](suit_rule_playouts.md)):
+  its gains hold, with no measurable double-dummy bias.
 
 ## Reproduce
 
