@@ -402,8 +402,8 @@ def _beyond(
             )
         else:
             out.append(
-                f"the suit-value table prefers {count_says} too, so the analysis sees "
-                "something these simple rules miss; treat it as a close choice of suit"
+                f"the suit-value table prefers {count_says} too: the analysis, which plays "
+                f"the hand out, sees something these simple rules miss, so trust it on {best}"
             )
         return out
     suit = count_says if count_says != "pass" else best

@@ -5,7 +5,7 @@ import shutil
 import pytest
 from fake_langfuse import FakeLangfuse, FakePrompt
 
-from cardsim.assistant import coaches
+from cardsim.assistant import coaches, registry
 from cardsim.assistant.coaches import CoachConfig, tools_fingerprint
 from cardsim.assistant.registry import (
     CoachSource,
@@ -20,7 +20,7 @@ from cardsim.assistant.registry import (
 
 @pytest.fixture
 def two_versions(tmp_path, monkeypatch):
-    """The bundled configs plus a 1.1.1 that copies 1.1.0 (the default) with a new changelog."""
+    """The bundled configs plus a 1.1.1 that copies 1.1.0 (the default here), new changelog."""
     folder = tmp_path / "configs"
     shutil.copytree(coaches.CONFIG_DIR, folder)
     for later in folder.glob("*.toml"):  # versions after 1.1.0 are not part of these tests
@@ -30,6 +30,8 @@ def two_versions(tmp_path, monkeypatch):
     new = text.replace('version = "1.1.0"', 'version = "1.1.1"', 1)
     (folder / "1.1.1.toml").write_text(new.replace("changelog = ", 'changelog = "wording" #', 1))
     monkeypatch.setattr(coaches, "CONFIG_DIR", folder)
+    for module in (coaches, registry):  # these tests are written around 1.1.0 as default
+        monkeypatch.setattr(module, "DEFAULT_COACH_VERSION", "1.1.0")
     assert coaches.list_versions() == ["1.0.0", "1.1.0", "1.1.1"]
     return folder
 
@@ -57,13 +59,18 @@ def test_prompt_payload_carries_every_field_but_the_text():
     assert {"model", "effort", "max_steps", "read_only_extra"} <= set(config)
 
 
-def test_push_is_idempotent_and_labels_the_default(two_versions):
+def test_push_is_idempotent_and_labels_the_default(two_versions, caplog):
     client = FakeLangfuse()
     lines = push(client)
     assert len(lines) == 3 and client.labelled("production") == "1.1.0"
     assert [p.config["version"] for p in client.prompts] == ["1.0.0", "1.1.0", "1.1.1"]
     assert [p.config["bid_guard"] for p in client.prompts] == [False, True, True]
     assert push(client) == []
+    # A version pushed before a later field existed is not reported as changed.
+    client.prompts[0].config.pop("explain")
+    with caplog.at_level(logging.WARNING):
+        assert push(client) == []
+    assert "differs from the bundled" not in caplog.text
     push(client, candidate="1.1.1")
     assert client.labelled("candidate") == "1.1.1"
     with pytest.raises(RegistryError, match="push it first"):

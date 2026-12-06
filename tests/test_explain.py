@@ -81,6 +81,7 @@ def test_explain_bid_agreement_and_reasons():
     e = explain_bid(t, _analysis("diamonds", ["diamonds", "hearts", "pass", "clubs", "spades"]))
     assert not e["agree"] and e["beyond_the_count"]
     assert any("points to diamonds" in r for r in e["beyond_the_count"])
+    assert not any("close" in r for r in e["beyond_the_count"])
     # The analysis passes where the count calls: the aces argue for passing too.
     e = explain_bid(t, _analysis("pass", ["pass", "hearts", "diamonds", "clubs", "spades"]))
     assert not e["agree"] and e["odds"]["call"] == "hearts"

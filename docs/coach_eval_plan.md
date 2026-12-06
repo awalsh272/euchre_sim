@@ -377,7 +377,7 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   rate), and each time the coach said it had recorded nothing and asked what the player
   bid. The one 1.1.0 failure is the other known slip: answering "should I have led
   trump?" without calling `review_play`. Cost $0.15 per 120 conversations.
-- `1.2.0` (candidate, 2026-12-05; not yet promoted): **explanations for bids**
+- `1.2.0` (default and `production` since 2026-12-06): **explanations for bids**
   ([coach_explanations_plan.md](coach_explanations_plan.md)). Bid analyses carry an
   `explain` block (`explain = true`; tool specs unchanged) and the prompt answers bids
   with the move, the point count, the risk in words, then one line of figures; card play

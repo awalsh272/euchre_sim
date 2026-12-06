@@ -327,13 +327,15 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 - The 1.2.0 prompt answers: the move in bold, why (the count), the risk in words, then
   one line of figures.
 - Scorers `cites_reason` and `grounded_count` (monitors).
-- 1.2.0 is a candidate: `DEFAULT_COACH_VERSION` and the Langfuse `production` label
-  stay on 1.1.0 until the owner has read some 1.2.0 answers. Eval against 1.1.0 (12
-  cases × 10): no scorer outside its interval; details in
-  [coach_eval_plan.md](coach_eval_plan.md), "Coach versions". To promote: `cardsim
-  assistant --coach 1.2.0` to try it, then `scripts/coach_registry.py push` and
-  `promote 1.2.0 --run 20261206T003109Z-1.1.0-vs-1.2.0` (the run is local, under
-  `results/`), and set `DEFAULT_COACH_VERSION` to match in a PR.
+- 1.2.0 is the default (`DEFAULT_COACH_VERSION`) and holds the Langfuse `production`
+  label since 2026-12-06 (prompt v3, promoted on the saved run
+  `20261206T003109Z-1.1.0-vs-1.2.0`; 1.1.0 is `previous`, so `coach_registry.py
+  rollback` undoes it). The local app serves it either way (label or bundled
+  default). The hosted app runs 0.5.0, which predates coach versions, and gets 1.2.0
+  with the next release. Eval against 1.1.0 (12 cases × 10): no scorer outside its
+  interval; details in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+- `registry.push` no longer reports an old version as changed because of a later
+  config field at its default (`explain` on 1.0.0 and 1.1.0).
 - Left: card play (the play guide's rule for each candidate card, card facts, the
   opponent-reading figures), then phase 3. The owner should read a few 1.2.0 answers
   next to 1.1.0's.
