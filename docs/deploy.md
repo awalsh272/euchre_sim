@@ -16,13 +16,20 @@ app").
   spending and counts across restarts, and holds a copy of the study results in
   `/data/results` for the Dashboard page and the coach's study lookups (see
   "Study data" below).
-- **Releases are what get deployed.** Work happens on `develop` and feature branches;
-  a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) is deployed from a clean
-  checkout of `main`. `fly deploy` uploads the folder it runs in, uncommitted changes
-  included, so never deploy from a checkout with local edits. Nothing deploys on its
-  own: CI only runs the checks on PRs; no GitHub Action deploys.
+- **Releases are what get deployed, automatically.** Work happens on `develop` and
+  feature branches; a release (`release/x.y.z`, PR into `main`, tag `vx.y.z`) deploys
+  when its tag is pushed: the `Deploy` GitHub Action (`.github/workflows/deploy.yml`)
+  refuses commits not on `main`, reruns ruff and pytest, runs `flyctl deploy
+  --remote-only --ha=false` from a clean checkout and checks `/healthz`. See
+  "Automatic deploys" below. Pushes to `develop`, `main` or a feature branch deploy
+  nothing; on PRs, CI only builds the image (job `docker`, which starts it and checks
+  `/healthz`) and pushes nothing. By hand, `fly deploy` uploads the folder it runs in,
+  uncommitted changes included, so never deploy by hand from a checkout with local edits.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY`, optionally
-  `COACH_ENABLED`. Never in the repo, the image or a chat. The owner sets them.
+  `COACH_ENABLED`, and for the coach registry and traces `LANGFUSE_PUBLIC_KEY`,
+  `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`; plus `CARDSIM_TRACE_SALT` if the salt
+  should not live in `/data/trace_salt`). Never in the repo, the image or a chat. The
+  owner sets them.
 - **Invites live on the volume**, in `/data/access/invites.txt`, and are edited on the
   machine with `cardsim invite` over `fly ssh console` (see "Day to day"). The server
   re-reads the file when it changes: a new link works as soon as it is printed and a
@@ -89,6 +96,68 @@ checkout of another branch.
 
 7. **Study data.** Copy the bid-study runs to the volume, as in "Study data" below.
 
+## Automatic deploys
+
+`.github/workflows/deploy.yml` deploys a release when its tag is pushed. It has two
+jobs: `check` (refuses a commit that is not on `main`, then ruff and pytest, as in CI)
+and `deploy` (needs `check`; `flyctl deploy --remote-only --ha=false`, building on
+Fly's builder, then `curl --fail` on `/healthz` for about two minutes). Deploys never
+overlap: a second one waits for the first.
+
+### One-time setup (the owner)
+
+Done 2026-12-05 (token `github-actions`, one year); redo steps 1-2 together to rotate
+or replace it.
+
+1. **A deploy token, straight into GitHub.** Create a token that can only deploy this
+   app (not the whole account) and pipe it into the repository secret
+   `FLY_API_TOKEN`, so it never shows on screen:
+
+   ```bash
+   fly tokens create deploy -a cardsim-euchre -x 8760h --name github-actions | gh secret set FLY_API_TOKEN
+   ```
+
+   `-x` is how long it lasts (8760h is one year). Never paste it in a chat or commit it.
+2. **Check it:** `gh secret list` shows `FLY_API_TOKEN`.
+3. **Optional: approve each deploy.** The `deploy` job runs in the GitHub environment
+   `production` (created on the first run if it does not exist). To make each deploy
+   wait for your click: Settings -> Environments -> `production` -> Required reviewers,
+   add yourself, and under "Deployment branches and tags" allow only tags `v*`. To
+   keep the token there instead of in the repository, add `FLY_API_TOKEN` as an
+   environment secret and delete the repository one.
+
+To revoke the token: `fly tokens list -a cardsim-euchre`, then
+`fly tokens revoke <id>`, and set a new one as above.
+
+### How a release now deploys
+
+1. Merge the `release/x.y.z` PR into `main` as before.
+2. Tag the merge commit on `main` and push the tag:
+
+   ```bash
+   git switch main && git pull
+   git tag vx.y.z && git push origin vx.y.z
+   ```
+
+3. The Actions tab shows the `Deploy` run (approve it if you set up reviewers). A
+   green run means the site answered `/healthz`; `fly logs` shows the start-up.
+4. Merge `main` back into `develop` (a PR) as before.
+
+**Redeploy or roll back:** Actions -> Deploy -> Run workflow, and pick the tag (an
+older one, `v0.4.1` say, to roll back) under "Use workflow from". Picking `main`
+deploys its tip. Anything not on `main` is refused.
+
+### Deploying by hand (if the Action is broken)
+
+From a clean checkout of `main` (or of the tag) with no local edits, signed in with
+`fly auth login`:
+
+```bash
+git status                 # must say "nothing to commit, working tree clean"
+fly deploy --ha=false
+curl --fail https://cardsim-euchre.fly.dev/healthz
+```
+
 ## Study data
 
 The site reads study results from `/data/results` on the volume (`--results-dir` in the
@@ -112,11 +181,12 @@ Dashboard page says there are no runs.
 
 ## Day to day
 
-- **Ship a new version:** cut a release into `main`, then from a clean checkout of
-  `main` run `fly deploy --ha=false`. Your own work on `develop` or feature branches
-  never touches the site.
-- **Undo a bad deploy:** check out the previous release tag (`git switch --detach
-  v0.3.0`, say) and run `fly deploy --ha=false` from it.
+- **Ship a new version:** cut a release into `main` and push its `vx.y.z` tag; the
+  `Deploy` Action does the rest ("Automatic deploys" above). Your own work on
+  `develop` or feature branches never touches the site.
+- **Undo a bad deploy:** Actions -> Deploy -> Run workflow on the previous release tag
+  (`v0.3.0`, say). By hand: `git switch --detach v0.3.0` in a clean checkout and
+  `fly deploy --ha=false`.
 - **A deploy or restart ends games in progress**, and so does the machine stopping when
   nobody is playing. Coach spending and counts survive both.
 - **Add, list or remove friends** (each takes effect at once, no restart; the machine
@@ -132,6 +202,22 @@ Dashboard page says there are no runs.
   see the image's settings, give them in full: `/app/.venv/bin/cardsim invite alice
   --file /data/access/invites.txt --url https://cardsim-euchre.fly.dev`.
 - **Turn the coach off:** `fly secrets set COACH_ENABLED=false` (back on with `true`).
+- **Change or roll back the coach version** (with the `LANGFUSE_*` secrets set): move
+  the Langfuse `production` label, from a laptop with the same keys:
+  `uv run python scripts/coach_registry.py promote VERSION` (refused without a saved
+  eval run showing no regression) or `... rollback`, or by hand in the Langfuse UI. The
+  app picks it up within 5 minutes for new conversations, no redeploy. Only versions
+  bundled in the deployed release can run; anything else falls back to the default,
+  and `fly logs` says why ("coach: using the bundled ...").
+- **Coach traces:** on. The `CMD` runs `--trace both`: one record per question in
+  `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and a trace in Langfuse. The owner
+  turned this on before the coach panel's logging notice (coach eval plan, PR 3) because
+  the invites are family; add the notice before inviting anyone else. `fly.toml` sets
+  `CARDSIM_TRACE_NAMES=1`, so traces and the Langfuse Users page show the invite name
+  ("Dad") rather than a hashed id, and `LANGFUSE_TRACING_ENVIRONMENT=production`, so
+  hosted traces sit apart from local ones (`development`) and eval uploads
+  (`sdk-experiment`) in Langfuse's environment filter. Copy the files with
+  `fly ssh sftp get` (read-only); `--trace off` in the `CMD` turns it off.
 - **Change limits:** edit the `CMD` in the `Dockerfile`, adding `play-web` options such
   as `--coach-daily-budget`, `--coach-per-friend` or `--max-hint-samples`, then release
   and deploy. Defaults: $0.30 a day for the coach across everyone, 30 questions per

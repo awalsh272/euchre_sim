@@ -3,10 +3,17 @@
 :func:`advise` looks at a :class:`~cardsim.games.euchre.tracker.TableTracker`, decides
 whether the player is bidding or playing, runs the matching analysis and returns a
 JSON-serializable answer. The CLI, the assistant agent and the web game all use it.
+
+By default the worlds are drawn from a seed derived from the position
+(:func:`position_seed`), so every caller that analyzes the same decision with the same
+number of worlds gets the same answer: the web game's hint, the coach and a later
+look back at that decision agree.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Any
 
 from cardsim.analysis.bidding import evaluate_bid
@@ -14,7 +21,7 @@ from cardsim.analysis.play import recommend_play
 from cardsim.games.euchre.tracker import TableTracker
 from cardsim.games.euchre.two_handed import Phase
 
-__all__ = ["advise", "options_table"]
+__all__ = ["advise", "options_table", "position_seed"]
 
 _METRICS = (("ev", "ev"), ("make", "p_make"), ("march", "p_march"), ("euchred", "p_euchred"))
 
@@ -30,12 +37,33 @@ def _compact(stats: dict[str, Any]) -> dict[str, float]:
     return out
 
 
+def position_seed(tracker: TableTracker) -> int:
+    """Return a random seed that depends only on the tracked position.
+
+    The seed hashes the rules, the player's initial view and every event so far, so
+    two trackers in the same position (for example the live hand and one replayed to
+    that point) give the same seed, and any other position gives a different one.
+
+    Parameters
+    ----------
+    tracker : TableTracker
+        The hand so far, from the player's seat.
+
+    Returns
+    -------
+    int
+        A 64-bit seed for :func:`numpy.random.default_rng`.
+    """
+    record = json.dumps(tracker.to_dict(), sort_keys=True, separators=(",", ":"))
+    return int.from_bytes(hashlib.sha256(record.encode()).digest()[:8], "big")
+
+
 def advise(
     tracker: TableTracker,
     *,
     n_samples: int = 200,
     pass_mode: str = "heuristic",
-    seed: int = 0,
+    seed: int | None = None,
     backend: str = "numba",
 ) -> dict[str, Any]:
     """Analyze the tracked player's current decision.
@@ -48,8 +76,9 @@ def advise(
         Worlds to sample (late in the hand, worlds are enumerated instead).
     pass_mode : str, default "heuristic"
         Dealer model for valuing a pass (bidding only).
-    seed : int, default 0
-        Random seed.
+    seed : int, optional
+        Random seed. Default: :func:`position_seed`, so the same position and number of
+        worlds always give the same answer.
     backend : str, default "numba"
         Double-dummy solver backend.
 
@@ -83,6 +112,8 @@ def advise(
             "record it with reveal_card, then ask again"
         )
     game = tracker.game
+    if seed is None:
+        seed = position_seed(tracker)
     if s.phase in (Phase.BID_NON_DEALER, Phase.BID_DEALER):
         ev = evaluate_bid(game, s, pass_mode=pass_mode, n_samples=n_samples, seed=seed,
                           backend=backend)  # fmt: skip

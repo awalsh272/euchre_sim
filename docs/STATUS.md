@@ -20,17 +20,25 @@ that changes it. For commands, the architecture map and conventions see
 - pre-commit runs ruff on each commit (`uv run pre-commit install` once per clone).
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
-- Deploying the web app ([docs/deploy.md](deploy.md)): only releases, from a clean
-  checkout of `main`, with `fly deploy --ha=false` (one machine). Secrets are the
-  owner's (`fly secrets import`; never in chat or the repo). Ask before any `fly`
+- Deploying the web app ([docs/deploy.md](deploy.md)): only releases. Pushing a
+  release tag `vx.y.z` on `main` runs the `Deploy` Action (`.github/workflows/deploy.yml`:
+  guard that the commit is on `main`, ruff + pytest, `flyctl deploy --remote-only
+  --ha=false`, `/healthz` check); Claude never pushes tags without the owner's say-so.
+  By hand only if the Action is broken: `fly deploy --ha=false` from a clean checkout
+  of `main` (one machine). Secrets are the owner's (`fly secrets import`, and the
+  GitHub secret `FLY_API_TOKEN`; never in chat or the repo). Ask before any `fly`
   command that creates, changes or deletes Fly resources; read-only ones
   (`fly status`, `fly machines list`, `fly volumes list`) are fine. Keep the deployment
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-05)
+## Current state (2026-12-06)
 
-Released **0.5.0** (tag `v0.5.0`): card-play rules (a guide-rules bot, the player
+Released **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
+registry, the bid guard, plain-words explanations for bids and card play (coach
+1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
+trump badge, a CI Docker build and deploys from release tags (under "In 0.6.0" below),
+on top of **0.5.0** (tag `v0.5.0`): card-play rules (a guide-rules bot, the player
 guide and findings), the coach's `review_play` and strong-dealer view, 12 live coach
 tests, and the trick display in the web game (under "In 0.5.0" below), on top of
 **0.4.1** (tag `v0.4.1`): invites kept in a file on the volume, managed
@@ -169,6 +177,34 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+In 0.6.0 (since 0.5.0):
+
+- Coach evaluation and versions (`feature/coach-evals-pr1`, `-pr2`, `coach-bid-guard`):
+  versioned coach configs, scorers, eval cases and runner, tracing (JSONL, Langfuse),
+  the Langfuse registry with a `production` label, and coach 1.1.0's bid guard (see
+  "Coach evaluation").
+- `feature/consistent-advice`: the Hint panel and the coach draw the same worlds and
+  give the same figures (see "Coach").
+- `feature/coach-explanations`, `feature/coach-play-explain`: coach 1.2.0 (reasons for
+  bids) and 1.3.0 (reasons for card play), now the default and `production` (see
+  "Coach").
+- `feature/coach-clear`: a **Clear** button in the web coach panel (or `/clear` typed in
+  the chat box) empties the chat and starts the coach afresh on the same hand
+  (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
+  `cardsim assistant` takes `/clear` as well as `/reset`.
+- `feature/trump-badge`: the called trump shows as a small badge on the trick area.
+- `feature/ci-docker-build`, `feature/cd-fly-deploy`: CI builds the image and checks
+  `/healthz`; pushing a `v*` tag on `main` deploys to Fly (see "Sharing the web app").
+- `feature/trace-names`: `CARDSIM_TRACE_NAMES=1` makes the invite name the trace's
+  player id (and Langfuse `user_id`) instead of a salted hash; the owner wants to see
+  who asked ("me", "Dad"). Langfuse traces carry an environment:
+  `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets both `production`
+  and names on. Eval uploads were already tagged `sdk-experiment` by the SDK. The
+  `Dockerfile` `CMD` now runs `--trace both`, so the hosted app traces every question
+  (JSONL on the volume and Langfuse) from the next release deploy. Without the
+  Langfuse keys `--trace both` now logs a warning and keeps JSONL only (it used to stop
+  the server, which the CI Docker smoke test caught).
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -186,18 +222,28 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 In order of expected payoff. Details are in the sections below.
 
 1. **Card play** (see "Card play"). Three lead rules keep +0.35 of PIMC's +0.64 per deal
-   over the heuristic's play (the best bidding gain is about +0.05); the rules bot and
-   the player guide are done. Left: the coach tools (priority 3), measuring the rules'
+   over the heuristic's play (the best bidding gain is about +0.05); the rules bot, the
+   player guide and the coach's card-play reasons are done. Left: measuring the rules'
    parts against PIMC, and better rules for the rest of the gap.
 2. **Condition PIMC's worlds on the bid** (see "Card play" and "Later phases"). Callers
    hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
    count, worlds where the opponent would not have bid as they did can be rejected.
    Improves both the bot and the coach's advice.
-3. **Coach tools for card play:** `play_guide` and `read_opponent`; the study has
-   landed (see "Coach"; `review_play` is done).
+3. **Coach tools for card play:** done as coach 1.3.0's play `explain` block
+   (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
+   opponent reading are computed for `get_advice` and `review_play` rather than offered
+   as separate tools, so the tool specs did not change.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
+6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
+   [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding (coach 1.2.0)
+   and card play (coach 1.3.0) are done; the further improvements, ranked, are under
+   "Coach", "More explanation work"; the Hint panel is next.
+7. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1
+   (configs, scorers, cases, runner, baseline) and PR 2 (tracing, Langfuse registry,
+   eval upload) done; PR 3 left. Not
+   ranked against the others by the owner yet.
 
 ### Card play
 
@@ -230,7 +276,7 @@ Left:
   0.02–0.04 need about 10,000 deals per variant (about 1.3 h each at 100 worlds). Ask
   the owner before running. The source A/B inside `PIMCAgent` (tie-break among
   near-equal cards) is likewise open.
-- Coach tools (`play_guide`, `read_opponent`; `review_play` is done): see "Coach".
+- Coach tools: done (coach 1.3.0's play `explain` block, see "Coach").
 - Better rules for the rest of the gap: PIMC still leads differently from the rules in
   about half its leads; the trees found no further simple split that paid.
 
@@ -250,7 +296,149 @@ Left:
   a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
   hand and the bid.
 
+### Coach evaluation
+
+Plan agreed with the owner 2026-12-05: [docs/coach_eval_plan.md](coach_eval_plan.md),
+on `feature/coach-evals`. Langfuse Cloud (Hobby plan, free) for traces, experiments and
+feedback, built on OpenTelemetry; scorers are plain Python with no vendor import; the
+hosted app also keeps a JSONL trace log on the Fly volume. Coach versions are config
+files in git (prompt, model, effort, tools fingerprint), loadable by name and compared
+side by side offline; Langfuse prompt labels act as the registry, so `production` can be
+promoted or rolled back without a redeploy. No online A/B tests.
+
+Done on `feature/coach-evals-pr1` (PR 1, no Langfuse): coach version `1.0.0` in
+`assistant/coach_configs/` (locked; `scripts/new_coach_version.py`), `Assistant(coach=)`,
+scorers (`assistant/scorers.py`), the 12 live conversations as eval cases
+(`evals/coach/cases.toml`), the runner (`assistant/evals.py`, `scripts/coach_eval.py`:
+repeats, several `--coach` at once, `--compare`, `--rescore`), and `pytest -m live` on
+the same cases. **Baseline on Haiku, low effort: 55/60 case runs pass (91.7%), $0.08
+for the whole run.** The failures are real slips: recording the bid it just
+recommended (about 13% of setup turns) and once skipping `review_play` in the web
+coach. Details in the plan's "Baseline" section.
+
+Done on `feature/coach-evals-pr2` (PR 2): `assistant/tracing.py` (`NullTracer`,
+`JsonlTracer` with 90-day daily files, `LangfuseTracer` on the Langfuse SDK 5.3 /
+OpenTelemetry, one shared trace id; `--trace off|jsonl|langfuse|both` on `assistant`
+and `play-web`, off by default), `assistant/registry.py` + `scripts/coach_registry.py`
+(`push`, `status`, `promote` gated on a saved eval comparison, `rollback` via a
+`previous` label), the web app following the `production` label (`--coach auto`,
+bundled config only, logged fallback to the default), and `scripts/coach_eval.py
+--upload` / `--upload-run` (dataset `coach-cases`, one experiment per coach replayed
+from the saved run, no new model calls). The `langfuse` package is the `trace` extra,
+installed in the Docker image. Details in the plan's "PR 2 as built".
+
+Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
+its calibration, trace-to-case). Hosted tracing is already on (`--trace both` in the
+`Dockerfile` `CMD`, turned on by the owner before the notice since the invites are
+family); the notice is needed before inviting anyone else. For the hosted app
+the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
+`LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
+`LANGFUSE_HOST` for the URL. Grow the cases toward 25.
+A tool spec change now needs a new major coach version (a test fails until there is
+one). Open for the owner: Langfuse region, the online judge model, a feedback comment
+box.
+
+Done on `feature/coach-bid-guard`: **coach 1.1.0, the bid guard**, now the default.
+`record_bid` accepts only a bid the player's current message names. On 10 runs of every
+case it lifts cases passed from 95.0% to 99.2% (+4.2 ± 2.2), with no regressions; the
+own-advice slip is gone (the guard blocked it in 6 of 60 setup turns, and the coach then
+asked what was bid). The remaining slip: sometimes answering a look-back without
+`review_play` (1 in 10 runs of a review case). Details in the plan's "Coach versions".
+
 ### Coach
+
+Done on `feature/coach-explanations` (2026-12-05): **coach 1.2.0, explanations for
+bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.md)
+(agreed with the owner: numbers stay as one trailing line, bidding first, the
+"what has to go right" scenario contrast waits until bids and play are judged).
+
+- `cardsim.assistant.explain.explain_bid` adds an `explain` block to `get_advice` and
+  `review_bid` for bids when the coach version has `explain = true`: each suit's point
+  count part by part, the facts it leaves out (off-suit aces, the left bower, low
+  trumps, opponent face-up bowers), what the count would do against what the analysis
+  does, reasons when they differ, the odds in words, how often the stuck dealer is
+  euchred after a pass and what calling needs to beat passing, and for a review the cost
+  in words. Tool specs are unchanged (same fingerprint), so 1.1.0 still runs and sees
+  the old results.
+- The 1.2.0 prompt answers: the move in bold, why (the count), the risk in words, then
+  one line of figures.
+- Scorers `cites_reason` and `grounded_count` (monitors).
+- 1.2.0 was the default and held the Langfuse `production` label from 2026-12-06
+  (promoted on the saved run `20261206T003109Z-1.1.0-vs-1.2.0`) until 1.3.0 replaced
+  it (below). Eval against 1.1.0 (12 cases × 10): no scorer outside its
+  interval; details in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+- `registry.push` no longer reports an old version as changed because of a later
+  config field at its default (`explain` on 1.0.0 and 1.1.0).
+- Card play followed in coach 1.3.0 (below). The owner should read a few 1.2.0 answers
+  next to 1.1.0's.
+
+Done on `feature/coach-play-explain` (2026-12-05): **coach 1.3.0, explanations for card
+play**, the second half of phase 2 of the plan.
+
+- `cardsim.assistant.explain_play.explain_play` adds an `explain` block to `get_advice`
+  and `review_play` for plays when the coach version has `explain_play = true` (a new
+  config flag, so 1.2.0 still sees play results without it): the play guide's rule or
+  following habit that applies (`guide_pick`, from `RulePlayAgent.choose`, with the
+  habits named for its fallback), its wording and measured gain (`GUIDE_RULES`); facts
+  about every legal card from visible cards only (trump or which off-suit, boss or how
+  many cards beat it and which of those are face up on the opponent's side, hand or
+  covered or bare stack, leads into a higher face-up card, wins the trick / cheapest
+  winner); `agree` (equal cards, such as JH and JD when you hold both, count as
+  agreeing); when the guide and the analysis differ, how the two cards differ, what the
+  guide's card costs in words and how often the two differ in the study; the opponent
+  reading (`read_opponent`: the chance their hand holds a trump, corrected for how they
+  bid with the weights of findings section e, plus the player's habit); tricks each
+  side still needs; the odds in words. A review adds the cost in words, whether the
+  player's card was the guide's, and how it differs from the best card.
+- `play_features` gained `TRUMP_WEIGHTS`, `opponent_bid` and `weighted_trump_odds`
+  (Fisher's noncentral hypergeometric), ready for conditioning PIMC's worlds on the bid
+  (priority 2).
+- The 1.3.0 prompt teaches card play like bids: the card in bold, the guide's rule
+  (and, when the analysis differs, one or two differing facts and the cost), the
+  opponent reading when it bears on the choice, then one line of figures; facts about
+  cards only from the explain block.
+- New monitor scorer `cites_play_reason`; the bid scorers `cites_reason` and
+  `grounded_count` now look only at bid explain blocks. New eval case
+  `explains-a-lead` (13 cases).
+- `cost_in_words` said "1 point every 1 hands" for losses of 0.5–0.75; it now says
+  "about 2 points every 3 hands".
+- 1.3.0 is the default (`DEFAULT_COACH_VERSION`). Eval against 1.2.0 (13 cases × 8 on
+  Haiku, run `20261206T043206Z-1.2.0-vs-1.3.0`, rescored): cases passed 92.3% → 94.2%,
+  no scorer outside its interval, `cites_play_reason` 100%; details and the two drafts
+  the comparison rejected in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+  `grounded_numbers` now accepts figures quoted in a tool's text.
+
+#### More explanation work (ranked 2026-12-05)
+
+Ranked by how much each would help a player, highest first. Card play (the first item
+of the list) is done above.
+
+1. **The Hint panel in the web app.** It shows expected points and odds only. The bid
+   explanation needs no model, so the panel could show the point count, its parts and
+   the odds in words for free; plays likewise, now that their explain block exists.
+2. **Why a close call is close** (phase 3 of the plan). Today a close call says "either
+   is fine". The analysis already plays out about 200 deals; it could report which
+   hidden-card fact decides it, e.g. "diamonds is better unless the opponent holds the
+   left bower, about 1 deal in 4".
+3. **The "strong dealer" line** still reads as analysis jargon ("against a dealer who
+   always found the best suit, passing would be worth −0.12"). In plain terms: "passing
+   is only safe if the dealer is likely to pick a bad trump suit". A small prompt and
+   tool-wording change.
+4. **The coach's rule and method text** (`explain_rules`) uses "double-dummy",
+   "strategy fusion" and "standard error"; the prompt says to avoid jargon but the
+   source text is full of it. A plain-language rewrite would improve answers to "how
+   sure is this?".
+5. **Study lookups** ("how often does a hand like mine make it?") come back as averages
+   and a count; they could read "in 1,244 hands like yours, calling was right about
+   half the time".
+6. **The stuck dealer's choice of suit.** The point count alone picks the suit there.
+   The study's suit-value rule picks the best suit more often (82% against 76%), and its
+   parts would explain why off-suit aces pull toward a different trump.
+
+Honesty caveat on 1.2.0's bid reasons: when the count and the analysis disagree about
+calling versus passing, the reasons come from the suit-value table, which measures how
+good a suit is, not how much calling beats passing. The off-suit-aces note says so; the
+other reasons are fair but approximate.
 
 Done on `feature/coach-review-play` (2026-12-05):
 
@@ -274,19 +462,23 @@ Done on `feature/coach-review-play` (2026-12-05):
   the bid it just recommended, as if the player had made it. Measured on the setup turn
   alone: 1 in 35 runs on `develop`, 4 in 40 on this branch after the prompt and the
   `record_bid`/`record_play` descriptions were told never to record the coach's own
-  advice (not a significant difference). Expect an occasional live failure from it; a
-  confirm step before recording the player's own bid would remove it.
+  advice (not a significant difference). Fixed in coach 1.1.0 by a code guard rather
+  than the prompt (see "Coach evaluation").
+
+Done on `feature/consistent-advice` (2026-12-05): **the Hint panel and the coach give
+the same figures.** Before, the hint seeded its worlds with the hand number and the coach
+with 0, and the coach could pick its own world count (and exceed the hosted 300 cap), so
+the two disagreed by up to ~0.2 points per option and recommended a different bid in 5 of
+40 opening decisions (all close calls). Now `advise` seeds from the position by default
+(`position_seed`: a hash of the rules, the initial view and the events), the web page
+sends the Hint panel's world count with each chat message, and the web coach always uses
+it (`TableSession.fixed_samples`, capped by `max_samples` = the hint cap). So the hint,
+`get_advice`, and `review_bid`/`review_play` looking back at the same decision draw the
+same worlds. `cardsim advise --seed` now defaults to the position seed too. The coach
+can still quote `strong_dealer`, which the hint panel doesn't show.
 
 Left:
 
-- **Card-play strategy:** the study landed ([docs/play_guide.md](play_guide.md)), but
-  the coach does not use it yet; it only answers from the model's own euchre knowledge,
-  which is mostly about the four-handed game.
-- Card-play tools: `play_guide` (the guide's rules that apply to the current position,
-  with their measured gains; `RulePlayAgent.choose` names the rule that fires),
-  `read_opponent` (visible trumps, suits shown out of, chance the opponent's hand holds
-  trump, corrected for their bid with the weights in
-  [findings/play_rules.md](findings/play_rules.md), section e).
 - Known model slips at low effort: speaking as the player, rules misstatements and
   recording its own advice. The prompt covers each and the live suite checks them; add a
   live test for any new slip.
@@ -304,10 +496,14 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-05: 0.4.1 is live at `https://cardsim-euchre.fly.dev`**
-  ([docs/deploy.md](deploy.md); how deploys work is at its top). Run every `fly`
-  command from a clean checkout of `main` (the `hosting` worktree,
-  `.claude/worktrees/hosting`).
+- **Deployed 2026-12-05: 0.5.0 is live at `https://cardsim-euchre.fly.dev`**
+  (machine version 2, image 253 MB; checked after the deploy: `/healthz` 200, the site
+  and a bad invite 403, the API 401 without an invite, `cardsim.__version__` 0.5.0 on
+  the machine, the invite file kept across the restart, coach on). The health check
+  fails for about 15 s at start while the solvers warm up; that is expected.
+  ([docs/deploy.md](deploy.md); how deploys work is at its top). Releases now deploy
+  through the `Deploy` Action on the tag push; run any manual `fly` command from a
+  clean checkout of `main` (the `hosting` worktree, `.claude/worktrees/hosting`).
   - Set up: the `euchre-sim` Anthropic workspace ($10 monthly spend limit) and its key,
     set as the only Fly secret, `ANTHROPIC_API_KEY` (the app's coach budget is $0.30 a
     day, about $9.30 a month at most). App `cardsim-euchre` (personal org, `iad`), one
@@ -335,8 +531,20 @@ config, deploy guide, study data on the volume. Left:
   study lookups both work. The rendered page is cached in
   `/data/results/.dashboard-cache/`, so it is built once per data change (~10 s) rather
   than on every cold start. Copy steps: [docs/deploy.md](deploy.md), "Study data".
-- Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2), and a CI job
-  that builds the Docker image (today it is only built by `fly deploy`).
+- Done: a CI job, `docker` in `.github/workflows/ci.yml`, builds the image on every PR
+  (build only, never pushed; GitHub Actions layer cache) and starts it to check
+  `/healthz`, so a broken `Dockerfile`, entrypoint or dependency fails on the PR rather
+  than at `fly deploy`. Only `check` is required by the ruleset; adding `docker` is the
+  owner's call.
+- **Automatic deploys**: `.github/workflows/deploy.yml`
+  deploys on a pushed `v*` tag (or Run workflow on a tag, to redeploy or roll back),
+  only for commits on `main`, after ruff + pytest, one deploy at a time, then checks
+  `/healthz`; the deploy job runs in the GitHub environment `production`. It has not
+  run yet; the first real run will be the next release. The `FLY_API_TOKEN` repository
+  secret was set 2026-12-05 (a deploy token for `cardsim-euchre`, named
+  `github-actions`, expiring after one year: recreate it then, see
+  [docs/deploy.md](deploy.md), "Automatic deploys"). Optional: required reviewers on
+  `production`.
 
 ### Later phases
 

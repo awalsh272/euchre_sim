@@ -8,8 +8,12 @@ A guide for AI agents (and people) working on or querying `cardsim`. Start with
 ```bash
 uv sync                       # install (Python >= 3.12)
 uv sync --extra agent         # + anthropic/openai SDKs for the LLM assistant
+uv sync --extra trace         # + langfuse SDK: coach traces, registry, eval upload
 uv run pytest                 # tests (live-model tests are skipped)
-uv run pytest -m live         # coach against a real model (needs --extra agent + credentials)
+uv run pytest -m live         # coach against a real model: every eval case once (needs --extra agent + credentials)
+uv run python scripts/coach_eval.py --repeats 5   # coach eval: pass rates per scorer, compare versions (costs money)
+uv run python scripts/coach_eval.py --upload-run RUN   # record a saved eval run in Langfuse (dataset + experiment)
+uv run python scripts/coach_registry.py status    # coach versions in Langfuse; push / promote VERSION / rollback
 uv run ruff check .           # lint
 uv run ruff format .          # format
 uv run pre-commit install     # once per clone: ruff on every commit
@@ -38,15 +42,23 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/analysis/bidding.py` | `evaluate_bid` (calls + pass, `pass_mode`). |
 | `src/cardsim/analysis/play.py` | `recommend_play`. |
 | `src/cardsim/analysis/advice.py` | `advise(tracker)`: bid or play analysis for the tracked player's turn, as a compact JSON-safe dict (`best`, `ranked`, `margin_in_se`, `options`, `notes`); `options_table`. |
-| `src/cardsim/analysis/play_features.py` | Visible-card features of a play decision (`decision_features`, `candidate_features`), `card_source` (hand / covered / bare stack), `card_class`, `opponent_trump_odds` (uniform-model chance the opponent's hand holds trump). Used by `scripts/play_study.py` (PIMC decision log; `load_log` repairs the pilot's duplicate decision ids) and `scripts/play_rules.py` (rule fits, regret, playouts against the heuristic and PIMC, trump-odds calibration). |
+| `src/cardsim/analysis/play_features.py` | Visible-card features of a play decision (`decision_features`, `candidate_features`), `card_source` (hand / covered / bare stack), `card_class`, `opponent_trump_odds` (uniform-model chance the opponent's hand holds trump), `opponent_bid` and `weighted_trump_odds` with `TRUMP_WEIGHTS` (the same chance corrected for how the opponent bid, findings section e). Used by `scripts/play_study.py` (PIMC decision log; `load_log` repairs the pilot's duplicate decision ids) and `scripts/play_rules.py` (rule fits, regret, playouts against the heuristic and PIMC, trump-odds calibration). |
 | `src/cardsim/analysis/features.py` | `hand_features` (visible-card features per candidate trump). |
 | `src/cardsim/analysis/study.py` | `run_study` writes `results/<run_id>/manifest.json` + `records.csv`. |
 | `src/cardsim/analysis/dashboard.py` | `dashboard_data(results_dir)` (JSON-safe summaries of every finished run, plus pools from `pooled_groups` and player guides for runs of `GUIDE_MIN_DEALS`+) and the self-contained HTML dashboard written by `cardsim dashboard`. |
 | `src/cardsim/analysis/guides.py` | Player guides from study records: `suit_features` (visible features per candidate trump), `suit_guide` (linear suit rule), `call_guide` (integer point count, chart, ±1 thresholds), `count_rule`, seed-hashed `folds`. Scored out of fold. The `scripts/` analyses import it via `scripts/study_common.py`. |
 | `src/cardsim/analysis/query.py` | `list_runs`, `load_run`, `load_pooled` (`"a+b"`), `load_manifest`, `apply_filters`, `call_success_rate`, `hand_state`, `best_call_for`. |
-| `src/cardsim/assistant/tools.py` | `TableSession` (tracked hand + settings) and the LLM tools: `show_table`, `get_advice`, `review_bid` and `review_play` (re-analyze the player's own bid, or a card they played, as the hand stood then; bid advice adds a `strong_dealer` view when passing is in contention), `start_hand`, `record_bid`, `record_play`, `reveal_card`, `undo`, `current_hand_features`, `lookup_study_stats`, `explain_rules`. `tool_specs(read_only)` gives provider-neutral JSON schemas; `run_tool` returns `{"error": ...}` instead of raising. |
+| `src/cardsim/assistant/tools.py` | `TableSession` (tracked hand + settings) and the LLM tools: `show_table`, `get_advice`, `review_bid` and `review_play` (re-analyze the player's own bid, or a card they played, as the hand stood then; bid advice adds a `strong_dealer` view when passing is in contention), `start_hand`, `record_bid`, `record_play`, `reveal_card`, `undo`, `current_hand_features`, `lookup_study_stats`, `explain_rules`. `tool_specs(read_only)` gives provider-neutral JSON schemas; `run_tool` returns `{"error": ...}` instead of raising. With `TableSession.explain` (set from the coach version's `explain`), bid analyses carry an `explain` block; with `TableSession.explain_play` (`explain_play`), play analyses do too. |
+| `src/cardsim/assistant/explain.py` | Reasons a player can learn from, for bid advice: `explain_bid` (each suit's point count part by part via `count_parts`, the facts the count leaves out sized with `SUIT_VALUE_WEIGHTS`, `count_says` vs `analysis_says`, `beyond_the_count` when they differ, odds in words, the stuck dealer's euchre chance and what calling needs to beat passing), `odds_in_words`, `cost_in_words`, `COUNT_BANDS` (the findings' table). Plan: [docs/coach_explanations_plan.md](docs/coach_explanations_plan.md). |
+| `src/cardsim/assistant/explain_play.py` | The same for card play: `explain_play` (the play guide's rule or habit and its card via `guide_pick`, wording and measured gain in `GUIDE_RULES`, `card_facts` for every legal card from visible cards only, `equal_cards`, `contrast_cards` where the guide and the analysis differ, `read_opponent` corrected for the bid, tricks needed, odds in words). |
 | `src/cardsim/assistant/backends.py` | `AnthropicBackend` (default `claude-haiku-5-5`, effort low), `OpenAICompatBackend` (Ollama/OpenRouter/any compatible URL), `ScriptedBackend` (tests); `make_backend(kind, effort=...)` (`EFFORTS`). SDKs are optional and imported lazily. |
-| `src/cardsim/assistant/agent.py` | `Assistant(session, backend).ask(text)`: the tool-use loop and `SYSTEM_PROMPT`. |
+| `src/cardsim/assistant/agent.py` | `Assistant(session, backend, coach=..., tracer=...).ask(text)`: the tool-use loop; records `last_stop`, `last_model_calls` and `last_trace_id`; `trace_context` carries the player, conversation, hand and Langfuse prompt link to the tracer. |
+| `src/cardsim/assistant/coaches.py` | Coach versions: `CoachConfig` (prompt, read-only addendum, model, effort, `max_steps`, `tools_fingerprint`, and the later flags `bid_guard`, `explain` and `explain_play`) loaded by version from `coach_configs/<version>.toml`; `DEFAULT_COACH_VERSION`; `fingerprint()` of a config as run; `check_locks()` against `coach_configs/lock.json`. New versions: `scripts/new_coach_version.py`. |
+| `src/cardsim/assistant/scorers.py` | `Turn` (one question: tool calls, reply, table before/after) and scorers: reference-free `score_turn` (gates: answered, read-only, records only named cards; monitors: grounded numbers and cards, speaks as "you", recommends the solver's best, cites the point count and states only counts the tools gave; after a play explanation, cites a play-guide reason) and `check_expect` (a case's `expect.*`). No model calls. |
+| `src/cardsim/assistant/tracing.py` | `Tracer` (`start(assistant, message)` returns a `QuestionTrace`; the `Assistant` reports each model and tool call to it): `NullTracer` (default), `JsonlTracer` (one record per question in a daily `YYYY-MM-DD.jsonl`, 90-day retention), `LangfuseTracer` (trace, generation per model call, tool span per tool call; tags, session, prompt link), `CombinedTracer`; `make_tracer(kind)` for `--trace off\|jsonl\|langfuse\|both`; `hash_player`, `load_salt`, `langfuse_client`. Sink errors are logged and dropped. |
+| `src/cardsim/assistant/registry.py` | Langfuse prompt `coach` as the registry: `push` (each config as a prompt version, the rest of the config as its JSON config), `promote` (moves `production` only when `find_comparison` + `evals.compare` show no regression; old one gets `previous`), `rollback`; `CoachSource.current()` picks a new conversation's coach: a fixed version or the `production` label, always the bundled config, falling back to the default (logged) when Langfuse is down, the version is not bundled or the tools differ. CLI `scripts/coach_registry.py`. |
+| `src/cardsim/assistant/langfuse_evals.py` | `upload_cases` (cases → dataset `coach-cases`, archived when removed), `upload_run` (a saved run → one experiment per coach, replayed as traces with no model calls; today's scorers as scores). |
+| `src/cardsim/assistant/evals.py` | Offline evals: `load_cases` (`evals/coach/cases.toml`, preludes, `{text}`), `run_case`, `run_suite` (repeats, threads, `results/coach_evals/<time>-<coaches>/turns.jsonl` + `summary.json` with Wilson intervals), `saved_runs` / `rescore` (score a saved run again), `compare` (regressions beyond 2 SE). CLI `scripts/coach_eval.py`. |
 | `src/cardsim/web/server.py` | `WebGame` (true deal + the human's `TableTracker`, bot moves (`BOTS`: `pimc` = `PIMCAgent`, `heuristic`; `set_bot`, `/api/bot`), match score, log, `hint`, `chat` with a read-only coach, practice deals via `new_hand(setup=...)` that pause the match hand, `undo(to)` back to any of the human's decisions this hand from per-move snapshots in `history`) and `make_server`/`serve`: stdlib HTTP. Pages `/` (play) and `/setup` (deal setup) share `web/static/index.html` (vanilla JS, client-side routing, no build step); `/dashboard` is `render_html` with the shared `NAV` bar, rebuilt when a manifest changes and cached in `<results-dir>/.dashboard-cache/` so restarts serve it at once (hosted, `--results-dir /data/results` on the Fly volume). JSON API `/api/state`, `/api/new` (`reset` or `setup`), `/api/act`, `/api/undo` (`to`), `/api/hint`, `/api/chat`; `/join/<token>`, `/healthz`. `make_server` takes one `WebGame` (local, open) or a `SessionStore`, plus an optional `HostConfig`. |
 | `src/cardsim/web/hosting.py` | What `play-web --public` adds: `Invites` (name → token; `/join/<token>` sets a cookie HMAC-signed with that token, so changing a token revokes it), `SessionStore` (one `WebGame` per `cardsim_sid` cookie, LRU cap + idle expiry), `HostConfig` (body size, hint-sample cap, a semaphore on concurrent hints/bot moves, error detail, `coach`), `CoachGuard` (daily dollar budget, per-friend daily and per-minute limits, length cap, off switch; persisted to a JSON file in the state dir). Coach cost comes from `Usage` counted by each backend and `PRICES` in `assistant/backends.py`; `trim_history` bounds the resent conversation. Deployment: `Dockerfile`, `deploy/entrypoint.sh`, `fly.toml`, [docs/deploy.md](docs/deploy.md). |
 | `src/cardsim/cli.py` | The `cardsim` command. |
@@ -104,9 +116,36 @@ the README's Methodology section, or the `notes` field in results and manifests)
 - **Studies evaluate both roles on every deal**; deal *i* uses `seed + i`, so any row is
   reproducible and a study can be extended by running more deals from a later seed.
 - **The coach only sees the player's view.** Model-facing code is unit-tested with
-  `ScriptedBackend`; behaviour against a real model is checked by `pytest -m live`
-  (`tests/test_assistant_live.py`), which asserts on the tracked state, not wording.
+  `ScriptedBackend`; behaviour against a real model is checked by the eval cases
+  (`evals/coach/cases.toml`), run once each by `pytest -m live` and with repeats by
+  `scripts/coach_eval.py`; they check the tracked state and tool calls, and only the
+  few words a correct reply must contain.
+- **The coach's prompt lives in versioned configs** (`assistant/coach_configs/`).
+  A released config never changes (a test checks `lock.json`): copy it to a new
+  version with `scripts/new_coach_version.py` (`--set bid_guard=true` and the like
+  change a field), lock it with `--lock`, and only then change `DEFAULT_COACH_VERSION`:
+  the package loads the default at import, so naming a missing version breaks every
+  import, the script included. Fields added after 1.0.0 (`LATER_FIELDS`: `bid_guard`,
+  `explain`, `explain_play`) default to off and stay out of the fingerprint when off.
+  Changing a tool spec changes the tools fingerprint, so the default version's test
+  fails until a new major version is made for the new tools.
   Run it after any change to the system prompt, tool descriptions or tool results.
+- **Which coach runs where:** `cardsim assistant` runs `--coach` (default the bundled
+  default version); `play-web` defaults to `--coach auto`, which follows the Langfuse
+  `production` label when the `LANGFUSE_*` keys are set. The label only chooses among
+  bundled configs: the fetched prompt text is never run, so a version reaches the app
+  only by a release. Model and effort come from the version unless `--model`/`--effort`
+  override them. A web conversation keeps its version for the life of its game.
+- **Tracing never breaks the coach:** every tracer call is guarded (`QuestionTrace`),
+  and unit tests use `tests/fake_langfuse.py`, never the network. By default traces hold a
+  salted hash of the player name (`trace_salt` in the state dir, or `CARDSIM_TRACE_SALT`);
+  with `CARDSIM_TRACE_NAMES=1` (set in `fly.toml`) they hold the invite name itself, so
+  the Langfuse Users page shows who asked. Never the token, cookies or IP. `--trace` is
+  `off` by default everywhere.
+- **Langfuse environments:** `langfuse_client` sets the environment from
+  `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets `production`. Eval
+  uploads (`run_experiment`) are tagged `sdk-experiment` by the SDK. Filter by
+  environment in Langfuse to keep live play, local testing and evals apart.
 
 ## How to add a new game
 
@@ -138,6 +177,13 @@ Euchre variants (3- and 4-handed) should reuse `games/euchre/rules.py`.
 - Merge only through a PR whose CI `check` job (`.github/workflows/ci.yml`: ruff check,
   ruff format --check, pytest) has passed; a ruleset blocks direct pushes to `develop`
   and `main`. Never bypass it (`gh pr merge --admin` is denied); only the owner may.
+  The same workflow's `docker` job builds the web app's image and checks `/healthz`
+  on each PR (not required by the ruleset, but a red X there means the image is broken).
+- **Deploys** are automatic and release-only: pushing a `vx.y.z` tag on `main` runs
+  `.github/workflows/deploy.yml` (on-`main` guard, ruff + pytest, `flyctl deploy
+  --remote-only --ha=false`, `/healthz` check). Never push a release tag, run
+  `fly deploy` or change Fly secrets without the owner's say-so; see
+  [docs/deploy.md](docs/deploy.md).
 - Fill in `.github/pull_request_template.md` for every PR; delete checklist lines that
   do not apply rather than ticking them.
 - Study outputs go to `results/` (gitignored). Bump `SCHEMA_VERSION` in

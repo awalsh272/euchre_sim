@@ -10,6 +10,7 @@ can read the message and correct itself.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -18,6 +19,8 @@ from typing import Any
 from cardsim.analysis.advice import advise
 from cardsim.analysis.features import hand_features
 from cardsim.analysis.query import DEFAULT_RESULTS, call_success_rate, list_runs, load_manifest
+from cardsim.assistant.explain import cost_in_words, explain_bid
+from cardsim.assistant.explain_play import contrast_cards, equal_cards, explain_play
 from cardsim.games.euchre.rules import EUCHRE_SPEC
 from cardsim.games.euchre.tracker import TableTracker, parse_card
 from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
@@ -42,22 +45,43 @@ class TableSession:
     game : TwoHandedEuchre
         Rules used for a new hand.
     samples : int
-        Worlds per advice call.
+        Worlds per advice call, when the model does not ask for a number.
+    max_samples : int
+        Most worlds one advice call may sample.
+    fixed_samples : bool
+        If true, every advice call samples ``samples`` worlds and a number the model
+        asks for is ignored. The web game sets it so the coach analyzes with the same
+        worlds as the Hint panel and gives the same figures.
     pass_mode : str
         Dealer model for valuing a pass.
     results_dir : str
         Folder of study results for :func:`lookup_study_stats`.
     read_only : bool
         If true, tools that change the hand are not offered (the web game owns it).
+    player_message : str or None
+        The player's current message, set by the assistant when its coach version has
+        ``bid_guard``: then :func:`record_bid` accepts only a bid this message names.
+        ``None`` (the default) turns the guard off.
+    explain : bool
+        Add plain-words reasons (:func:`cardsim.assistant.explain.explain_bid`) to bid
+        analyses; set by the assistant when its coach version has ``explain``.
+    explain_play : bool
+        Add plain-words reasons (:func:`cardsim.assistant.explain_play.explain_play`) to
+        play analyses; set by the assistant when its coach version has ``explain_play``.
     """
 
     tracker: TableTracker | None = None
     path: Path | None = None
     game: TwoHandedEuchre = field(default_factory=TwoHandedEuchre)
     samples: int = 200
+    max_samples: int = 2000
+    fixed_samples: bool = False
     pass_mode: str = "heuristic"
     results_dir: str = DEFAULT_RESULTS
     read_only: bool = False
+    player_message: str | None = None
+    explain: bool = False
+    explain_play: bool = False
 
     @classmethod
     def from_file(cls, path: str | Path, **kwargs: Any) -> TableSession:
@@ -107,8 +131,49 @@ def start_hand(
     return t.summary()
 
 
+_SUIT_LETTERS = {"c": "clubs", "d": "diamonds", "h": "hearts", "s": "spades"}
+_SUIT_SYMBOLS = {"clubs": "\u2663", "diamonds": "\u2666", "hearts": "\u2665", "spades": "\u2660"}
+
+
+def bid_named(bid: str, message: str) -> bool:
+    """Whether a player's message names a bid (a suit or a pass).
+
+    Parameters
+    ----------
+    bid : str
+        ``"pass"``, a suit name or its letter.
+    message : str
+        The player's message.
+
+    Returns
+    -------
+    bool
+        True if the message mentions the suit (singular, plural or symbol) or a pass
+        (pass, passed, passes, passing).
+    """
+    b = bid.strip().lower()
+    b = _SUIT_LETTERS.get(b, b)
+    if b == "pass":
+        return re.search(r"\bpass(ed|es|ing)?\b", message, re.I) is not None
+    if b not in _SUIT_SYMBOLS:
+        return True  # not a bid: let the tracker report the error
+    return (re.search(rf"\b{b[:-1]}s?\b", message, re.I) is not None
+            or _SUIT_SYMBOLS[b] in message)  # fmt: skip
+
+
 def record_bid(session: TableSession, bid: str) -> dict[str, Any]:
-    """Record the bid of whoever is to act."""
+    """Record the bid of whoever is to act.
+
+    With ``session.player_message`` set (the bid guard), only a bid the player's
+    current message names is recorded: the coach recording its own advice as if the
+    player had bid was its most common slip.
+    """
+    if session.player_message is not None and not bid_named(bid, session.player_message):
+        raise ToolError(
+            f"the player's message does not mention {bid!r}, so it was not recorded. "
+            "Record only a bid the player says was made, never your own advice; if they "
+            "did bid, ask them which."
+        )
     t = session.need_tracker()
     t.bid(bid)
     session.save()
@@ -147,8 +212,8 @@ def undo(session: TableSession) -> dict[str, Any]:
 
 
 def _n_samples(session: TableSession, samples: int | None) -> int:
-    n = int(samples) if samples else session.samples
-    return max(10, min(n, 2000))
+    n = int(samples) if samples and not session.fixed_samples else session.samples
+    return max(10, min(n, session.max_samples))
 
 
 def _analyze(session: TableSession, tracker: TableTracker, n: int) -> dict[str, Any]:
@@ -183,10 +248,20 @@ def _analyze(session: TableSession, tracker: TableTracker, n: int) -> dict[str, 
     return a
 
 
+def _add_explain(session: TableSession, tracker: TableTracker, a: dict[str, Any]) -> None:
+    """Add ``explain`` (plain-words reasons) to an analysis if the session asks for it."""
+    if session.explain and a["decision"] == "bid":
+        a["explain"] = explain_bid(tracker, a)
+    elif session.explain_play and a["decision"] == "play":
+        a["explain"] = explain_play(tracker, a)
+
+
 def get_advice(session: TableSession, samples: int | None = None) -> dict[str, Any]:
     """Analyze the player's current decision."""
     t = session.need_tracker()
-    return _analyze(session, t, _n_samples(session, samples))
+    a = _analyze(session, t, _n_samples(session, samples))
+    _add_explain(session, t, a)
+    return a
 
 
 def _replays(t: TableTracker) -> Iterator[tuple[dict[str, Any], TableTracker]]:
@@ -226,10 +301,13 @@ def review_bid(session: TableSession, samples: int | None = None) -> dict[str, A
         raise ToolError("you did not bid this hand: the opponent called before your turn")
     before, your_bid = found
     a = _analyze(session, before, _n_samples(session, samples))
+    _add_explain(session, before, a)
     opts = a["options"]
     a["your_bid"] = your_bid
     a["your_bid_was_best"] = your_bid == a["best"]
     a["ev_lost"] = round(opts[a["best"]]["ev"] - opts[your_bid]["ev"], 3)
+    if "explain" in a:
+        a["explain"]["cost_in_words"] = cost_in_words(a["ev_lost"])
     a["seen_at_bid"] = before.summary()
     return a
 
@@ -270,6 +348,7 @@ def review_play(
         chosen = plays[-1:]
     number, your_card, led, before = chosen[0]
     a = _analyze(session, before, _n_samples(session, samples))
+    _add_explain(session, before, a)
     opts = a["options"]
     a["trick"] = number
     a["you_led"] = led
@@ -278,6 +357,16 @@ def review_play(
     a["your_play_was_best"] = opts[your_card]["ev"] >= opts[a["best"]]["ev"]
     a["ev_lost"] = round(opts[a["best"]]["ev"] - opts[your_card]["ev"], 3)
     a["seen_at_play"] = before.summary()
+    if "explain" in a:
+        e = a["explain"]
+        e["cost_in_words"] = cost_in_words(a["ev_lost"])
+        e["your_card_was_guide"] = your_card == e["guide"]["says"]
+        e["your_card_facts"] = e["cards"].get(your_card, [])
+        best = a["best"]
+        if your_card != best and not equal_cards(
+            before.state, parse_card(your_card), parse_card(best)
+        ):
+            e["your_card_vs_best"] = contrast_cards(e["cards"], your_card, best)
     return a
 
 

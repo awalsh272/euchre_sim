@@ -1,6 +1,6 @@
 [project]
 name = "cardsim"
-version = "0.5.0"
+version = "0.6.0"
 description = "General card-game simulator and solver, starting with two-handed euchre."
 readme = "README.md"
 authors = [
@@ -20,6 +20,9 @@ cardsim = "cardsim.cli:main"
 agent = [
     "anthropic>=2.17.0",
     "openai>=3.63.0",
+]
+trace = [
+    "langfuse>=5.3.0",
 ]
 
 [build-system]

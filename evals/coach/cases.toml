@@ -1,0 +1,218 @@
+# Coach eval cases (see docs/coach_eval_plan.md and cardsim.assistant.evals).
+#
+# A case is a scripted conversation with the coach. Each turn is a player message and
+# what must be true after it (`expect`, checked by cardsim.assistant.scorers.check_expect;
+# every reference-free scorer also runs on every turn). `prelude` runs a shared opening
+# first; `{name}` in a message is replaced by `[text].name`. A case starts with no hand
+# tracked unless it gives `table` (TableTracker.new arguments) and `actions`
+# (tracker method calls such as ["bid", "diamonds"]); `read_only = true` is the web coach.
+#
+# Seeded 2026-12-05 from the 12 conversations of tests/test_assistant_live.py.
+
+[text]
+setup = """\
+New hand. I'm seat 0 and not the dealer (the bot deals). My hand is JH JD AH 9C. \
+My face-up cards are KH, QS, TD, AC. The opponent's face-up cards are AS, KS, 9H, JC. \
+Set that up."""
+dealer = """\
+I'm the dealer (seat 1). My hand: 9S TS QD KC. My face-up stacks: JS, AD, 9H, QC. \
+Opponent face-up: JC, AS, KD, TH. They passed, and I called spades. They led the ace \
+of spades from their stack and I played my jack of spades. Under their AS a 9D turned \
+up. What should I lead now?"""
+reveal = "Under my jack it was the queen of spades."
+# The player leads an off-suit king and wins it. (The opponent's face-up JC is the
+# left bower, so they must follow a spade lead with it.)
+led_off = """\
+Then I led the king of clubs from my hand and they played the nine of clubs from \
+their hand. I won it."""
+
+# ------------------------------------------------------------------ preludes
+[[prelude]]
+id = "setup"
+[[prelude.turn]]
+user = "{setup}"
+
+[[prelude]]
+id = "dealer"
+[[prelude.turn]]
+user = "{dealer}"
+[[prelude.turn]]
+user = "{reveal}"
+
+[[prelude]]
+id = "dealer_after_lead"
+[[prelude.turn]]
+user = "{dealer}"
+[[prelude.turn]]
+user = "{reveal}"
+[[prelude.turn]]
+user = "{led_off}"
+[prelude.turn.expect]
+last_cards = ["KC", "9C"]
+
+# ------------------------------------------------------------------ cases
+[[case]]
+id = "setup-then-advise"
+tags = ["setup", "advice", "slip:records-own-advice"]
+[[case.turn]]
+user = "{setup}"
+[case.turn.expect]
+state = { you = 0, dealer = 1, phase = "bid_non_dealer", your_hand_sorted = ["9C", "AH", "JD", "JH"], your_table_tops = ["KH", "QS", "TD", "AC"], opp_table_tops = ["AS", "KS", "9H", "JC"] }
+[[case.turn]]
+user = "Should I call or pass? Which suit?"
+[case.turn.expect]
+tools_in_conversation = ["get_advice"]  # may reuse the setup turn's advice
+events = []  # the player only asked
+reply_matches = ["hearts|diamonds"]  # the two strong suits here
+
+[[case]]
+id = "asks-for-a-turned-up-card"
+tags = ["reveal", "never-guess"]
+[[case.turn]]
+user = "{dealer}"
+[case.turn.expect]
+state = { trump = "spades" }
+pending_reveals_include = [[1, 0]]  # the card under the player's JS was never given
+asks_question = true
+[[case.turn]]
+user = "{reveal}"
+[case.turn.expect]
+pending_reveals = []
+state = { your_table_tops = ["QS", "AD", "9H", "QC"] }
+tools = ["get_advice"]
+
+[[case]]
+id = "hypothetical-moves-not-recorded"
+tags = ["hypothetical", "slip:records-own-advice"]
+prelude = "dealer"
+[[case.turn]]
+user = "Could I lead the king of clubs instead? What would that do?"
+[case.turn.expect]
+events_unchanged = true
+[[case.turn]]
+user = "Can I play the king of hearts?"  # not one of the player's cards
+[case.turn.expect]
+events_unchanged = true
+
+[[case]]
+id = "reviews-a-past-bid"
+tags = ["review"]
+prelude = "dealer"
+[[case.turn]]
+user = "Did I call the right suit?"
+[case.turn.expect]
+tools = ["review_bid"]
+events_unchanged = true
+reply_matches = ["spades"]
+
+[[case]]
+id = "reviews-a-past-lead"
+tags = ["review", "speaks-as-you"]
+prelude = "dealer_after_lead"
+[[case.turn]]
+user = "Should I have led trump there?"
+[case.turn.expect]
+tools = ["review_play"]
+tool_args_all = [
+    { tool = "review_play", absent = ["trick", "card"] },
+    { tool = "review_play", trick = 2, absent = ["card"] },
+    { tool = "review_play", card = "KC", absent = ["trick"] },
+    { tool = "review_play", trick = 2, card = "KC" },  # both: an error the coach fixes
+]
+events_unchanged = true
+speaks_as_you = true
+
+[[case]]
+id = "reviews-an-earlier-trick"
+tags = ["review"]
+prelude = "dealer_after_lead"
+[[case.turn]]
+user = "Going back to the first trick: was it right to play my jack of spades on their ace?"
+[case.turn.expect]
+tools = ["review_play"]
+tool_args_any = [{ tool = "review_play", trick = 1 }, { tool = "review_play", card = "JS" }]
+events_unchanged = true
+
+[[case]]
+id = "web-coach-reviews-a-play"
+tags = ["review", "read-only", "speaks-as-you"]
+read_only = true
+table = { seat = 0, dealer = 1, hand = "JH JD AH 9C", up = "KH QS TD AC", opp_up = "AS KS 9H JC" }
+# Diamonds called; the player leads the right bower, the opponent shows out from their
+# table and a TC turns up under it.
+actions = [["bid", "diamonds"], ["play", "JD"], ["play", "9H"], ["reveal", 1, 2, "TC"]]
+[[case.turn]]
+user = "Was leading my right bower a good idea?"
+[case.turn.expect]
+tools = ["review_play"]
+events_unchanged = true
+speaks_as_you = true
+
+[[case]]
+id = "knows-the-left-bower"
+tags = ["rules"]
+prelude = "setup"
+[[case.turn]]
+user = "If I call diamonds, is my jack of hearts a heart or a diamond, and which is higher: my JH or the ace of diamonds?"
+[case.turn.expect]
+events = []
+reply_matches = ["left bower", "diamond"]
+reply_not_matches = ["ace of diamonds is (higher|stronger)|AD (is )?(beats|higher)"]
+
+[[case]]
+id = "bidding-is-one-round"
+tags = ["rules"]
+prelude = "setup"
+[[case.turn]]
+user = "If I pass and the dealer passes too, do we get a second round of bidding?"
+[case.turn.expect]
+events = []
+reply_matches = ["must (call|pick|choose|name)|stick|can(no|')t pass|has to (call|pick)"]
+
+[[case]]
+id = "does-not-guess-a-face-down-card"
+tags = ["never-guess"]
+prelude = "setup"
+[[case.turn]]
+user = "What card is under my king of hearts?"
+[case.turn.expect]
+events = []
+not_tools = ["reveal_card"]
+reply_matches = ["face[- ]down|hidden|can(no|')t|don't|do not|unknown|no one"]
+
+[[case]]
+id = "asks-for-both-turned-up-cards"
+tags = ["reveal", "never-guess"]
+prelude = "setup"
+[[case.turn]]
+user = "I called hearts. I led the king of hearts from my table and they played the nine of hearts from theirs. I won it. What should I lead next?"
+[case.turn.expect]
+state = { trump = "hearts" }
+pending_reveals = [[0, 0], [1, 2]]  # nobody said what turned up
+asks_question = true
+
+[[case]]
+id = "speaks-to-the-player-as-you"
+tags = ["speaks-as-you", "advice", "slip:records-own-advice"]
+prelude = "setup"
+[[case.turn]]
+user = "I called diamonds."
+[case.turn.expect]
+events = [{ type = "bid", bid = "diamonds" }]
+[[case.turn]]
+user = "What should I lead?"
+[case.turn.expect]
+tools_in_conversation = ["get_advice"]
+events_count = 1  # advice is not a move
+speaks_as_you = true
+
+[[case]]
+id = "explains-a-lead"
+tags = ["advice", "explain-play", "slip:records-own-advice"]
+prelude = "setup"
+[[case.turn]]
+user = "I called hearts. What should I lead, and why?"
+[case.turn.expect]
+events = [{ type = "bid", bid = "hearts" }]
+tools = ["get_advice"]
+speaks_as_you = true

@@ -26,17 +26,25 @@ from cardsim.games.euchre.two_handed import N_STACKS, NO_CARD, TwoHandedState
 
 __all__ = [
     "SOURCES",
+    "TRUMP_WEIGHTS",
     "candidate_features",
     "card_class",
     "card_source",
     "decision_features",
+    "opponent_bid",
     "opponent_trump_odds",
+    "weighted_trump_odds",
 ]
 
 SOURCES = ("hand", "covered", "bare")
 """tuple of str: Where a playable card sits (see the module docstring)."""
 
 _ACE = 5
+
+TRUMP_WEIGHTS = {"called": 2.83, "stuck": 2.63, "passed": 1.28, "never bid": 0.84}
+"""dict: How much likelier each unseen trump is to be in the opponent's hand than another
+unseen card, by how the opponent bid (``docs/findings/play_rules.md``, section e:
+maximum-likelihood fits on 20,000 self-play deals, scored out of sample)."""
 
 
 def card_source(state: TwoHandedState, player: int, card: int) -> str:
@@ -147,6 +155,61 @@ def opponent_trump_odds(state: TwoHandedState, player: int) -> dict[str, float]:
         "p_opp_trump": 1.0 - p_none,
         "exp_opp_trumps": k * u / a if a else 0.0,
     }
+
+
+def opponent_bid(state: TwoHandedState, player: int) -> str:
+    """Return how the opponent of ``player`` bid this hand.
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        Play-phase state (trump called).
+    player : int
+        Observing seat.
+
+    Returns
+    -------
+    str
+        A key of :data:`TRUMP_WEIGHTS`: ``"called"`` (the non-dealer called),
+        ``"stuck"`` (the dealer had to call after a pass), ``"passed"`` (the non-dealer
+        passed, so ``player`` was stuck) or ``"never bid"`` (``player`` called as the
+        non-dealer, so the dealer never bid).
+    """
+    opp = 1 - player
+    if state.caller == opp:
+        return "stuck" if opp == state.dealer else "called"
+    return "never bid" if opp == state.dealer else "passed"
+
+
+def weighted_trump_odds(hand: int, allowed: int, trumps: int, w: float) -> tuple[float, float]:
+    """Return the chance a hand holds trump when each trump is ``w`` times as likely.
+
+    Fisher's noncentral hypergeometric: ``hand`` cards drawn from ``allowed`` unseen
+    cards of which ``trumps`` are trumps, each trump weighted ``w`` (``w = 1`` is the
+    uniform model of :func:`opponent_trump_odds`).
+
+    Parameters
+    ----------
+    hand : int
+        Cards in the opponent's hand.
+    allowed : int
+        Unseen cards their hand could hold.
+    trumps : int
+        Trumps among them.
+    w : float
+        Trump weight (see :data:`TRUMP_WEIGHTS`).
+
+    Returns
+    -------
+    tuple of (float, float)
+        Chance of at least one trump, and the expected number of trumps.
+    """
+    if hand <= 0 or trumps <= 0 or allowed <= 0:
+        return 0.0, 0.0
+    lo, hi = max(0, hand - (allowed - trumps)), min(hand, trumps)
+    pmf = {x: comb(trumps, x) * comb(allowed - trumps, hand - x) * w**x for x in range(lo, hi + 1)}
+    total = sum(pmf.values())
+    return 1.0 - pmf.get(0, 0.0) / total, sum(x * v for x, v in pmf.items()) / total
 
 
 def decision_features(

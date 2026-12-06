@@ -1,0 +1,111 @@
+# Deploy: put a release on the Fly.io site (https://cardsim-euchre.fly.dev).
+#
+# This replaces running `fly deploy --ha=false` by hand from a checkout of `main`. It
+# runs when a release tag (`v0.5.0`, say) is pushed, re-runs the checks, refuses
+# anything that is not on `main`, deploys, then checks the site answers.
+#
+# It is kept apart from ci.yml on purpose: CI runs on every PR and push, this only on
+# releases. One-time setup (the FLY_API_TOKEN secret, the optional approval step) is in
+# docs/deploy.md, "Automatic deploys".
+
+name: Deploy
+
+on:
+  # A release tag: `git tag v0.6.0 && git push origin v0.6.0` after the release PR
+  # merges into main. Tags on any other branch are refused by the guard below.
+  push:
+    tags: ["v*"]
+  # A "Run workflow" button on the Actions tab. Pick a tag (to redeploy it, or to roll
+  # back to an older release) or `main`. The same guard applies.
+  workflow_dispatch:
+
+# The token GitHub hands this workflow can only read the repo. Deploying needs nothing
+# more from GitHub: Fly is reached with the FLY_API_TOKEN secret instead.
+permissions:
+  contents: read
+
+# One deploy at a time. A second one waits for the first instead of cancelling it:
+# a deploy cut off halfway could leave the machine half-updated.
+concurrency:
+  group: deploy-fly
+  cancel-in-progress: false
+
+jobs:
+  # The same checks as ci.yml's `check` job, on the exact commit being deployed, so a
+  # red build never reaches the site.
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      # fetch-depth: 0 fetches the whole history and every branch, so the guard below
+      # can see `origin/main`.
+      - name: Check out the code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # Deploy only what is on main: a release tag pushed by mistake on a feature
+      # branch (or a manual run on one) stops here. `--is-ancestor` exits 0 when the
+      # commit is main itself or somewhere in main's history.
+      - name: Refuse commits that are not on main
+        run: |
+          if git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+            echo "$GITHUB_REF_NAME ($GITHUB_SHA) is on main."
+          else
+            echo "::error::$GITHUB_REF_NAME ($GITHUB_SHA) is not on main; only releases deploy."
+            exit 1
+          fi
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      - name: Install dependencies
+        run: uv sync --locked --all-extras
+
+      - name: Lint (ruff check)
+        run: uv run ruff check .
+
+      - name: Format check (ruff format --check)
+        run: uv run ruff format --check .
+
+      - name: Tests (pytest)
+        run: uv run pytest
+
+  deploy:
+    # Runs only if every step of `check` passed.
+    needs: check
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # A GitHub "environment". With no settings it changes nothing; the owner can add
+    # required reviewers to it (Settings -> Environments -> production) so each deploy
+    # waits for a click. The URL shows on the run's summary page.
+    environment:
+      name: production
+      url: https://cardsim-euchre.fly.dev
+    steps:
+      # A fresh, clean checkout: `fly deploy` uploads the folder it runs in, so nothing
+      # but the tagged commit can end up in the image.
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install flyctl
+        uses: superfly/flyctl-actions/setup-flyctl@1.6
+
+      # --remote-only builds the image on Fly's builder (no Docker needed here).
+      # --ha=false keeps exactly one machine: games live in its memory, so a second
+      # machine would split a friend's requests between two servers. The app name and
+      # everything else come from fly.toml.
+      - name: Deploy to Fly.io
+        run: flyctl deploy --remote-only --ha=false
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+
+      # The site should answer once the deploy is done. The solvers take about 15 s to
+      # warm up and a stopped machine has to start, so try for about two minutes.
+      - name: Smoke check (/healthz)
+        run: |
+          curl --fail --silent --show-error --max-time 20 \
+            --retry 12 --retry-delay 10 --retry-all-errors \
+            https://cardsim-euchre.fly.dev/healthz
