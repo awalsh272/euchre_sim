@@ -607,6 +607,12 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
+- **Merged, not yet deployed: `auto_stop_machines = 'suspend'`** in `fly.toml` (was
+  `'stop'`). A refresh after a quiet spell took a few seconds because the machine had
+  stopped and cold-booted; suspend resumes from a memory snapshot in under a second and
+  keeps games in progress. Goes live with the next release tag. After that deploy, check
+  from outside that a visit after ~10 idle minutes is fast and `fly machines list` shows
+  the machine `suspended` when idle.
 - **Deployed 2026-12-06: 0.7.0 is live at `https://cardsim-euchre.fly.dev`** (the
   Review game button and coach 2.0.0, which holds the Langfuse `production` label), by
   the `Deploy` Action (run 47615776693 on the `v0.7.0` tag push; all steps passed,
@@ -630,7 +636,7 @@ config, deploy guide, study data on the volume. Left:
   - Set up: the `euchre-sim` Anthropic workspace ($10 monthly spend limit) and its key,
     set as the only Fly secret, `ANTHROPIC_API_KEY` (the app's coach budget is $0.30 a
     day, about $9.30 a month at most). App `cardsim-euchre` (personal org, `iad`), one
-    machine (`8572740b435708`, stops when idle), volume `cardsim_data`
+    machine (`8572740b435708`, suspended when idle), volume `cardsim_data`
     (`vol_vjyjwzymyg9ydqov`, 1 GB), shared IPv4 and dedicated IPv6.
   - Checked after the first deploy: the image built on Fly's builder (255 MB); `fly logs`
     show the solvers warming up, "0 invite(s)", the coach on; `/healthz` is 200, the
