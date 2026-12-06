@@ -97,8 +97,9 @@ BOTS: dict[str, Callable[[], Any]] = {
 """dict: opponent name -> factory. ``pimc`` picks each card by sampling the cards it
 cannot see (:class:`PIMCAgent`, no peeking); ``rules`` plays by the player guide's
 rules (:class:`RulePlayAgent`, instant); ``heuristic`` is the simple rule-based
-:class:`HeuristicAgent`. All bid with it: call the ``suit_strength`` suit at a
-point count (:func:`call_count`) of 11 or more."""
+:class:`HeuristicAgent`. All bid with it: call the linear suit rule's suit
+(:func:`~cardsim.games.euchre.agents.pick_suit`) at a point count (:func:`call_count`) of
+11 or more; the stuck dealer calls its pick."""
 
 BOT_LABELS = {"pimc": "PIMC bot", "rules": "Guide-rules bot", "heuristic": "Heuristic bot"}
 

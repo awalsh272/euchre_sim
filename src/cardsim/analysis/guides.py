@@ -6,8 +6,9 @@ Turns a study's per-deal solver EVs into rules a player can use at the table, as
 - :func:`suit_guide`: a linear model of a suit's EV on its visible features; pick the
   suit with the highest total.
 - :func:`call_guide`: for the non-dealer, an integer point count for calling the chosen
-  suit (``suit_strength``'s pick) over passing, its threshold, the gain of calling at
-  each total, a cautious/aggressive threshold table and a trump x bower chart.
+  suit (``suit_strength``'s pick, the bots' suit before 2026-12-06) over passing, its
+  threshold, the gain of calling at each total, a cautious/aggressive threshold table
+  and a trump x bower chart.
 
 Fitted rules are also scored out of fold (K folds by a hash of the seed, see
 :func:`folds`), so the reported gains are never measured on the deals a rule was fitted
@@ -286,7 +287,9 @@ def call_guide(nd: pd.DataFrame, unit: int = 3, k: int = 5,
                long: pd.DataFrame | None = None) -> dict:  # fmt: skip
     """Point count, chart and threshold table for the non-dealer's call or pass.
 
-    The chosen suit is ``best_strength_suit`` (what ``HeuristicAgent`` would call).
+    The chosen suit is ``best_strength_suit`` (what ``HeuristicAgent`` called before the
+    linear suit rule became its default on 2026-12-06; the count's weights were fitted
+    on it).
 
     Parameters
     ----------

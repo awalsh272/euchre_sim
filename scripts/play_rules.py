@@ -216,18 +216,24 @@ def run_bidder(manifest: dict) -> HeuristicAgent:
     """Return the ``HeuristicAgent`` a play-study run bid with.
 
     Runs before the count bidder (no ``heuristic_rule`` in the manifest) bid with the
-    strength rule, ``suit_strength >= 6``.
+    strength rule, ``suit_strength >= 6``; runs before the linear suit rule picked the
+    suit by ``suit_strength``.
     """
     rule = manifest.get("heuristic_rule", "suit_strength>=6")
-    return HeuristicAgent(call_rule="strength" if rule.startswith("suit_strength") else "count")
+    return HeuristicAgent(
+        call_rule="strength" if rule.startswith("suit_strength") else "count",
+        suit_rule="linear" if "linear suit" in rule else "strength",
+    )
 
 
-def _replay_one(args: tuple[dict, str, int, str, dict[int, list[str]]]) -> list[tuple[int, object]]:
+def _replay_one(
+    args: tuple[dict, HeuristicAgent, int, str, dict[int, list[str]]],
+) -> list[tuple[int, object]]:
     """Replay one logged playout; return ``(player, state)`` at each logged decision."""
-    config, call_rule, seed, tag, choices = args
+    config, bidder, seed, tag, choices = args
     game = TwoHandedEuchre(TwoHandedEuchreConfig(**config))
     state = game.new_state(np.random.default_rng(seed))
-    heur = HeuristicAgent(call_rule=call_rule)
+    heur = bidder
     rng = np.random.default_rng(0)
     while state.trump < 0:
         state = game.apply(state, heur.act(game, state, rng))
@@ -265,14 +271,14 @@ def logged_states(run: Path, dec: pd.DataFrame, workers: int) -> list:
         if len(states) == len(dec):
             return states
     manifest = json.loads((run / "manifest.json").read_text())
-    config, call_rule = manifest["config"], run_bidder(manifest).call_rule
+    config, bidder = manifest["config"], run_bidder(manifest)
     order = dec.assign(_i=np.arange(len(dec)),
                        _k=dec["decision"].str.rsplit("-", n=1).str[1].astype(int))  # fmt: skip
     jobs, index = [], []
     for (seed, tag), g in order.groupby(["seed", "playout"], sort=False):
         g = g.sort_values(["player", "_k"])
         choices = {p: list(gp["choice"]) for p, gp in g.groupby("player")}
-        jobs.append((config, call_rule, int(seed), tag, choices))
+        jobs.append((config, bidder, int(seed), tag, choices))
         index.append({p: list(gp["_i"]) for p, gp in g.groupby("player")})
     states: list = [None] * len(dec)
     with ProcessPoolExecutor(workers) as pool:
@@ -462,20 +468,20 @@ def _play_out(game, state, agents, rng) -> float:
     return r[nd] - r[1 - nd]
 
 
-def _bid(game, seed: int, call_rule: str):
+def _bid(game, seed: int, bidder: HeuristicAgent):
     state = game.new_state(np.random.default_rng(seed))
-    heur, rng = HeuristicAgent(call_rule=call_rule), np.random.default_rng(0)
+    heur, rng = bidder, np.random.default_rng(0)
     while state.trump < 0 and not game.is_terminal(state):
         state = game.apply(state, heur.act(game, state, rng))
     return state
 
 
-def versus_deal(args: tuple[dict, str, int, list[str], str, int]) -> dict:
+def versus_deal(args: tuple[dict, HeuristicAgent, int, list[str], str, int]) -> dict:
     """Worker: each variant on each seat against an opponent, on one deal."""
-    config, call_rule, seed, variants, opponent, worlds = args
+    config, bidder, seed, variants, opponent, worlds = args
     t0 = time.perf_counter()
     game = TwoHandedEuchre(TwoHandedEuchreConfig(**config))
-    state = _bid(game, seed, call_rule)
+    state = _bid(game, seed, bidder)
     nd, d = 1 - state.dealer, state.dealer
     row = {"seed": seed, "caller": "non_dealer" if state.caller == nd else "dealer"}
     opp = HeuristicAgent() if opponent == "heuristic" else PIMCAgent(n_worlds=worlds)
@@ -527,7 +533,7 @@ def _run_playouts(
     print(f"{len(done)} deals done, {len(todo)} to play", flush=True)
     t0 = time.perf_counter()
     cols = None if not done else list(pd.read_csv(path, nrows=0).columns)
-    jobs = [(config, bidder.call_rule, s, variants, opponent, a.worlds) for s in todo]
+    jobs = [(config, bidder, s, variants, opponent, a.worlds) for s in todo]
     with ProcessPoolExecutor(a.workers) as pool, open(path, "a", newline="") as f:
         w = None
         for i, row in enumerate(pool.map(versus_deal, jobs, chunksize=a.chunk), 1):
@@ -572,11 +578,11 @@ SITUATIONS = {
 """dict: The opponent's bid situation, by (their role, their seat)."""
 
 
-def calibrate_deal(args: tuple[dict, str, int]) -> list[dict]:
+def calibrate_deal(args: tuple[dict, HeuristicAgent, int]) -> list[dict]:
     """Worker: self-play one deal with :class:`RulePlayAgent`; log trump odds vs truth."""
-    config, call_rule, seed = args
+    config, bidder, seed = args
     game = TwoHandedEuchre(TwoHandedEuchreConfig(**config))
-    state = _bid(game, seed, call_rule)
+    state = _bid(game, seed, bidder)
     agent = RulePlayAgent()
     rows = []
     while not game.is_terminal(state):
@@ -600,8 +606,8 @@ def cmd_calibrate(a: argparse.Namespace) -> None:
     if not path.exists():
         out.mkdir(parents=True, exist_ok=True)
         config = asdict(TwoHandedEuchreConfig())
-        bidder = HeuristicAgent(call_rule=a.call_rule)
-        jobs = [(config, a.call_rule, s) for s in range(a.start, a.start + a.n)]
+        bidder = HeuristicAgent(call_rule=a.call_rule, suit_rule=a.suit_rule)
+        jobs = [(config, bidder, s) for s in range(a.start, a.start + a.n)]
         with ProcessPoolExecutor(a.workers) as pool:
             rows = [r for got in pool.map(calibrate_deal, jobs, chunksize=200) for r in got]
         pd.DataFrame(rows).to_csv(path, index=False)
@@ -774,6 +780,7 @@ def main() -> None:
     c.add_argument("--n", type=int, default=20000)
     c.add_argument("--start", type=int, default=300000)
     c.add_argument("--call-rule", default="count", choices=["count", "strength"])
+    c.add_argument("--suit-rule", default="linear", choices=["linear", "strength"])
     c.set_defaults(func=cmd_calibrate)
     s = sub.add_parser("analyse")
     s.add_argument("run_id")

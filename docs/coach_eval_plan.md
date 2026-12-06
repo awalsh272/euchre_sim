@@ -393,7 +393,7 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   1.2.0 draft that also asked for reasons on card play invented reasons about unseen
   cards (grounded cards −1.6 ± 1.1); see the explanations plan. Cost $0.18 per 120
   conversations (1.1.0: $0.15).
-- `1.3.0` (default since 2026-12-06): **explanations for card play**
+- `1.3.0` (default 2026-12-06, until 1.4.0): **explanations for card play**
   ([coach_explanations_plan.md](coach_explanations_plan.md)). Play analyses carry an
   `explain` block too (`explain_play = true`; tool specs unchanged): the play guide's
   rule and its card, facts about each card, the opponent reading corrected for the bid,
@@ -410,17 +410,31 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   refused bid with only a question (`cites_reason` −11.4 ± 4.8). `grounded_numbers`
   now accepts figures written in a tool's text (the guide's "+0.02 a deal"); before,
   it flagged them. Cost $0.17 per 104 conversations (1.2.0: $0.14).
-- `2.0.0` (default since 2026-12-06): **hand reviews**. A new tool, `review_hand`
-  (every decision of the hand graded on what was visible then, `explain` blocks for
-  the worst and best moves, the biggest swings in the chance of winning the hand), so a
-  major version: 1.x configs no longer match the tools and cannot run. The prompt adds
-  a review answer (Overall, Best moves, Worst moves, Turning points, Advice) for the web
-  game's **Review game** button, which sends a fixed message. New case
-  `web-coach-reviews-the-hand` (14 cases). On Haiku at low effort, 5 runs of every case
-  (run `20261206T052437Z-2.0.0`): cases passed 69/70 (98.6%); the review case 10/10
-  over two runs; the one failure is `asks-for-a-turned-up-card` not asking (1 in 5).
-  1.3.0 cannot run beside it (its tools are gone), so `coach_registry.py promote 2.0.0`
-  needs an explicit pair of saved runs, one per version (a 1.3.0 run from before this
-  change, and this one). Until the label moves, the web app's `--coach auto` finds the
-  `production` label on 1.3.0 with other tools and falls back to the bundled default,
-  2.0.0, with a logged warning. Cost about $0.0004 per review question.
+- `1.4.0` (bundled default since 2026-12-06; not promoted in Langfuse): **the bots' suit
+  rule**. The bots now pick the suit by the linear suit rule (suit value) for both seats
+  ([suit_rule_playouts.md](findings/suit_rule_playouts.md)). The bid `explain` block
+  names that suit (`suit_rule` text, a `value` per suit with the rule's suit first,
+  `suit_choice` when another suit has a higher count; no more `count_tie`), and the
+  prompt explains the suit by its suit value and the call by the count. Tool specs
+  unchanged. Against 1.3.0, both on the new explain code so the comparison isolates the
+  prompt, 8 runs each on Haiku at low effort (run `20261206T052050Z-1.3.0-vs-1.4.0`):
+  cases passed 98.1% → 100% (+1.9 ± 1.3), no gate scorer dropped; `grounded_count`
+  98.4% → 100%, `cites_reason` 98.6% → 95.6% (−3.0 ± 2.9: three answers to the
+  left-bower and lead cases gave no point count), `no_tool_errors` 91.6% → 87.5%
+  (−4.1 ± 2.9, mostly `review_play` and card-recording retries in both versions). Bid
+  answers now read "Hearts has the highest suit value (3.22, against 3.17 for
+  diamonds) ... count of 12". Cost $0.18 per 104 conversations (1.3.0: $0.17).
+- `2.0.0` (default since 2026-12-06): **hand reviews**, built on 1.4.0. A new tool,
+  `review_hand` (every decision of the hand graded on what was visible then, `explain`
+  blocks for the worst and best moves, the biggest swings in the chance of winning the
+  hand), so a major version: 1.x configs no longer match the tools and cannot run. The
+  prompt adds a review answer (Overall, Best moves, Worst moves, Turning points,
+  Advice) for the web game's **Review game** button, which sends a fixed message. New
+  case `web-coach-reviews-the-hand` (14 cases). On Haiku at low effort, 8 runs of
+  every case (run `20261206T053621Z-2.0.0`): **cases passed 112/112 (100%)**; against
+  run `20261206T052050Z-1.3.0-vs-1.4.0` (`evals.compare` on the summaries), no
+  regression against 1.3.0 or 1.4.0. 1.x cannot run beside it, so
+  `coach_registry.py promote 2.0.0` takes an explicit pair of runs: `--run` the
+  1.3.0-vs-1.4.0 run and this one. Until the label moves, `--coach auto` finds the
+  `production` label on a 1.x version with other tools and falls back to the bundled
+  default, 2.0.0, with a logged warning. Cost $0.20 per 112 conversations.

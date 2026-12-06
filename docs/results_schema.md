@@ -36,20 +36,21 @@ These parse empty cells as NaN.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | str | Layout version (`"1.1"`; `"1.0"` runs have no `heuristic_rule`). |
+| `schema_version` | str | Layout version (`"1.2"`; `"1.1"` runs have no `suit_rule` or `linear_suit` and used `suit_strength`; `"1.0"` runs also have no `heuristic_rule`). |
 | `run_id` | str | Folder name. The default is `<UTC time>_bid_n<deals>_w<samples>_s<seed>_<pass_mode>`. |
 | `kind` | str | `"bid_study"`. |
 | `created_at` | str | ISO-8601 UTC time the run finished. |
 | `game` | str | Registry name, `"two_handed_euchre"`. |
 | `config` | object | Every rule option (`TwoHandedEuchreConfig` fields), with defaults filled in. |
 | `config_path` | str or null | TOML file the rules came from, if any (for reference only; `config` is authoritative). |
-| `heuristic_rule` | str | The rule `HeuristicAgent` used for `heuristic_action` (`HeuristicAgent().rule_name`, e.g. `"count>=11 in the suit_strength suit"`). Added in 1.1; the dashboard reads a missing value as `"suit_strength>=6"` and pools only runs with the same rule. |
+| `heuristic_rule` | str | The rule `HeuristicAgent` used for `heuristic_action` (`HeuristicAgent(suit_rule=...).rule_name`, e.g. `"count>=11 in the linear suit"`; 1.1 runs: `"count>=11 in the suit_strength suit"`). Added in 1.1; the dashboard reads a missing value as `"suit_strength>=6"` and pools only runs with the same rule. |
 | `n_deals` | int | Deals evaluated. |
 | `seed` | int | Base seed. Deal *i* and its evaluations use `seed + i`. |
 | `n_samples` | int | Worlds sampled per decision. |
 | `mode` | str | PIMC world mode requested: `auto`, `sample` or `exhaustive`. |
 | `max_exhaustive` | int | World count up to which `auto` enumerates. |
 | `pass_mode` | str | Dealer model for valuing a pass: `heuristic`, `omniscient` or `nested` (see README). |
+| `suit_rule` | str | Suit rule of `HeuristicAgent` and of the `heuristic` dealer: `linear` (default since 1.2, 2026-12-06) or `strength` (`suit_strength`). Missing before 1.2, where it was `strength`: those runs' `ev_pass` assumed a `suit_strength` dealer, about 0.025 more generous to passing. |
 | `nested_samples` | int | Inner worlds per outer world for `nested` (unused otherwise). |
 | `backend` | str | Double-dummy solver: `numba` or `python`. |
 | `workers` | int | Worker processes. Results do not depend on it. |
@@ -96,7 +97,8 @@ opponent's face-up cards.
 | `strength_<suit>` | float | `suit_strength` heuristic score for `<suit>` as trump (higher is better). |
 | `best_strength_suit` | str | Suit with the highest `strength_<suit>`. |
 | `best_strength` | float | That score. |
-| `heuristic_action` | str | What `HeuristicAgent` would bid, as of the run (the manifest's `heuristic_rule`). Since 1.1: `best_strength_suit` if its `call_count` is at least 11, else `pass`. In 1.0 runs: `best_strength_suit` if `best_strength >= 6.0`, else `pass`. The stuck dealer always calls `best_strength_suit`. |
+| `linear_suit` | str | The linear suit rule's pick for this role (`agents.pick_suit`, `SUIT_RULE_WEIGHTS`). Added in 1.2. |
+| `heuristic_action` | str | What `HeuristicAgent` would bid, as of the run (the manifest's `heuristic_rule`). Since 1.2: the suit of the manifest's `suit_rule` (`linear_suit` by default) if its `call_count` is at least 11, else `pass`. In 1.1 runs: `best_strength_suit` if its `call_count` is at least 11, else `pass`. In 1.0 runs: `best_strength_suit` if `best_strength >= 6.0`, else `pass`. The stuck dealer always calls the rule's suit. |
 
 ### Option values
 

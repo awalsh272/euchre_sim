@@ -253,7 +253,8 @@ def _analyze(session: TableSession, tracker: TableTracker, n: int) -> dict[str, 
             "ranked": o["ranked"],
             "meaning": "the same worlds, but after a pass the dealer picks the best suit "
             "seeing every card: harsher on passing than any real dealer. The default "
-            "(dealer picks by visible strength) flatters passing, so a real dealer's "
+            "(dealer picks the suit with the highest suit value from its visible cards, "
+            "as the bots do) flatters passing, so a real dealer's "
             "pass value lies between the two.",
         }
     return a
@@ -555,13 +556,15 @@ RULES_TEXT = {
         "caller_tricks = mean tricks of the caller. margin_in_se = EV gap between the best "
         "two options in standard errors; under 2 is a close call. strong_dealer (bids "
         "only) values a pass against a dealer who sees every card; the default dealer "
-        "picks by visible strength, so the two pass values bracket a real dealer's."
+        "picks by the bots' visible-card suit value, so the two pass values bracket a real "
+        "dealer's."
     ),
     "biases": (
         "Known biases: (1) strategy fusion - the solver assumes both players play as if "
         "they could see all cards afterwards, so values are optimistic, most early in the "
-        "hand; (2) for 'pass', the dealer's choice is modelled (default: by visible "
-        "strength, which flatters passing); (3) no inference from bids or plays beyond "
+        "hand; (2) for 'pass', the dealer's choice is modelled (default: the bots' "
+        "visible-card suit value, which flatters passing); (3) no inference from bids or "
+        "plays beyond "
         "suits a player has shown out of; (4) values are per hand, ignoring the match score."
     ),
 }

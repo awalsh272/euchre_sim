@@ -45,7 +45,7 @@ from cardsim.games.euchre.two_handed import CALL_BASE, PASS, TwoHandedEuchre, Tw
 
 __all__ = ["SCHEMA_VERSION", "StudySpec", "decision_record", "run_study"]
 
-SCHEMA_VERSION = "1.1"
+SCHEMA_VERSION = "1.2"
 """str: Version of the manifest and records layout. Bump on incompatible changes."""
 
 _METRICS = (("ev", "ev"), ("make", "p_make"), ("march", "p_march"), ("euchred", "p_euchred"))
@@ -70,6 +70,9 @@ class StudySpec:
         Largest world count enumerated in ``"auto"`` mode.
     pass_mode : str, default "heuristic"
         Dealer model for valuing a pass.
+    suit_rule : {"linear", "strength"}, default "linear"
+        Suit rule of ``HeuristicAgent`` (``heuristic_action``) and of the heuristic
+        dealer; ``"strength"`` reproduces runs from before 2026-12-06 (schema < 1.2).
     nested_samples : int, default 30
         Inner worlds for ``pass_mode="nested"``.
     backend : str, default "numba"
@@ -82,6 +85,7 @@ class StudySpec:
     mode: str = "auto"
     max_exhaustive: int = 2000
     pass_mode: str = "heuristic"
+    suit_rule: str = "linear"
     nested_samples: int = 30
     backend: str = "numba"
 
@@ -114,6 +118,7 @@ def decision_record(
         game,
         state,
         pass_mode=spec.pass_mode,
+        suit_rule=spec.suit_rule,
         mode=spec.mode,
         n_samples=spec.n_samples,
         max_exhaustive=spec.max_exhaustive,
@@ -129,7 +134,7 @@ def decision_record(
         "player": player,
     }
     rec.update(hand_features(state, player))
-    rec["heuristic_action"] = _heuristic_label(game, state)
+    rec["heuristic_action"] = _heuristic_label(game, state, spec.suit_rule)
     options = ev.options
     for name in OPTION_NAMES:
         stats = options.get(name)
@@ -149,8 +154,8 @@ def decision_record(
     return rec
 
 
-def _heuristic_label(game: TwoHandedEuchre, state: TwoHandedState) -> str:
-    action = HeuristicAgent().act(game, state, np.random.default_rng(0))
+def _heuristic_label(game: TwoHandedEuchre, state: TwoHandedState, suit_rule: str) -> str:
+    action = HeuristicAgent(suit_rule=suit_rule).act(game, state, np.random.default_rng(0))
     return "pass" if action == PASS else OPTION_NAMES[action - CALL_BASE]
 
 
@@ -279,8 +284,13 @@ def run_study(
         "numpy_version": np.__version__,
         "pandas_version": pd.__version__,
         "numba_version": numba.__version__,
-        "heuristic_rule": HeuristicAgent().rule_name,
-        "notes": [PASS_MODE_NOTES[spec.pass_mode], *GENERAL_NOTES],
+        "heuristic_rule": HeuristicAgent(suit_rule=spec.suit_rule).rule_name,
+        "notes": [
+            PASS_MODE_NOTES[spec.pass_mode].format(
+                rule="linear suit rule" if spec.suit_rule == "linear" else "suit_strength"
+            ),
+            *GENERAL_NOTES,
+        ],
         "columns": list(df.columns),
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

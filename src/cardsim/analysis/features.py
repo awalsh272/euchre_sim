@@ -9,9 +9,9 @@ from __future__ import annotations
 from typing import Any
 
 from cardsim.core.cards import iter_bits
-from cardsim.games.euchre.agents import suit_strength
+from cardsim.games.euchre.agents import pick_suit, suit_strength
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES, trump_tables
-from cardsim.games.euchre.two_handed import TwoHandedState
+from cardsim.games.euchre.two_handed import Phase, TwoHandedState
 
 __all__ = ["OPTION_NAMES", "card_list", "hand_features"]
 
@@ -55,7 +55,9 @@ def hand_features(state: TwoHandedState, player: int) -> dict[str, Any]:
         (own right/left bower visible, 0/1), ``off_aces_s`` (own visible non-trump
         aces), ``opp_trumps_s`` (trumps on the opponent's face-up cards) and
         ``strength_s`` (:func:`cardsim.games.euchre.agents.suit_strength`). Finally
-        ``best_strength_suit`` and ``best_strength``.
+        ``best_strength_suit`` and ``best_strength``, and ``linear_suit`` (the linear suit
+        rule's pick for the bidder's role, :func:`cardsim.games.euchre.agents.pick_suit`;
+        the bots' suit since schema 1.2).
     """
     opp = 1 - player
     mine = state.available(player)
@@ -80,4 +82,6 @@ def hand_features(state: TwoHandedState, player: int) -> dict[str, Any]:
     best = max(SUIT_NAMES, key=lambda n: strengths[n])
     out["best_strength_suit"] = best
     out["best_strength"] = round(strengths[best], 4)
+    role = "non_dealer" if state.phase == Phase.BID_NON_DEALER else "dealer"
+    out["linear_suit"] = SUIT_NAMES[pick_suit(state, player, role)]
     return out
