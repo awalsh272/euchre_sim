@@ -69,6 +69,27 @@ def test_omniscient_dealer_makes_passing_worse():
     assert omni.options["pass"].metrics["ev"].mean <= heur.options["pass"].metrics["ev"].mean
 
 
+def test_heuristic_dealer_suit_rule():
+    # Seed where the stuck dealer's linear and suit_strength picks differ on the true deal.
+    from cardsim.games.euchre.agents import pick_suit
+
+    game = TwoHandedEuchre()
+    for seed in range(500):
+        st = game.new_state(np.random.default_rng(seed))
+        d = st.dealer
+        if pick_suit(st, d, "dealer") != pick_suit(st, d, "dealer", "strength"):
+            break
+    # Dealer cards are hidden from the non-dealer, so the worlds differ; the pass value
+    # must still depend on the rule, and the note must name it.
+    lin = evaluate_bid(game, st, n_samples=40, seed=1)
+    old = evaluate_bid(game, st, n_samples=40, seed=1, suit_rule="strength")
+    assert lin.options["pass"].metrics["ev"].mean != old.options["pass"].metrics["ev"].mean
+    assert lin.options["hearts"].metrics["ev"].mean == old.options["hearts"].metrics["ev"].mean
+    assert "linear suit rule" in lin.notes[0] and "suit_strength" in old.notes[0]
+    with pytest.raises(ValueError, match="suit_rule"):
+        evaluate_bid(game, st, n_samples=4, suit_rule="vibes")
+
+
 def test_nested_pass_mode_runs():
     game, st = deal()
     ev = evaluate_bid(game, st, pass_mode="nested", n_samples=4, nested_samples=4, seed=0)
@@ -134,6 +155,11 @@ def test_study_outputs(study_run):
     assert man["config"]["tricks_to_make"] == 7
     for key in ("git_sha", "cardsim_version", "numba_version", "notes", "pass_mode"):
         assert key in man
+    assert man["suit_rule"] == "linear"
+    assert man["heuristic_rule"] == "count>=11 in the linear suit"
+    df = pd.read_csv(run_dir / "records.csv")
+    calls = df[df["heuristic_action"] != "pass"]
+    assert (calls["heuristic_action"] == calls["linear_suit"]).all()
     df = pd.read_csv(run_dir / "records.csv")
     assert list(df.columns) == man["columns"]
     assert sorted(df["decision_role"].value_counts().to_dict().items()) == [

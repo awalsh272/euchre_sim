@@ -32,7 +32,7 @@ uv run cardsim dashboard      # rebuild results/dashboard.html after any new stu
 | `src/cardsim/games/euchre/rules.py` | Euchre deck, `trump_tables(trump)` (effective suit, strength, suit masks, `beats`), `legal_follow_mask`. Shared by every euchre variant. |
 | `src/cardsim/games/euchre/two_handed.py` | `TwoHandedEuchre` and `TwoHandedState`. Actions: `0..23` play a card, `24..27` call suit (`CALL_BASE = 24`), `28` pass. `count_worlds` / `determinize` / `enumerate_worlds` handle hidden information. |
 | `src/cardsim/games/euchre/config.py` | `TwoHandedEuchreConfig` rule options and `score()`. |
-| `src/cardsim/games/euchre/agents.py` | `suit_strength` (visible-card heuristic, picks the suit), `call_count` (point count: 3 per trump, +2 right bower, +2 per void, −2 per opponent face-up trump; `COUNT_WEIGHTS`), `HeuristicAgent(call_rule="count", count_threshold=11)` (calls its `suit_strength` suit at count ≥ 11; `call_rule="strength"` is the old `suit_strength >= call_threshold=6.0`; `rule_name` labels it in study manifests), `PIMCAgent(n_worlds=50, bidder=None)` (plays each card by `recommend_play` from its own view; bids with `bidder`, default `HeuristicAgent`), `RulePlayAgent(rules=DEFAULT_PLAY_RULES, source="covered")` (plays by the player guide's rules, `PLAY_RULES`, each a function of a `PlayView` whose docstring is the guide's wording; falls back to the heuristic's play, `play_fallback`; `source` breaks ties between equal cards from hand / covered / bare stacks). |
+| `src/cardsim/games/euchre/agents.py` | `suit_strength` (visible-card heuristic, picks the suit), `call_count` (point count: 3 per trump, +2 right bower, +2 per void, −2 per opponent face-up trump; `COUNT_WEIGHTS`), `suit_features` / `suit_value` / `pick_suit` (the linear suit rule: per-role weights `SUIT_RULE_WEIGHTS`, fitted on study deals 6000–9999, baked in; `SUIT_RULES = ("linear", "strength")`), `HeuristicAgent(call_rule="count", count_threshold=11, suit_rule="linear")` (both seats pick the suit by `suit_rule`, the non-dealer calls it at count ≥ 11; `suit_rule="strength"` is the old `suit_strength` pick, `call_rule="strength"` the old `suit_strength >= call_threshold=6.0`; `rule_name` labels it in study manifests), `PIMCAgent(n_worlds=50, bidder=None)` (plays each card by `recommend_play` from its own view; bids with `bidder`, default `HeuristicAgent`), `RulePlayAgent(rules=DEFAULT_PLAY_RULES, source="covered")` (plays by the player guide's rules, `PLAY_RULES`, each a function of a `PlayView` whose docstring is the guide's wording; falls back to the heuristic's play, `play_fallback`; `source` breaks ties between equal cards from hand / covered / bare stacks). |
 | `src/cardsim/games/euchre/tracker.py` | `TableTracker`: follows a real hand from one seat (`new`, `bid`, `play`, `reveal`, `pending_reveals`, `summary`, `to_dict`/`from_dict`). Unseen cards are placeholders, re-dealt when an event contradicts them, so `tracker.state` works with every analysis function. |
 | `src/cardsim/games/euchre/dd.py` | Pure-Python double-dummy solver (reference), plus `with_call`, `make_solver(backend)`, `play_metrics`, `evaluate_play`. |
 | `src/cardsim/games/euchre/chance.py` | `ChanceSolver`: expectiminimax with both hands known and face-down cards drawn at random when revealed (respects `flip_timing`); expected caller net points per card. Pure Python, exact, practical up to about 7–8 tricks left; `chance_depth` and `chance_samples` give cheaper approximations (measured, not better than double-dummy). |
@@ -113,6 +113,14 @@ the README's Methodology section, or the `notes` field in results and manifests)
 - **numba cache table:** one process-wide transposition table, entries tagged by a
   per-solver generation; collisions only lose cached work. The first call per process
   costs ~1 s of compilation (cached in `__pycache__`).
+- **Pass values depend on the dealer's suit rule.** Since 2026-12-06 (schema 1.2) the
+  bots and the `heuristic` pass mode pick the suit by the linear rule
+  (`suit_rule="linear"`); every run before that, and `playouts_6k_w100`, used
+  `suit_strength`, whose dealer is about 0.025 per deal more generous to passing. Pool or
+  compare pass values only across runs with the same manifest `suit_rule` (missing means
+  `strength`); `query.best_call_for` already does. `StudySpec(suit_rule="strength")` /
+  `--suit-rule strength` reproduce old runs, and the playout scripts pin the rule their
+  runs used.
 - **Studies evaluate both roles on every deal**; deal *i* uses `seed + i`, so any row is
   reproducible and a study can be extended by running more deals from a later seed.
 - **The coach only sees the player's view.** Model-facing code is unit-tested with

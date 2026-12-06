@@ -11,7 +11,7 @@ from cardsim.assistant.explain import (
     explain_bid,
     odds_in_words,
 )
-from cardsim.games.euchre.agents import call_count
+from cardsim.games.euchre.agents import call_count, pick_suit
 from cardsim.games.euchre.rules import SUIT_NAMES
 from cardsim.games.euchre.tracker import TableTracker
 
@@ -83,7 +83,8 @@ def test_explain_bid_agreement_and_reasons():
     e = explain_bid(t, _analysis("diamonds", ["diamonds", "hearts", "pass", "clubs", "spades"]))
     assert not e["agree"] and e["beyond_the_count"]
     assert any("points to diamonds" in r for r in e["beyond_the_count"])
-    assert not any("close" in r for r in e["beyond_the_count"])
+    assert not any("close zone" in r for r in e["beyond_the_count"])
+    assert any("nearly level" in r for r in e["beyond_the_count"])  # 3.22 against 3.17
     # The analysis passes where the count calls: the aces argue for passing too.
     e = explain_bid(t, _analysis("pass", ["pass", "hearts", "diamonds", "clubs", "spades"]))
     assert not e["agree"] and e["odds"]["call"] == "hearts"
@@ -95,8 +96,30 @@ def test_explain_bid_for_the_stuck_dealer_has_no_pass():
     t2.bid("pass")
     e = explain_bid(t2, _analysis("spades", ["spades", "diamonds", "clubs", "hearts"]))
     assert "pass" not in e and "call_needs" not in e and "hands_like_this" not in e
-    assert "must call" in e["count_rule"]
-    assert e["count_suit"] == "clubs" and "ties with spades at 7" in e["count_tie"]
+    assert "must call" in e["count_rule"] and "suit value picks the suit" in e["count_rule"]
+    # Clubs and spades both count 7; the dealer's suit value breaks it (1.72 vs 1.69).
+    assert e["count_suit"] == "clubs" and "count_tie" not in e and "suit_choice" not in e
+    assert [d["suit"] for d in e["suits"]][:2] == ["clubs", "spades"]
+    assert any("nearly level" in r for r in e["beyond_the_count"])
+
+
+def test_explain_bid_names_the_bots_suit_and_why():
+    rng = random.Random(1)
+    seen = 0
+    for _ in range(300):
+        t = _random_tracker(rng)
+        e = explain_bid(t, _analysis("pass", ["pass", "clubs", "diamonds", "hearts", "spades"]))
+        pick = SUIT_NAMES[pick_suit(t.state, t.seat, "non_dealer")]
+        assert e["count_suit"] == e["suits"][0]["suit"] == pick
+        assert "highest suit value" in e["suit_rule"]
+        values = [d["value"] for d in e["suits"][1:]]
+        assert values == sorted(values, reverse=True) and e["suits"][0]["value"] >= values[0]
+        if "suit_choice" in e:
+            seen += 1
+            most = max(e["suits"], key=lambda d: d["count"])
+            assert e["suit_choice"].startswith(f"{most['suit']} has the higher count")
+            assert f"so the bots pick {pick}" in e["suit_choice"]
+    assert seen
 
 
 def test_count_bands_cover_the_findings_table():

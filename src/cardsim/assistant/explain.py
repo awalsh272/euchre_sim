@@ -3,7 +3,10 @@
 The analysis says *what* is best (expected points over sampled deals). This module adds
 *why*, in terms a player can use at the table without a computer:
 
-- the point count of each suit, part by part (``docs/findings/bid_10k_w200.md``,
+- which suit the bots pick and why: the suit-value table, the linear suit rule of
+  :data:`~cardsim.games.euchre.agents.SUIT_RULE_WEIGHTS` (since 2026-12-06,
+  ``docs/findings/suit_rule_playouts.md``);
+- the point count of that suit, part by part (``docs/findings/bid_10k_w200.md``,
   section c), and where hands with that count usually land;
 - the facts the count leaves out (off-suit aces, the left bower, low trumps, the
   opponent's face-up bowers), sized with the suit-value table of section b;
@@ -22,7 +25,14 @@ from fractions import Fraction
 from typing import Any
 
 from cardsim.core.cards import iter_bits
-from cardsim.games.euchre.agents import COUNT_WEIGHTS, call_count, suit_strength
+from cardsim.games.euchre.agents import (
+    COUNT_WEIGHTS,
+    SUIT_RULE_WEIGHTS,
+    call_count,
+    pick_suit,
+    suit_features,
+    suit_value,
+)
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES, trump_tables
 from cardsim.games.euchre.tracker import TableTracker
 from cardsim.games.euchre.two_handed import Phase, TwoHandedState
@@ -31,6 +41,7 @@ __all__ = [
     "COUNT_BANDS",
     "COUNT_RULE",
     "COUNT_THRESHOLD",
+    "SUIT_RULE",
     "SUIT_VALUE_WEIGHTS",
     "cost_in_words",
     "count_parts",
@@ -42,9 +53,10 @@ COUNT_THRESHOLD = 11
 """int: the non-dealer calls at this count or more."""
 
 COUNT_RULE = (
-    "Point count for a suit: 3 per trump you can see (bowers included), +2 for the right "
-    "bower, +2 per other suit you have no card in (a void), -2 per trump on the "
-    f"opponent's face-up cards. As the non-dealer, call at {COUNT_THRESHOLD} or more."
+    "Point count, in the suit with the highest suit value: 3 per trump you can see "
+    "(bowers included), +2 for the right bower, +2 per other suit you have no card in (a "
+    "void), -2 per trump on the opponent's face-up cards. As the non-dealer, call at "
+    f"{COUNT_THRESHOLD} or more."
 )
 """str: the count in one sentence, for the player."""
 
@@ -69,19 +81,26 @@ COUNT_BANDS: dict[int, tuple[float, int, str]] = {
 from ``docs/findings/bid_10k_w200.md`` section c (totals with at least 30 hands)."""
 
 SUIT_VALUE_WEIGHTS = {
-    "trumps": 0.57,
-    "right": 0.45,
-    "left": 0.21,
-    "trump_ace": 0.09,
-    "trump_king": -0.04,
-    "low_trumps": -0.15,
-    "off_aces": 0.48,
-    "voids": 0.11,
-    "opp_trumps": -0.23,
-    "opp_bowers": -0.20,
+    k: round(v, 2) for k, v in SUIT_RULE_WEIGHTS["non_dealer"].items() if k != "hand_trumps"
 }
-"""dict: expected points per unit of each feature of a suit as trump (non-dealer fit,
-``docs/findings/bid_10k_w200.md`` section b)."""
+"""dict: expected points per unit of each feature of a suit as trump: the bots' suit rule
+(:data:`~cardsim.games.euchre.agents.SUIT_RULE_WEIGHTS`, non-dealer fit) rounded, without
+the near-zero ``hand_trumps`` term."""
+
+SUIT_RULE = (
+    "Which suit: the bots call the suit with the highest suit value. For each suit as "
+    f"trump, add about +{SUIT_VALUE_WEIGHTS['trumps']:.2f} per trump you can see, "
+    f"+{SUIT_VALUE_WEIGHTS['right']:.2f} more for the right bower, "
+    f"+{SUIT_VALUE_WEIGHTS['left']:.2f} for the left, "
+    f"+{SUIT_VALUE_WEIGHTS['off_aces']:.2f} per ace of another suit, "
+    f"+{SUIT_VALUE_WEIGHTS['voids']:.2f} per void, "
+    f"{SUIT_VALUE_WEIGHTS['opp_trumps']:.2f} per trump on the opponent's face-up cards "
+    f"({SUIT_VALUE_WEIGHTS['opp_bowers']:.2f} more for a bower), and small amounts for the "
+    "other trump cards. An off-suit ace counts for every suit but its own, so aces steer "
+    "the choice away from their suit. The stuck dealer uses the same table with slightly "
+    "different weights."
+)
+"""str: the suit-choice rule in words, for the player."""
 
 _ACE, _KING = 5, 4
 _LEFT_OUT = ("off_aces", "left", "trump_ace", "low_trumps", "opp_bowers")
@@ -283,9 +302,21 @@ def _band(count: int) -> dict[str, Any] | None:
 
 
 # ------------------------------------------------------------------ explain
-def _suit_value(state: TwoHandedState, player: int, trump: int) -> dict[str, float]:
-    f = _features(state, player, trump)
-    return {k: SUIT_VALUE_WEIGHTS[k] * len(v) for k, v in f.items() if k in SUIT_VALUE_WEIGHTS}
+def _suit_value(state: TwoHandedState, player: int, trump: int, role: str) -> dict[str, float]:
+    """Each feature's part of the bots' suit value of ``trump`` (role's weights)."""
+    w = SUIT_RULE_WEIGHTS[role]
+    return {k: w[k] * v for k, v in suit_features(state, player, trump).items()}
+
+
+def _value_reasons(va: dict[str, float], vb: dict[str, float], a: str, b: str) -> list[str]:
+    """Return the biggest feature differences between two suits' values, in words."""
+    diffs = sorted(((va[k] - vb[k], k) for k in va), key=lambda x: -abs(x[0]))
+    out = []
+    for d, k in diffs[:3]:
+        if abs(d) >= 0.1:
+            out.append(f"{_FEATURE_WORDS[k]}: points to {a if d > 0 else b} (worth about "
+                       f"{abs(d):.2f} expected points in the suit-value table)")  # fmt: skip
+    return out
 
 
 def explain_bid(tracker: TableTracker, analysis: dict[str, Any]) -> dict[str, Any]:
@@ -301,24 +332,27 @@ def explain_bid(tracker: TableTracker, analysis: dict[str, Any]) -> dict[str, An
     Returns
     -------
     dict
-        ``count_rule``; ``suits`` (:func:`count_parts` per suit, highest count first);
-        ``count_says`` (what the count does: call the highest-count suit, or pass) and
-        ``count_suit``; ``count_tie`` when another suit has the same count (the tie goes to
-        :func:`~cardsim.games.euchre.agents.suit_strength`'s pick); for the non-dealer,
-        ``hands_like_this`` (how often calling was best at this count in the 10,000-deal
-        study); ``analysis_says``; ``agree``; when they disagree, ``beyond_the_count`` (why
-        the analysis differs, biggest first); ``odds`` (the best call's chance of making it
-        and of being euchred, in words); for the non-dealer, ``pass`` (how often the stuck
-        dealer is euchred) and ``call_needs`` (the chance of making it that calling must
-        beat to be worth more than passing); and ``scoring``.
+        ``suit_rule`` (how the bots pick the suit) and ``count_rule``; ``suits``
+        (:func:`count_parts` per suit with its suit ``value``, highest value first: the
+        first is the suit the rule picks); ``count_says`` (what the rules do: call that
+        suit, or pass when its count is under the line) and ``count_suit`` (the rule's
+        suit); ``suit_choice`` when another suit has a higher count (why the suit value
+        prefers the rule's suit); for the non-dealer, ``hands_like_this`` (how often
+        calling was best at this count in the 10,000-deal study); ``analysis_says``;
+        ``agree``; when they disagree, ``beyond_the_count`` (why the analysis differs,
+        biggest first); ``odds`` (the best call's chance of making it and of being
+        euchred, in words); for the non-dealer, ``pass`` (how often the stuck dealer is
+        euchred) and ``call_needs`` (the chance of making it that calling must beat to be
+        worth more than passing); and ``scoring``.
     """
     s = tracker.state
     me = tracker.seat
     non_dealer = s.phase == Phase.BID_NON_DEALER
-    suits = sorted(
-        (count_parts(s, me, t) for t in range(4)),
-        key=lambda d: (-d["count"], -suit_strength(s, me, SUIT_NAMES.index(d["suit"]))),
-    )
+    role = "non_dealer" if non_dealer else "dealer"
+    pick = pick_suit(s, me, role)
+    values = {t: suit_value(s, me, t, role) for t in range(4)}
+    order = sorted(range(4), key=lambda t: (t != pick, -values[t], t))
+    suits = [count_parts(s, me, t) | {"value": round(values[t], 2)} for t in order]
     top = suits[0]
     count_says = "pass" if non_dealer and top["count"] < COUNT_THRESHOLD else top["suit"]
     opts = analysis["options"]
@@ -326,28 +360,36 @@ def explain_bid(tracker: TableTracker, analysis: dict[str, Any]) -> dict[str, An
     calls = [o for o in analysis["ranked"] if o != "pass"]
     best_call = calls[0]
     out: dict[str, Any] = {
+        "suit_rule": SUIT_RULE,
         "count_rule": COUNT_RULE
         if non_dealer
         else COUNT_RULE.split(" As the")[0]
-        + " The dealer must call: the count only picks the suit.",
+        + " The dealer must call: the suit value picks the suit, and the count only shows "
+        "how strong it is.",
         "suits": suits,
         "count_suit": top["suit"],
         "count_says": count_says,
         "analysis_says": best,
         "agree": count_says == best,
     }
-    tied = [d["suit"] for d in suits[1:] if d["count"] == top["count"]]
-    if tied:
-        out["count_tie"] = (
-            f"{top['suit']} ties with {' and '.join(tied)} at {top['count']}: the count "
-            f"cannot choose between them, so let the high cards decide (the bot's strength "
-            f"score, which weighs bowers most and discounts the opponent's face-up trumps, "
-            f"picks {top['suit']})"
+    most = max(suits, key=lambda d: d["count"])
+    if most["count"] > top["count"]:
+        reasons = _value_reasons(
+            _suit_value(s, me, pick, role),
+            _suit_value(s, me, SUIT_NAMES.index(most["suit"]), role),
+            top["suit"],
+            most["suit"],
+        )
+        out["suit_choice"] = (
+            f"{most['suit']} has the higher count ({most['count']} against "
+            f"{top['count']}), but {top['suit']} has the higher suit value "
+            f"({top['value']:.2f} against {most['value']:.2f}), so the bots pick "
+            f"{top['suit']}" + (": " + "; ".join(reasons) if reasons else "")
         )
     if non_dealer:
         out["hands_like_this"] = _band(top["count"])
     if not out["agree"]:
-        out["beyond_the_count"] = _beyond(s, me, count_says, best, top, suits)
+        out["beyond_the_count"] = _beyond(s, me, role, count_says, best, top, suits)
     o = opts[best_call]
     out["odds"] = {
         "call": best_call,
@@ -378,36 +420,33 @@ def explain_bid(tracker: TableTracker, analysis: dict[str, Any]) -> dict[str, An
 def _beyond(
     s: TwoHandedState,
     me: int,
+    role: str,
     count_says: str,
     best: str,
     top: dict[str, Any],
     suits: list[dict[str, Any]],
 ) -> list[str]:
-    """Reasons the analysis differs from the count, biggest first."""
+    """Reasons the analysis differs from the rules (suit value, then count), biggest first."""
     by_suit = {d["suit"]: d for d in suits}
     out = []
     if count_says != "pass" and best != "pass":
-        # Which suit: compare the suit-value table's features of the two suits.
+        # Which suit: the rule picked the highest suit value, the analysis another suit.
         a, b = SUIT_NAMES.index(best), SUIT_NAMES.index(count_says)
-        va, vb = _suit_value(s, me, a), _suit_value(s, me, b)
-        diffs = sorted(((va[k] - vb[k], k) for k in va), key=lambda x: -abs(x[0]))
-        for d, k in diffs[:3]:
-            if abs(d) >= 0.1:
-                side = best if d > 0 else count_says
-                out.append(
-                    f"{_FEATURE_WORDS[k]}: points to {side} (worth about {abs(d):.2f} "
-                    "expected points in the suit-value table)"
-                )
-        if sum(va.values()) >= sum(vb.values()):
+        out += [r for r in _value_reasons(_suit_value(s, me, a, role),
+                                          _suit_value(s, me, b, role), best, count_says)
+                if f"points to {best}" in r]  # fmt: skip
+        va, vb = top["value"], by_suit[best]["value"]
+        if va - vb < 0.1:
             out.append(
-                f"the count's top suit is {count_says} ({top['count']}) and {best} counts "
-                f"{by_suit[best]['count']}, but adding up the facts the count leaves out, "
-                f"the suit-value table also prefers {best}"
+                f"{count_says} and {best} are nearly level in the suit-value table ({va:.2f} "
+                f"against {vb:.2f}), so it is close: the analysis, which plays the hand out, "
+                f"prefers {best}"
             )
         else:
             out.append(
-                f"the suit-value table prefers {count_says} too: the analysis, which plays "
-                f"the hand out, sees something these simple rules miss, so trust it on {best}"
+                f"the suit-value table prefers {count_says} ({va:.2f} against {vb:.2f} for "
+                f"{best}): the analysis, which plays the hand out, sees something the table "
+                f"misses, so trust it on {best}"
             )
         return out
     suit = count_says if count_says != "pass" else best
@@ -437,4 +476,5 @@ _FEATURE_WORDS = {
     "voids": "voids",
     "opp_trumps": "the opponent's face-up trumps",
     "opp_bowers": "the opponent's face-up bowers",
+    "hand_trumps": "trumps in your hand rather than face up",
 }
