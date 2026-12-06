@@ -638,7 +638,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--table", default="table.json", help="tracked-hand file")
     sp.add_argument("--samples", type=int, default=200, help="worlds to sample")
     sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
-    sp.add_argument("--seed", type=int, default=0)
+    sp.add_argument("--seed", type=int, default=None,
+                    help="random seed (default: derived from the position, as in the web "
+                         "game and the coach)")  # fmt: skip
     sp.set_defaults(func=cmd_advise)
 
     sp = sub.add_parser("assistant", help="chat with the LLM coach about a tracked hand")

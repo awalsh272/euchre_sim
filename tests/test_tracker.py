@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from cardsim.analysis.advice import advise, options_table
+from cardsim.analysis.advice import advise, options_table, position_seed
 from cardsim.analysis.play import recommend_play
 from cardsim.cli import main
 from cardsim.core.agents import RandomAgent
@@ -168,6 +168,16 @@ def test_advise_bid_and_play():
     t.play("JH")
     with pytest.raises(ValueError):
         advise(t)  # opponent's turn
+
+
+def test_advise_seed_follows_the_position():
+    t = TableTracker.new(seat=1, dealer=0, **VIEW)
+    replayed = TableTracker.from_dict(t.to_dict())
+    assert position_seed(t) == position_seed(replayed)
+    assert advise(t, n_samples=8) == advise(replayed, n_samples=8)
+    before = position_seed(t)
+    t.bid("pass")
+    assert position_seed(t) != before
 
 
 def run(capsys, *argv):

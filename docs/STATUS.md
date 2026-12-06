@@ -315,6 +315,18 @@ Done on `feature/coach-review-play` (2026-12-05):
   advice (not a significant difference). Fixed in coach 1.1.0 by a code guard rather
   than the prompt (see "Coach evaluation").
 
+Done on `feature/consistent-advice` (2026-12-05): **the Hint panel and the coach give
+the same figures.** Before, the hint seeded its worlds with the hand number and the coach
+with 0, and the coach could pick its own world count (and exceed the hosted 300 cap), so
+the two disagreed by up to ~0.2 points per option and recommended a different bid in 5 of
+40 opening decisions (all close calls). Now `advise` seeds from the position by default
+(`position_seed`: a hash of the rules, the initial view and the events), the web page
+sends the Hint panel's world count with each chat message, and the web coach always uses
+it (`TableSession.fixed_samples`, capped by `max_samples` = the hint cap). So the hint,
+`get_advice`, and `review_bid`/`review_play` looking back at the same decision draw the
+same worlds. `cardsim advise --seed` now defaults to the position seed too. The coach
+can still quote `strong_dealer`, which the hint panel doesn't show.
+
 Left:
 
 - **Card-play strategy:** the study landed ([docs/play_guide.md](play_guide.md)), but

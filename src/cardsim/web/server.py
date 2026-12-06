@@ -18,7 +18,8 @@ path                  method  body / result
                               this hand, see :meth:`WebGame.undo`
 ``/api/bot``          POST    ``{"bot": "pimc" | "rules" | "heuristic"}``: change the opponent
 ``/api/hint``         POST    ``{"samples": n}`` -> :func:`~cardsim.analysis.advice.advise`
-``/api/chat``         POST    ``{"message": text, "effort": "low"}`` (effort optional)
+``/api/chat``         POST    ``{"message": text, "effort": "low", "samples": n}``
+                              (effort and samples optional)
                               -> ``{"reply", "tools"}``
 ``/join/<token>``     GET     open an invite link: sets the sign-in cookie
 ``/healthz``          GET     ``ok`` (for a host's health check; never gated)
@@ -107,7 +108,7 @@ class WebGame:
     seed : int, optional
         Random seed for deals and the bot.
     samples : int, default 200
-        Worlds per hint.
+        Worlds per hint, and per coach analysis until the page sends its setting.
     backend_factory : callable, optional
         Returns a chat :class:`~cardsim.assistant.backends.Backend` for the coach;
         called on the first chat message. ``None`` disables the coach.
@@ -153,8 +154,8 @@ class WebGame:
         self.coach_max_steps = coach_max_steps
         self.lock_effort = lock_effort
         self.last_chat_cost = 0.0
-        self.session = TableSession(game=self.game, samples=samples, read_only=True,
-                                    results_dir=results_dir)  # fmt: skip
+        self.session = TableSession(game=self.game, samples=samples, fixed_samples=True,
+                                    read_only=True, results_dir=results_dir)  # fmt: skip
         self.assistant: Assistant | None = None
         self.assistant_error: str | None = None
         self.scores = [0.0, 0.0]
@@ -447,10 +448,14 @@ class WebGame:
 
     def hint(self, samples: int | None = None) -> dict[str, Any]:
         """Analyze the human's current decision (see :func:`advise`)."""
-        n = max(10, min(int(samples or self.samples), 2000))
-        return advise(self.tracker, n_samples=n, seed=self.hand_no)
+        return advise(self.tracker, n_samples=self._clamp_samples(samples))
 
-    def chat(self, message: str, effort: str | None = None) -> dict[str, Any]:
+    def _clamp_samples(self, samples: int | None) -> int:
+        return max(10, min(int(samples or self.samples), self.session.max_samples))
+
+    def chat(
+        self, message: str, effort: str | None = None, samples: int | None = None
+    ) -> dict[str, Any]:
         """Ask the coach; returns ``reply`` and the ``tools`` it called.
 
         Parameters
@@ -461,6 +466,10 @@ class WebGame:
             New reasoning effort for this and later messages (one of
             :data:`~cardsim.assistant.backends.EFFORTS`; Anthropic backends only).
             Ignored when ``lock_effort`` is set.
+        samples : int, optional
+            Worlds per analysis for this and later messages: the page sends the Hint
+            panel's setting, so the coach's figures match the hint's (both draw their
+            worlds from the position, see :func:`~cardsim.analysis.advice.advise`).
 
         Afterwards :attr:`last_chat_cost` holds what the question cost in US dollars
         (from the backend's token counts; 0 if it reports none), even if it failed.
@@ -473,6 +482,8 @@ class WebGame:
             If no coach is configured or its backend cannot be built.
         """
         self.last_chat_cost = 0.0
+        if samples:
+            self.session.samples = self._clamp_samples(samples)
         if effort and not self.lock_effort:
             if effort not in EFFORTS:
                 raise ValueError(f"unknown effort {effort!r}; choose from {EFFORTS}")
@@ -833,7 +844,12 @@ def make_server(
                 g = self._game()
                 with g.lock:
                     if path == "/api/chat":
-                        out = self._chat(g, str(body.get("message", "")), body.get("effort"))
+                        # The coach analyzes with the hint's world count and cap, so the
+                        # two give the same figures for the same decision.
+                        g.session.max_samples = hosting.max_hint_samples
+                        samples = body.get("samples")
+                        out = self._chat(g, str(body.get("message", "")), body.get("effort"),
+                                         int(samples) if samples else None)  # fmt: skip
                         if out is None:
                             return
                     else:
@@ -865,9 +881,11 @@ def make_server(
                 v["coach"] = quota["enabled"]
             return v
 
-        def _chat(self, g: WebGame, message: str, effort: Any) -> dict[str, Any] | None:
+        def _chat(
+            self, g: WebGame, message: str, effort: Any, samples: int | None
+        ) -> dict[str, Any] | None:
             if guard is None:
-                return g.chat(message, effort)
+                return g.chat(message, effort, samples)
             who = self._who()
             refused = guard.admit(who, message)
             if refused is not None:
@@ -875,7 +893,7 @@ def make_server(
                            HTTPStatus.TOO_MANY_REQUESTS)  # fmt: skip
                 return None
             try:
-                out = g.chat(message, effort)
+                out = g.chat(message, effort, samples)
             finally:
                 guard.charge(who, g.last_chat_cost)
             out["coach_quota"] = guard.status(who)
