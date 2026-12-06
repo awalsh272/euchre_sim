@@ -205,6 +205,9 @@ def test_pages_share_one_app(tmp_path):
         status, page = call(url + "/dashboard")
         assert status == 200 and b"Bidding studies" in page and b'class="appnav"' in page
         assert b'href="/dashboard" class="active"' in page
+        status, page = call(url + "/faq")
+        assert status == 200 and b'class="appnav"' in page and b'id="pass-pmake"' in page
+        assert b'href="/faq" class="active"' in page and b"data-spa" not in page
         status, body = call(url + "/api/new", {"setup": "JH"})
         assert status == 400 and "object" in json.loads(body)["error"]
         status, body = call(url + "/api/new", {"setup": {"hand": ["JH", "JH"]}})
