@@ -34,7 +34,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
+Released **0.6.1** (tag `v0.6.1`): the FAQ page and the suit-rule playouts study
+(under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
 registry, the bid guard, plain-words explanations for bids and card play (coach
 1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
 trump badge, a CI Docker build and deploys from release tags (under "In 0.6.0" below),
@@ -184,6 +185,12 @@ In 0.5.0 (since 0.4.1):
   for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
+
+In 0.6.1 (since 0.6.0):
+
+- `feature/faq-page`: an FAQ page in the web app (see "Web app").
+- `feature/suit-rule-playouts`: the suit-rule playouts study (scripts and findings only;
+  the app is unchanged).
 
 In 0.6.0 (since 0.5.0):
 
