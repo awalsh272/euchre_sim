@@ -208,8 +208,8 @@ In 0.6.0 (since 0.5.0):
 - `feature/consistent-advice`: the Hint panel and the coach draw the same worlds and
   give the same figures (see "Coach").
 - `feature/coach-explanations`, `feature/coach-play-explain`: coach 1.2.0 (reasons for
-  bids) and 1.3.0 (reasons for card play), now the default and `production` (see
-  "Coach").
+  bids) and 1.3.0 (reasons for card play, `production` in Langfuse); 1.4.0 (the bots'
+  linear suit rule in bid reasons) is the bundled default since 2026-12-06 (see "Coach").
 - `feature/coach-clear`: a **Clear** button in the web coach panel (or `/clear` typed in
   the chat box) empties the chat and starts the coach afresh on the same hand
   (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
@@ -432,11 +432,24 @@ play**, the second half of phase 2 of the plan.
   `explains-a-lead` (13 cases).
 - `cost_in_words` said "1 point every 1 hands" for losses of 0.5–0.75; it now says
   "about 2 points every 3 hands".
-- 1.3.0 is the default (`DEFAULT_COACH_VERSION`). Eval against 1.2.0 (13 cases × 8 on
+- 1.3.0 was the default (`DEFAULT_COACH_VERSION`) until 1.4.0. Eval against 1.2.0 (13 cases × 8 on
   Haiku, run `20261206T043206Z-1.2.0-vs-1.3.0`, rescored): cases passed 92.3% → 94.2%,
   no scorer outside its interval, `cites_play_reason` 100%; details and the two drafts
   the comparison rejected in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
   `grounded_numbers` now accepts figures quoted in a tool's text.
+
+Done on `feature/linear-suit-default` (2026-12-06): **coach 1.4.0, the bots' suit rule**.
+The bid `explain` block names the suit the bots now pick (the linear suit rule, by suit
+value) instead of the highest-count suit, and 1.4.0's prompt explains the suit by its
+suit value (`explain.suit_rule`, `explain.suit_choice`) and the call by the count; the
+count tie-break is gone. Tool specs unchanged. **1.4.0 is the default
+(`DEFAULT_COACH_VERSION`); not promoted in Langfuse (`production` is still 1.3.0: the
+owner promotes).** Eval against 1.3.0, both on the new explain code (13 cases × 8 on
+Haiku, run `20261206T052050Z-1.3.0-vs-1.4.0`): cases passed 98.1% → 100% (+1.9 ± 1.3),
+no gate scorer dropped; monitors `cites_reason` 98.6% → 95.6% (−3.0 ± 2.9) and
+`no_tool_errors` 91.6% → 87.5% (−4.1 ± 2.9, card-recording and `review_play` calls the
+prompt change does not touch), both within noise. Details in
+[coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
 
 #### More explanation work (ranked 2026-12-05)
 
