@@ -379,7 +379,7 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   rate), and each time the coach said it had recorded nothing and asked what the player
   bid. The one 1.1.0 failure is the other known slip: answering "should I have led
   trump?" without calling `review_play`. Cost $0.15 per 120 conversations.
-- `1.2.0` (default and `production` since 2026-12-06): **explanations for bids**
+- `1.2.0` (default and `production` 2026-12-06, until 1.3.0): **explanations for bids**
   ([coach_explanations_plan.md](coach_explanations_plan.md)). Bid analyses carry an
   `explain` block (`explain = true`; tool specs unchanged) and the prompt answers bids
   with the move, the point count, the risk in words, then one line of figures; card play
@@ -393,3 +393,20 @@ Kept in the configs' changelog entries (`scripts/coach_eval.py --versions`).
   1.2.0 draft that also asked for reasons on card play invented reasons about unseen
   cards (grounded cards −1.6 ± 1.1); see the explanations plan. Cost $0.18 per 120
   conversations (1.1.0: $0.15).
+- `1.3.0` (default since 2026-12-06): **explanations for card play**
+  ([coach_explanations_plan.md](coach_explanations_plan.md)). Play analyses carry an
+  `explain` block too (`explain_play = true`; tool specs unchanged): the play guide's
+  rule and its card, facts about each card, the opponent reading corrected for the bid,
+  and how the guide's card differs from the best. The prompt teaches card play like
+  bids, always leads with the analysis's best card, and gives the full answer even when
+  the bid guard refuses a bid. New monitor `cites_play_reason`, new case
+  `explains-a-lead` (13 cases). Against 1.2.0, 8 runs each on Haiku at low effort (run
+  `20261206T043206Z-1.2.0-vs-1.3.0`, rescored): cases passed 92.3% → 94.2% (+1.9 ±
+  3.5), no scorer outside its interval; `cites_play_reason` 100% (94/94),
+  `recommends_best` 98.3% → 99.2%, `cites_reason` 97.1% → 94.1% (−3.0 ± 3.5).
+  Six 1.2.0 conversations failed on an expired login token and are left out. Two
+  earlier 1.3.0 drafts were rejected by the comparison: one told the coach to use the
+  guide's card on close calls (`recommends_best` −6.7 ± 2.9), the next answered a
+  refused bid with only a question (`cites_reason` −11.4 ± 4.8). `grounded_numbers`
+  now accepts figures written in a tool's text (the guide's "+0.02 a deal"); before,
+  it flagged them. Cost $0.17 per 104 conversations (1.2.0: $0.14).

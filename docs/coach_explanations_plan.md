@@ -101,3 +101,29 @@ What the eval runs taught:
   tie-break; `explain.count_tie` now states how the tie is broken.
 - Bid answers state only counts the tools gave (`grounded_count` 100%) and cite the
   count almost always (`cites_reason` about 97%).
+
+## Status (card play, 2026-12-05)
+
+Phase 2 for card play is done on `feature/coach-play-explain`: coach **1.3.0**
+(`explain_play = true`, `cardsim.assistant.explain_play`). It takes in the planned
+`play_guide` and `read_opponent` tools as parts of the play `explain` block rather than
+as new tools, so the tool specs (and 1.2.0) are unchanged.
+
+- `guide`: the rule or following habit that applies and its card (`RulePlayAgent`
+  names lead rules; its fallback is named as the habit it follows: win cheaply, trump
+  in, throw your lowest, or only trumps to lead), its wording and measured gain.
+- `cards`: facts about each legal card from visible cards only (trump or off-suit,
+  boss or how many unplayed cards beat it and which of those the opponent shows,
+  source, leads into a higher face-up card, wins the trick / cheapest winner).
+- `agree`, with equal cards (nothing unseen ranks between them) counting as agreeing;
+  otherwise `beyond_the_guide` (the facts that differ), `guide_costs` (in words, and
+  whether within the margin of error) and `how_often` (how often the analysis and the
+  guide differ in the study).
+- `opponent`: the chance their hand holds a trump, corrected for their bid
+  (findings, section e), the plain-odds figure, and the habit in words.
+- `tricks` each side needs and `odds` in words; for a review, `cost_in_words`,
+  `your_card_was_guide` and `your_card_vs_best`.
+
+The prompt keeps the rule from 1.2.0's eval runs: no reasons about where unseen cards
+lie; facts only from `explain`. Phase 3 is next in the plan; the ranked list of further
+explanation work is in [STATUS.md](STATUS.md), "More explanation work".

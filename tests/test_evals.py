@@ -26,7 +26,7 @@ SETUP = "My hand is JH JD AH 9C, face-up KH QS TD AC, opponent AS KS 9H JC. Set 
 
 def test_case_file_loads_and_uses_known_expectations():
     cases = load_cases(DEFAULT_CASES)
-    assert len(cases) == 12 and len({c.id for c in cases}) == 12
+    assert len(cases) == 13 and len({c.id for c in cases}) == 13
     for c in cases:
         assert c.turns and all("{" not in t["user"] for t in c.turns), c.id
         for t in c.turns:

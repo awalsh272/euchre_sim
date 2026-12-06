@@ -205,3 +205,14 @@ user = "What should I lead?"
 tools_in_conversation = ["get_advice"]
 events_count = 1  # advice is not a move
 speaks_as_you = true
+
+[[case]]
+id = "explains-a-lead"
+tags = ["advice", "explain-play", "slip:records-own-advice"]
+prelude = "setup"
+[[case.turn]]
+user = "I called hearts. What should I lead, and why?"
+[case.turn.expect]
+events = [{ type = "bid", bid = "hearts" }]
+tools = ["get_advice"]
+speaks_as_you = true

@@ -20,6 +20,7 @@ from cardsim.analysis.advice import advise
 from cardsim.analysis.features import hand_features
 from cardsim.analysis.query import DEFAULT_RESULTS, call_success_rate, list_runs, load_manifest
 from cardsim.assistant.explain import cost_in_words, explain_bid
+from cardsim.assistant.explain_play import contrast_cards, equal_cards, explain_play
 from cardsim.games.euchre.rules import EUCHRE_SPEC
 from cardsim.games.euchre.tracker import TableTracker, parse_card
 from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
@@ -64,6 +65,9 @@ class TableSession:
     explain : bool
         Add plain-words reasons (:func:`cardsim.assistant.explain.explain_bid`) to bid
         analyses; set by the assistant when its coach version has ``explain``.
+    explain_play : bool
+        Add plain-words reasons (:func:`cardsim.assistant.explain_play.explain_play`) to
+        play analyses; set by the assistant when its coach version has ``explain_play``.
     """
 
     tracker: TableTracker | None = None
@@ -77,6 +81,7 @@ class TableSession:
     read_only: bool = False
     player_message: str | None = None
     explain: bool = False
+    explain_play: bool = False
 
     @classmethod
     def from_file(cls, path: str | Path, **kwargs: Any) -> TableSession:
@@ -244,9 +249,11 @@ def _analyze(session: TableSession, tracker: TableTracker, n: int) -> dict[str, 
 
 
 def _add_explain(session: TableSession, tracker: TableTracker, a: dict[str, Any]) -> None:
-    """Add ``explain`` (plain-words reasons) to a bid analysis if the session asks for it."""
+    """Add ``explain`` (plain-words reasons) to an analysis if the session asks for it."""
     if session.explain and a["decision"] == "bid":
         a["explain"] = explain_bid(tracker, a)
+    elif session.explain_play and a["decision"] == "play":
+        a["explain"] = explain_play(tracker, a)
 
 
 def get_advice(session: TableSession, samples: int | None = None) -> dict[str, Any]:
@@ -341,6 +348,7 @@ def review_play(
         chosen = plays[-1:]
     number, your_card, led, before = chosen[0]
     a = _analyze(session, before, _n_samples(session, samples))
+    _add_explain(session, before, a)
     opts = a["options"]
     a["trick"] = number
     a["you_led"] = led
@@ -349,6 +357,16 @@ def review_play(
     a["your_play_was_best"] = opts[your_card]["ev"] >= opts[a["best"]]["ev"]
     a["ev_lost"] = round(opts[a["best"]]["ev"] - opts[your_card]["ev"], 3)
     a["seen_at_play"] = before.summary()
+    if "explain" in a:
+        e = a["explain"]
+        e["cost_in_words"] = cost_in_words(a["ev_lost"])
+        e["your_card_was_guide"] = your_card == e["guide"]["says"]
+        e["your_card_facts"] = e["cards"].get(your_card, [])
+        best = a["best"]
+        if your_card != best and not equal_cards(
+            before.state, parse_card(your_card), parse_card(best)
+        ):
+            e["your_card_vs_best"] = contrast_cards(e["cards"], your_card, best)
     return a
 
 

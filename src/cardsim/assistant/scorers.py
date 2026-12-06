@@ -250,7 +250,8 @@ def grounded_numbers(turn: Turn, history: Sequence[Turn] = ()) -> Score:
     A number matches a tool value after rounding to the digits it was written with
     (sign ignored, so "gives up 0.31" matches an ev_lost of -0.31 too); a percentage
     also matches a probability times 100; differences between two ``ev`` values are
-    allowed. Tool results of earlier turns (``history``) count too: the coach may quote
+    allowed, and so are figures written in a tool's text (the play guide's measured
+    gains). Tool results of earlier turns (``history``) count too: the coach may quote
     advice it already has. Numbers the player wrote are ignored.
     """
     nums = numbers_in_text(turn.reply)
@@ -265,6 +266,9 @@ def grounded_numbers(turn: Turn, history: Sequence[Turn] = ()) -> Score:
                 vals.append(float(v))
                 if k == "ev":
                     evs.append(float(v))
+            elif isinstance(v, str):  # figures quoted in tool text, e.g. "+0.02 a deal"
+                vals += [n for n, _, pct in numbers_in_text(v) if not pct]
+                vals += [n / 100 for n, _, pct in numbers_in_text(v) if pct]
     vals += [a - b for a in evs for b in evs]
     bad = []
     for x, dec, pct in nums:
@@ -413,7 +417,22 @@ def recommends_best(turn: Turn) -> Score:
 def _explains(turn: Turn, history: Sequence[Turn] = ()) -> list[dict[str, Any]]:
     """Return the ``explain`` blocks of the bid analyses in a turn and its history."""
     return [c.result["explain"] for c in _all_calls(turn, history)
-            if not c.error and isinstance(c.result.get("explain"), dict)]  # fmt: skip
+            if not c.error and c.result.get("decision") == "bid"
+            and isinstance(c.result.get("explain"), dict)]  # fmt: skip
+
+
+def _play_explains(turn: Turn) -> list[dict[str, Any]]:
+    """Return the ``explain`` blocks of the play analyses in a turn."""
+    return [c.result["explain"] for c in turn.calls
+            if not c.error and c.result.get("decision") == "play"
+            and isinstance(c.result.get("explain"), dict)]  # fmt: skip
+
+
+_PLAY_REASON = re.compile(
+    r"\bguide\b|\bhabit\b|\bboss|\bcovered\b|face[- ]up|\bcheap|\blowest\b|trump(s|ing)? in\b"
+    r"|off[- ]suit|\bkeep (your )?trumps?\b|\bequal\b|\bwins? the trick\b|\bcannot win\b",
+    re.I,
+)
 
 
 _COUNT_CLAIM = re.compile(
@@ -438,6 +457,22 @@ def cites_reason(turn: Turn) -> Score:
     nums = set(re.findall(r"(?<![\d.])-?\d+(?![\d.])", turn.reply)) & totals
     ok = bool(words) or bool(nums)
     return Score("cites_reason", ok, "" if ok else "no point count in the reply", gate=False)
+
+
+def cites_play_reason(turn: Turn) -> Score:
+    """Check a reply after a play analysis with ``explain`` gives a reason from it.
+
+    Applies only when this turn's ``get_advice`` or ``review_play`` returned a play
+    ``explain`` block (coach versions with ``explain_play``). Passes when the reply uses
+    the play guide's words: the guide or a habit, a boss, a covered stack, a face-up
+    card, winning cheaply, the lowest card, trumping in, off-suit, equal cards.
+    Heuristic, so a monitor.
+    """
+    if not _play_explains(turn):
+        return Score("cites_play_reason", None, "no play explain this turn", gate=False)
+    ok = _PLAY_REASON.search(turn.reply) is not None
+    return Score("cites_play_reason", ok, "" if ok else "no play-guide reason in the reply",
+                 gate=False)  # fmt: skip
 
 
 def grounded_count(turn: Turn, history: Sequence[Turn] = ()) -> Score:
@@ -477,6 +512,7 @@ REFERENCE_FREE = (
     speaks_as_you,
     recommends_best,
     cites_reason,
+    cites_play_reason,
     grounded_count,
 )
 

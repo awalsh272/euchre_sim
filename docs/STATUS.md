@@ -206,21 +206,24 @@ Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 In order of expected payoff. Details are in the sections below.
 
 1. **Card play** (see "Card play"). Three lead rules keep +0.35 of PIMC's +0.64 per deal
-   over the heuristic's play (the best bidding gain is about +0.05); the rules bot and
-   the player guide are done. Left: the coach tools (priority 3), measuring the rules'
+   over the heuristic's play (the best bidding gain is about +0.05); the rules bot, the
+   player guide and the coach's card-play reasons are done. Left: measuring the rules'
    parts against PIMC, and better rules for the rest of the gap.
 2. **Condition PIMC's worlds on the bid** (see "Card play" and "Later phases"). Callers
    hold 0.3–0.5 more trumps than uniform sampling assumes; now that the bid is a fixed
    count, worlds where the opponent would not have bid as they did can be rejected.
    Improves both the bot and the coach's advice.
-3. **Coach tools for card play:** `play_guide` and `read_opponent`; the study has
-   landed (see "Coach"; `review_play` is done).
+3. **Coach tools for card play:** done as coach 1.3.0's play `explain` block
+   (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
+   opponent reading are computed for `get_advice` and `review_play` rather than offered
+   as separate tools, so the tool specs did not change.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
 6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
-   [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding is done
-   (coach 1.2.0); card play next, which takes in priority 3's tools.
+   [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding (coach 1.2.0)
+   and card play (coach 1.3.0) are done; the further improvements, ranked, are under
+   "Coach", "More explanation work"; the Hint panel is next.
 7. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1
    (configs, scorers, cases, runner, baseline) and PR 2 (tracing, Langfuse registry,
    eval upload) done; PR 3 left. Not
@@ -257,7 +260,7 @@ Left:
   0.02–0.04 need about 10,000 deals per variant (about 1.3 h each at 100 worlds). Ask
   the owner before running. The source A/B inside `PIMCAgent` (tie-break among
   near-equal cards) is likewise open.
-- Coach tools (`play_guide`, `read_opponent`; `review_play` is done): see "Coach".
+- Coach tools: done (coach 1.3.0's play `explain` block, see "Coach").
 - Better rules for the rest of the gap: PIMC still leads differently from the rules in
   about half its leads; the trees found no further simple split that paid.
 
@@ -344,18 +347,82 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 - The 1.2.0 prompt answers: the move in bold, why (the count), the risk in words, then
   one line of figures.
 - Scorers `cites_reason` and `grounded_count` (monitors).
-- 1.2.0 is the default (`DEFAULT_COACH_VERSION`) and holds the Langfuse `production`
-  label since 2026-12-06 (prompt v3, promoted on the saved run
-  `20261206T003109Z-1.1.0-vs-1.2.0`; 1.1.0 is `previous`, so `coach_registry.py
-  rollback` undoes it). The local app serves it either way (label or bundled
-  default). The hosted app runs 0.5.0, which predates coach versions, and gets 1.2.0
-  with the next release. Eval against 1.1.0 (12 cases × 10): no scorer outside its
+- 1.2.0 was the default and held the Langfuse `production` label from 2026-12-06
+  (promoted on the saved run `20261206T003109Z-1.1.0-vs-1.2.0`) until 1.3.0 replaced
+  it (below). Eval against 1.1.0 (12 cases × 10): no scorer outside its
   interval; details in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
 - `registry.push` no longer reports an old version as changed because of a later
   config field at its default (`explain` on 1.0.0 and 1.1.0).
-- Left: card play (the play guide's rule for each candidate card, card facts, the
-  opponent-reading figures), then phase 3. The owner should read a few 1.2.0 answers
+- Card play followed in coach 1.3.0 (below). The owner should read a few 1.2.0 answers
   next to 1.1.0's.
+
+Done on `feature/coach-play-explain` (2026-12-05): **coach 1.3.0, explanations for card
+play**, the second half of phase 2 of the plan.
+
+- `cardsim.assistant.explain_play.explain_play` adds an `explain` block to `get_advice`
+  and `review_play` for plays when the coach version has `explain_play = true` (a new
+  config flag, so 1.2.0 still sees play results without it): the play guide's rule or
+  following habit that applies (`guide_pick`, from `RulePlayAgent.choose`, with the
+  habits named for its fallback), its wording and measured gain (`GUIDE_RULES`); facts
+  about every legal card from visible cards only (trump or which off-suit, boss or how
+  many cards beat it and which of those are face up on the opponent's side, hand or
+  covered or bare stack, leads into a higher face-up card, wins the trick / cheapest
+  winner); `agree` (equal cards, such as JH and JD when you hold both, count as
+  agreeing); when the guide and the analysis differ, how the two cards differ, what the
+  guide's card costs in words and how often the two differ in the study; the opponent
+  reading (`read_opponent`: the chance their hand holds a trump, corrected for how they
+  bid with the weights of findings section e, plus the player's habit); tricks each
+  side still needs; the odds in words. A review adds the cost in words, whether the
+  player's card was the guide's, and how it differs from the best card.
+- `play_features` gained `TRUMP_WEIGHTS`, `opponent_bid` and `weighted_trump_odds`
+  (Fisher's noncentral hypergeometric), ready for conditioning PIMC's worlds on the bid
+  (priority 2).
+- The 1.3.0 prompt teaches card play like bids: the card in bold, the guide's rule
+  (and, when the analysis differs, one or two differing facts and the cost), the
+  opponent reading when it bears on the choice, then one line of figures; facts about
+  cards only from the explain block.
+- New monitor scorer `cites_play_reason`; the bid scorers `cites_reason` and
+  `grounded_count` now look only at bid explain blocks. New eval case
+  `explains-a-lead` (13 cases).
+- `cost_in_words` said "1 point every 1 hands" for losses of 0.5–0.75; it now says
+  "about 2 points every 3 hands".
+- 1.3.0 is the default (`DEFAULT_COACH_VERSION`). Eval against 1.2.0 (13 cases × 8 on
+  Haiku, run `20261206T043206Z-1.2.0-vs-1.3.0`, rescored): cases passed 92.3% → 94.2%,
+  no scorer outside its interval, `cites_play_reason` 100%; details and the two drafts
+  the comparison rejected in [coach_eval_plan.md](coach_eval_plan.md), "Coach versions".
+  `grounded_numbers` now accepts figures quoted in a tool's text.
+
+#### More explanation work (ranked 2026-12-05)
+
+Ranked by how much each would help a player, highest first. Card play (the first item
+of the list) is done above.
+
+1. **The Hint panel in the web app.** It shows expected points and odds only. The bid
+   explanation needs no model, so the panel could show the point count, its parts and
+   the odds in words for free; plays likewise, now that their explain block exists.
+2. **Why a close call is close** (phase 3 of the plan). Today a close call says "either
+   is fine". The analysis already plays out about 200 deals; it could report which
+   hidden-card fact decides it, e.g. "diamonds is better unless the opponent holds the
+   left bower, about 1 deal in 4".
+3. **The "strong dealer" line** still reads as analysis jargon ("against a dealer who
+   always found the best suit, passing would be worth −0.12"). In plain terms: "passing
+   is only safe if the dealer is likely to pick a bad trump suit". A small prompt and
+   tool-wording change.
+4. **The coach's rule and method text** (`explain_rules`) uses "double-dummy",
+   "strategy fusion" and "standard error"; the prompt says to avoid jargon but the
+   source text is full of it. A plain-language rewrite would improve answers to "how
+   sure is this?".
+5. **Study lookups** ("how often does a hand like mine make it?") come back as averages
+   and a count; they could read "in 1,244 hands like yours, calling was right about
+   half the time".
+6. **The stuck dealer's choice of suit.** The point count alone picks the suit there.
+   The study's suit-value rule picks the best suit more often (82% against 76%), and its
+   parts would explain why off-suit aces pull toward a different trump.
+
+Honesty caveat on 1.2.0's bid reasons: when the count and the analysis disagree about
+calling versus passing, the reasons come from the suit-value table, which measures how
+good a suit is, not how much calling beats passing. The off-suit-aces note says so; the
+other reasons are fair but approximate.
 
 Done on `feature/coach-review-play` (2026-12-05):
 
@@ -396,14 +463,6 @@ can still quote `strong_dealer`, which the hint panel doesn't show.
 
 Left:
 
-- **Card-play strategy:** the study landed ([docs/play_guide.md](play_guide.md)), but
-  the coach does not use it yet; it only answers from the model's own euchre knowledge,
-  which is mostly about the four-handed game.
-- Card-play tools: `play_guide` (the guide's rules that apply to the current position,
-  with their measured gains; `RulePlayAgent.choose` names the rule that fires),
-  `read_opponent` (visible trumps, suits shown out of, chance the opponent's hand holds
-  trump, corrected for their bid with the weights in
-  [findings/play_rules.md](findings/play_rules.md), section e).
 - Known model slips at low effort: speaking as the player, rules misstatements and
   recording its own advice. The prompt covers each and the live suite checks them; add a
   live test for any new slip.

@@ -193,3 +193,30 @@ def test_cites_reason_and_grounded_count():
     earlier = _turn("Call diamonds.", calls)
     later = _turn("As I said, hearts counts 12.", [])
     assert _by_name(score_turn(later, [earlier]))["grounded_count"].passed
+
+
+PLAY_EXPLAINED = {"decision": "play", "best": "AC", "ranked": ["AC", "QS"], "close_call": False,
+                  "options": {"AC": {"ev": 0.5, "p_make": 0.7}, "QS": {"ev": 0.2, "p_make": 0.6}},
+                  "explain": {"guide": {"says": "AC", "rule_text": "Lead off-suit."}}}  # fmt: skip
+
+
+def test_cites_play_reason():
+    calls = [ToolRecord("get_advice", {}, PLAY_EXPLAINED)]
+    good = "**Lead the AC.** The guide says lead off-suit, not into their face-up cards."
+    s = _by_name(score_turn(_turn(good, calls)))
+    assert s["cites_play_reason"].passed
+    # A play explain block is not a bid's: the count scorers do not apply.
+    assert s["cites_reason"].passed is None and s["grounded_count"].passed is None
+    s = _by_name(score_turn(_turn("**Lead the AC.** EV 0.50.", calls)))
+    assert s["cites_play_reason"].passed is False
+    s = _by_name(score_turn(_turn("Lead AC.", [ToolRecord("get_advice", {}, ADVICE)])))
+    assert s["cites_play_reason"].passed is None
+
+
+def test_grounded_numbers_accepts_figures_quoted_in_tool_text():
+    res = {**PLAY_EXPLAINED, "explain": {"guide": {"measured": "+0.02 points a deal, 97% agree"}}}
+    calls = [ToolRecord("get_advice", {}, res)]
+    s = _by_name(score_turn(_turn("Worth about +0.02 a deal; it agrees 97% of the time.", calls)))
+    assert s["grounded_numbers"].passed
+    s = _by_name(score_turn(_turn("Worth about 0.07 a deal.", calls)))
+    assert s["grounded_numbers"].passed is False

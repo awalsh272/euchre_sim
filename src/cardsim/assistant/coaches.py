@@ -39,10 +39,10 @@ __all__ = [
 CONFIG_DIR = Path(__file__).with_name("coach_configs")
 """Path: folder of the versioned coach configs and their ``lock.json``."""
 
-DEFAULT_COACH_VERSION = "1.2.0"
+DEFAULT_COACH_VERSION = "1.3.0"
 """str: the coach version used when none is chosen."""
 
-LATER_FIELDS: dict[str, Any] = {"bid_guard": False, "explain": False}
+LATER_FIELDS: dict[str, Any] = {"bid_guard": False, "explain": False, "explain_play": False}
 """dict: config fields added after 1.0.0, with the value older configs get. A field at
 that value is left out of :meth:`CoachConfig.fingerprint`."""
 
@@ -107,6 +107,9 @@ class CoachConfig:
     explain : bool, default False
         Bid analyses carry plain-words reasons, ``explain`` (added in 1.2.0; see
         :func:`cardsim.assistant.explain.explain_bid`).
+    explain_play : bool, default False
+        Play analyses carry plain-words reasons too (added in 1.3.0; see
+        :func:`cardsim.assistant.explain_play.explain_play`).
     """
 
     version: str
@@ -119,6 +122,7 @@ class CoachConfig:
     tools_fingerprint: str
     bid_guard: bool = False
     explain: bool = False
+    explain_play: bool = False
 
     @classmethod
     def load(cls, version: str | None = None) -> CoachConfig:

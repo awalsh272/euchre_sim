@@ -44,6 +44,8 @@ def test_odds_and_cost_in_words():
     assert cost_in_words(0.01) == "next to nothing"
     assert cost_in_words(0.1) == "about 1 point every 10 hands like this"
     assert cost_in_words(1.6) == "about 2 points a hand"
+    assert cost_in_words(0.675) == "about 2 points every 3 hands like this"
+    assert cost_in_words(0.5) == "about 1 point every 2 hands like this"
 
 
 def test_count_parts_add_up_to_the_agents_count():
