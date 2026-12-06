@@ -169,6 +169,8 @@ Euchre variants (3- and 4-handed) should reuse `games/euchre/rules.py`.
 - Merge only through a PR whose CI `check` job (`.github/workflows/ci.yml`: ruff check,
   ruff format --check, pytest) has passed; a ruleset blocks direct pushes to `develop`
   and `main`. Never bypass it (`gh pr merge --admin` is denied); only the owner may.
+  The same workflow's `docker` job builds the web app's image and checks `/healthz`
+  on each PR (not required by the ruleset, but a red X there means the image is broken).
 - **Deploys** are automatic and release-only: pushing a `vx.y.z` tag on `main` runs
   `.github/workflows/deploy.yml` (on-`main` guard, ruff + pytest, `flyctl deploy
   --remote-only --ha=false`, `/healthz` check). Never push a release tag, run

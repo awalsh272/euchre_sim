@@ -411,17 +411,20 @@ config, deploy guide, study data on the volume. Left:
   study lookups both work. The rendered page is cached in
   `/data/results/.dashboard-cache/`, so it is built once per data change (~10 s) rather
   than on every cold start. Copy steps: [docs/deploy.md](deploy.md), "Study data".
-- **Automatic deploys** (`feature/cd-fly-deploy`): `.github/workflows/deploy.yml`
+- Done: a CI job, `docker` in `.github/workflows/ci.yml`, builds the image on every PR
+  (build only, never pushed; GitHub Actions layer cache) and starts it to check
+  `/healthz`, so a broken `Dockerfile`, entrypoint or dependency fails on the PR rather
+  than at `fly deploy`. Only `check` is required by the ruleset; adding `docker` is the
+  owner's call.
+- **Automatic deploys**: `.github/workflows/deploy.yml`
   deploys on a pushed `v*` tag (or Run workflow on a tag, to redeploy or roll back),
   only for commits on `main`, after ruff + pytest, one deploy at a time, then checks
   `/healthz`; the deploy job runs in the GitHub environment `production`. It has not
-  run yet. Owner's one-time setup ([docs/deploy.md](deploy.md), "Automatic deploys"):
-  `fly tokens create deploy -a cardsim-euchre -x 999999h`, then
-  `gh secret set FLY_API_TOKEN` with it; optionally required reviewers on
-  `production`. Until the secret is set, a tag push fails at the deploy step (the site
-  is untouched). The first real run will be the next release.
-- Optional: a CI job that builds the Docker image (today it is only built by
-  `fly deploy`).
+  run yet; the first real run will be the next release. The `FLY_API_TOKEN` repository
+  secret was set 2026-12-05 (a deploy token for `cardsim-euchre`, named
+  `github-actions`, expiring after one year: recreate it then, see
+  [docs/deploy.md](deploy.md), "Automatic deploys"). Optional: required reviewers on
+  `production`.
 
 ### Later phases
 

@@ -22,8 +22,9 @@ app").
   refuses commits not on `main`, reruns ruff and pytest, runs `flyctl deploy
   --remote-only --ha=false` from a clean checkout and checks `/healthz`. See
   "Automatic deploys" below. Pushes to `develop`, `main` or a feature branch deploy
-  nothing. By hand, `fly deploy` uploads the folder it runs in, uncommitted changes
-  included, so never deploy by hand from a checkout with local edits.
+  nothing; on PRs, CI only builds the image (job `docker`, which starts it and checks
+  `/healthz`) and pushes nothing. By hand, `fly deploy` uploads the folder it runs in,
+  uncommitted changes included, so never deploy by hand from a checkout with local edits.
 - **Secrets live only in Fly** (`fly secrets`): `ANTHROPIC_API_KEY`, optionally
   `COACH_ENABLED`, and for the coach registry and traces `LANGFUSE_PUBLIC_KEY`,
   `LANGFUSE_SECRET_KEY` and `LANGFUSE_BASE_URL` (or the older `LANGFUSE_HOST`; plus `CARDSIM_TRACE_SALT` if the salt
@@ -105,22 +106,19 @@ overlap: a second one waits for the first.
 
 ### One-time setup (the owner)
 
-1. **A deploy token.** From a checkout with `fly.toml`, create a token that can only
-   deploy this app (not the whole account), and copy what it prints:
+Done 2026-12-05 (token `github-actions`, one year); redo steps 1-2 together to rotate
+or replace it.
+
+1. **A deploy token, straight into GitHub.** Create a token that can only deploy this
+   app (not the whole account) and pipe it into the repository secret
+   `FLY_API_TOKEN`, so it never shows on screen:
 
    ```bash
-   fly tokens create deploy -a cardsim-euchre -x 999999h
+   fly tokens create deploy -a cardsim-euchre -x 8760h --name github-actions | gh secret set FLY_API_TOKEN
    ```
 
-   `-x` is how long it lasts (999999h is about 114 years; pick less to rotate it). It
-   shows once; never paste it in a chat or commit it.
-2. **Give it to GitHub** as the repository secret `FLY_API_TOKEN` (it prompts; paste
-   the whole token, starting `FlyV1 `):
-
-   ```bash
-   gh secret set FLY_API_TOKEN --repo awalsh272/euchre_sim
-   ```
-
+   `-x` is how long it lasts (8760h is one year). Never paste it in a chat or commit it.
+2. **Check it:** `gh secret list` shows `FLY_API_TOKEN`.
 3. **Optional: approve each deploy.** The `deploy` job runs in the GitHub environment
    `production` (created on the first run if it does not exist). To make each deploy
    wait for your click: Settings -> Environments -> `production` -> Required reviewers,
