@@ -496,10 +496,13 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-05: 0.5.0 is live at `https://cardsim-euchre.fly.dev`**
-  (machine version 2, image 253 MB; checked after the deploy: `/healthz` 200, the site
-  and a bad invite 403, the API 401 without an invite, `cardsim.__version__` 0.5.0 on
-  the machine, the invite file kept across the restart, coach on). The health check
+- **Deployed 2026-12-06: 0.6.0 is live at `https://cardsim-euchre.fly.dev`**, the first
+  release deployed by the `Deploy` Action (run 47609941992 on the `v0.6.0` tag push:
+  ruff + pytest, `flyctl deploy`, `/healthz`). Checked after it: machine version 3,
+  `/healthz` 200, `cardsim.__version__` 0.6.0 on the machine, the staged `LANGFUSE_*`
+  secrets now deployed, the logs show "coach: version 1.3.0 from Langfuse prompt version
+  4", "coach tracing: both" and both invites kept. 0.5.0 (2026-12-05, machine version
+  2) was deployed by hand. The health check
   fails for about 15 s at start while the solvers warm up; that is expected.
   ([docs/deploy.md](deploy.md); how deploys work is at its top). Releases now deploy
   through the `Deploy` Action on the tag push; run any manual `fly` command from a
@@ -539,8 +542,8 @@ config, deploy guide, study data on the volume. Left:
 - **Automatic deploys**: `.github/workflows/deploy.yml`
   deploys on a pushed `v*` tag (or Run workflow on a tag, to redeploy or roll back),
   only for commits on `main`, after ruff + pytest, one deploy at a time, then checks
-  `/healthz`; the deploy job runs in the GitHub environment `production`. It has not
-  run yet; the first real run will be the next release. The `FLY_API_TOKEN` repository
+  `/healthz`; the deploy job runs in the GitHub environment `production`. It first ran
+  for 0.6.0 on 2026-12-06 and succeeded. The `FLY_API_TOKEN` repository
   secret was set 2026-12-05 (a deploy token for `cardsim-euchre`, named
   `github-actions`, expiring after one year: recreate it then, see
   [docs/deploy.md](deploy.md), "Automatic deploys"). Optional: required reviewers on
