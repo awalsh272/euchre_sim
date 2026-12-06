@@ -34,9 +34,12 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released and deployed **0.7.0** (tag `v0.7.0`): the **Review game** button with its win-chance
-chart and coach 2.0.0's `review_hand`, and the bots' linear suit rule with coach 1.4.0's
-suit reasons (under "In 0.7.0" below), on top of **0.6.1** (tag `v0.6.1`): the FAQ page
+Released **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
+card-play worlds by the opponent's bid, `PIMCAgent(worlds="bid")`, the Dealing… spinner
+and Fly suspend-when-idle (under "In 0.8.0" below), on top of **0.7.0** (tag `v0.7.0`):
+the **Review game** button with its win-chance chart and coach 2.0.0's `review_hand`,
+and the bots' linear suit rule with coach 1.4.0's suit reasons (under "In 0.7.0" below),
+on top of **0.6.1** (tag `v0.6.1`): the FAQ page
 and the suit-rule playouts study (under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
 registry, the bid guard, plain-words explanations for bids and card play (coach
 1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
@@ -202,7 +205,7 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
-On `develop`, not released (since 0.7.0):
+In 0.8.0 (since 0.7.0):
 
 - `feature/pimc-bid-worlds`: `PIMCAgent(worlds="bid")`, PIMC worlds conditioned on the
   opponent's bid (off by default; gain +0.003 ± 0.007 per deal over 4,400 deals, see "Card play" and
@@ -214,6 +217,8 @@ On `develop`, not released (since 0.7.0):
   changes no more often than seed noise changes it, but against a caller the quoted EV
   drops by about 0.21 early in the hand (findings section e). The FAQ's limits, the
   coach's `explain_rules` biases text, README and AGENTS say so.
+- `feature/dealing-indicator`: a Dealing… spinner on the Set up a deal page.
+- `feature/fly-suspend`: `auto_stop_machines = 'suspend'` in `fly.toml`.
 
 In 0.7.0 (since 0.6.1):
 
