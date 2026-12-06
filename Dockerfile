@@ -4,7 +4,8 @@
 #   COACH_ENABLED      optional; "false" turns the coach off
 #   LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL (or LANGFUSE_HOST)
 #                      optional; the coach then follows the Langfuse `production`
-#                      label, and `--trace langfuse|both` sends traces there
+#                      label and traces go there (the CMD runs `--trace both`;
+#                      without the keys only the JSONL files are written)
 #   CARDSIM_TRACE_SALT optional; salt for hashed player ids (else /data/trace_salt)
 # Invites are not a secret: they live in /data/access/invites.txt on the volume, edited
 # on the machine with `cardsim invite NAME` (via `fly ssh console`), and the server
@@ -38,4 +39,4 @@ ENV PATH="/app/.venv/bin:$PATH" \
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["cardsim", "play-web", "--public", "--host", "0.0.0.0", "--port", "8080", \
-     "--results-dir", "/data/results"]
+     "--results-dir", "/data/results", "--trace", "both"]

@@ -13,6 +13,8 @@ primary_region = 'iad'
 [env]
   CARDSIM_STATE_DIR = '/data'
   CARDSIM_URL = 'https://cardsim-euchre.fly.dev'  # base of the links `cardsim invite` prints
+  CARDSIM_TRACE_NAMES = '1'                # traces name the invite ("Dad"), not a hash
+  LANGFUSE_TRACING_ENVIRONMENT = 'production'  # local runs default to 'development'
 
 [[mounts]]
   source = 'cardsim_data'

@@ -18,6 +18,7 @@ from cardsim.assistant.tracing import (
     NullTracer,
     Tracer,
     hash_player,
+    langfuse_environment,
     load_salt,
     make_tracer,
 )
@@ -161,6 +162,49 @@ def test_langfuse_tracer_structure():
     assert f"coach_version:{a.coach.version}" in attrs["tags"] and "recording" in attrs["tags"]
     assert attrs["prompt"] == {"name": "coach", "version": 4}
     assert attrs["metadata"]["fingerprint"] == a.fingerprint()
+
+
+def test_names_option_sends_invite_names():
+    client = FakeLangfuse()
+    fake_propagate.calls.clear()
+    tracer = LangfuseTracer(client, salt="s", propagate=fake_propagate, names=True)
+    a = _assistant(tracer)
+    a.ask("what now?")
+    (attrs,) = fake_propagate.calls
+    assert attrs["user_id"] == "alice" and attrs["session_id"] == "alice-c1"
+
+
+def test_make_tracer_passes_names(tmp_path):
+    t = make_tracer("jsonl", folder=tmp_path, salt="s", names=True)
+    assert t.player_id("Dad") == "Dad"
+    hashed = make_tracer("jsonl", folder=tmp_path, salt="s")
+    assert hashed.player_id("Dad") == hash_player("Dad", "s")
+    combined = CombinedTracer([JsonlTracer(tmp_path)], salt="s", names=True)
+    assert combined.player_id("me") == "me"
+
+
+def test_cli_reads_trace_names(tmp_path, monkeypatch):
+    from cardsim.cli import _tracer
+
+    monkeypatch.delenv("CARDSIM_TRACE_NAMES", raising=False)
+    assert _tracer("jsonl", str(tmp_path), None).names is False
+    monkeypatch.setenv("CARDSIM_TRACE_NAMES", "1")
+    assert _tracer("jsonl", str(tmp_path), None).names is True
+
+
+def test_both_without_langfuse_keys_keeps_jsonl(tmp_path, monkeypatch):
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    assert isinstance(make_tracer("both", folder=tmp_path, salt="s"), JsonlTracer)
+    with pytest.raises(RuntimeError):
+        make_tracer("langfuse", salt="s")
+
+
+def test_langfuse_environment(monkeypatch):
+    monkeypatch.delenv("LANGFUSE_TRACING_ENVIRONMENT", raising=False)
+    assert langfuse_environment() == "development"
+    monkeypatch.setenv("LANGFUSE_TRACING_ENVIRONMENT", "production")
+    assert langfuse_environment() == "production"
 
 
 def test_combined_tracer_shares_the_id(tmp_path):

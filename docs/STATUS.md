@@ -177,6 +177,18 @@ In 0.5.0 (since 0.4.1):
   (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
   `cardsim assistant` takes `/clear` as well as `/reset`.
 
+Since 0.5.0 (on `develop`):
+
+- `feature/trace-names`: `CARDSIM_TRACE_NAMES=1` makes the invite name the trace's
+  player id (and Langfuse `user_id`) instead of a salted hash; the owner wants to see
+  who asked ("me", "Dad"). Langfuse traces carry an environment:
+  `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets both `production`
+  and names on. Eval uploads were already tagged `sdk-experiment` by the SDK. The
+  `Dockerfile` `CMD` now runs `--trace both`, so the hosted app traces every question
+  (JSONL on the volume and Langfuse) from the next release deploy. Without the
+  Langfuse keys `--trace both` now logs a warning and keeps JSONL only (it used to stop
+  the server, which the CI Docker smoke test caught).
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
@@ -297,8 +309,9 @@ from the saved run, no new model calls). The `langfuse` package is the `trace` e
 installed in the Docker image. Details in the plan's "PR 2 as built".
 
 Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
-its calibration, trace-to-case); then turn tracing on in the `Dockerfile` `CMD`
-(`--trace both`) once the panel tells friends questions are logged. For the hosted app
+its calibration, trace-to-case). Hosted tracing is already on (`--trace both` in the
+`Dockerfile` `CMD`, turned on by the owner before the notice since the invites are
+family); the notice is needed before inviting anyone else. For the hosted app
 the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
 `LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
 `LANGFUSE_HOST` for the URL. Grow the cases toward 25.
