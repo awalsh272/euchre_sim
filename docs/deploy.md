@@ -146,7 +146,10 @@ Dashboard page says there are no runs.
 - **Coach traces:** add `--trace both` (or `jsonl`) to the `CMD` to keep one record per
   question in `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and send it to Langfuse.
   Off until the coach panel tells friends that questions are logged (coach eval plan,
-  PR 3). Copy the files with `fly ssh sftp get` (read-only).
+  PR 3). `fly.toml` sets `CARDSIM_TRACE_NAMES=1`, so traces and the Langfuse Users page
+  show the invite name ("Dad") rather than a hashed id, and
+  `LANGFUSE_TRACING_ENVIRONMENT=production`, so hosted traces sit apart from local
+  ones (`development`) and eval uploads (`sdk-experiment`) in Langfuse's environment filter. Copy the files with `fly ssh sftp get` (read-only).
 - **Change limits:** edit the `CMD` in the `Dockerfile`, adding `play-web` options such
   as `--coach-daily-budget`, `--coach-per-friend` or `--max-hint-samples`, then release
   and deploy. Defaults: $0.30 a day for the coach across everyone, 30 questions per

@@ -20,8 +20,14 @@ sinks:
 * :class:`CombinedTracer`: several at once (``--trace both``).
 
 Tracing must never break or slow the coach: every sink call is guarded, an error is
-logged once and that sink is dropped for the rest of the question. Player names never
-reach a sink: :meth:`Tracer.start` replaces them with a salted hash (:func:`hash_player`).
+logged once and that sink is dropped for the rest of the question. By default player
+names never reach a sink: :meth:`Tracer.start` replaces them with a salted hash
+(:func:`hash_player`). With ``names=True`` (``CARDSIM_TRACE_NAMES=1`` on the command
+line) the invite name itself is the player id, so the Langfuse Users page shows who asked.
+
+Langfuse traces carry an environment (:func:`langfuse_environment`): ``production`` on
+the hosted app, ``development`` by default, and the SDK's own ``sdk-experiment`` for eval
+uploads, so live play, local testing and evals can be filtered apart.
 """
 
 from __future__ import annotations
@@ -51,6 +57,7 @@ __all__ = [
     "Tracer",
     "hash_player",
     "langfuse_configured",
+    "langfuse_environment",
     "load_salt",
     "make_tracer",
 ]
@@ -293,19 +300,37 @@ class Tracer:
     ----------
     salt : str, optional
         Salt for player ids (:func:`hash_player`); random per process by default.
+    names : bool, default False
+        Use the invite name itself as the player id instead of its salted hash.
     """
 
     enabled = True
 
-    def __init__(self, salt: str | None = None) -> None:
+    def __init__(self, salt: str | None = None, names: bool = False) -> None:
         self.salt = salt or secrets.token_hex(16)
+        self.names = names
+
+    def player_id(self, name: str) -> str:
+        """Return the id written to traces for a player name (the name, or its hash).
+
+        Parameters
+        ----------
+        name : str
+            The invite name (or ``"local"``).
+
+        Returns
+        -------
+        str
+            The name when :attr:`names` is set, else :func:`hash_player` of it.
+        """
+        return name if self.names else hash_player(name, self.salt)
 
     def start(self, assistant: Assistant, message: str) -> QuestionTrace:
         """Open the trace of one question.
 
         The record starts with ``id``, ``time``, ``coach_version``, ``fingerprint``,
-        ``model``, ``effort``, ``read_only``, ``player`` (hashed), ``session`` (hashed
-        player plus conversation), ``hand``, ``prompt`` (the Langfuse prompt name and
+        ``model``, ``effort``, ``read_only``, ``player`` (:meth:`player_id`), ``session``
+        (player id plus conversation), ``hand``, ``prompt`` (the Langfuse prompt name and
         version, if any), ``table_before`` (the tracked hand as the coach saw it) and
         ``message``, all read from ``assistant`` and its ``trace_context``.
 
@@ -343,7 +368,7 @@ class Tracer:
     def _info(self, assistant: Assistant, message: str) -> dict[str, Any]:
         ctx = assistant.trace_context
         backend = assistant.backend
-        player = hash_player(str(ctx.get("player", "local")), self.salt)
+        player = self.player_id(str(ctx.get("player", "local")))
         tracker = assistant.session.tracker
         return {
             "id": secrets.token_hex(16),
@@ -401,10 +426,13 @@ class JsonlTracer(Tracer):
         Files older than this are deleted (checked once a day).
     salt : str, optional
         Salt for player ids.
+    names : bool, default False
+        Write invite names instead of hashed ids.
     """
 
-    def __init__(self, folder: str | Path, retention_days: int = 90, salt: str | None = None):
-        super().__init__(salt)
+    def __init__(self, folder: str | Path, retention_days: int = 90, salt: str | None = None,
+                 names: bool = False) -> None:  # fmt: skip
+        super().__init__(salt, names)
         self.folder = Path(folder)
         self.retention_days = retention_days
         self._lock = threading.Lock()
@@ -449,6 +477,21 @@ def langfuse_configured() -> bool:
     return bool(os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY"))
 
 
+def langfuse_environment() -> str:
+    """Return the Langfuse environment: ``$LANGFUSE_TRACING_ENVIRONMENT``, else ``development``.
+
+    The hosted app sets ``production`` (``fly.toml``), so local runs never mix with
+    friends' play. Eval uploads go through the SDK's experiment runner, which tags its
+    traces ``sdk-experiment`` whatever this says.
+
+    Returns
+    -------
+    str
+        The environment name.
+    """
+    return os.environ.get("LANGFUSE_TRACING_ENVIRONMENT") or "development"
+
+
 def langfuse_client(**kwargs: Any) -> Any:
     """Build a Langfuse client from the ``LANGFUSE_*`` environment variables.
 
@@ -459,7 +502,8 @@ def langfuse_client(**kwargs: Any) -> Any:
     Parameters
     ----------
     **kwargs
-        Passed to ``langfuse.Langfuse`` (default request timeout 5 s).
+        Passed to ``langfuse.Langfuse`` (default request timeout 5 s, environment
+        :func:`langfuse_environment`).
 
     Returns
     -------
@@ -482,6 +526,7 @@ def langfuse_client(**kwargs: Any) -> Any:
     from langfuse import is_langfuse_span
 
     kwargs.setdefault("timeout", 5)
+    kwargs.setdefault("environment", langfuse_environment())
     # Only our own spans: the Anthropic SDK emits its own GenAI spans, which would
     # count every model call (and its cost) twice next to our generations.
     kwargs.setdefault("should_export_span", is_langfuse_span)
@@ -615,11 +660,14 @@ class LangfuseTracer(Tracer):
         Salt for player ids.
     propagate : callable, optional
         ``langfuse.propagate_attributes`` or a stand-in (tests).
+    names : bool, default False
+        Send invite names as the Langfuse user id instead of hashed ids.
     """
 
     def __init__(self, client: Any = None, salt: str | None = None,
-                 propagate: Callable[..., Any] | None = None) -> None:  # fmt: skip
-        super().__init__(salt)
+                 propagate: Callable[..., Any] | None = None,
+                 names: bool = False) -> None:  # fmt: skip
+        super().__init__(salt, names)
         self.client = client if client is not None else langfuse_client()
         if propagate is None:
             from langfuse import propagate_attributes as propagate
@@ -645,10 +693,13 @@ class CombinedTracer(Tracer):
         The tracers.
     salt : str, optional
         Salt for player ids (overrides theirs).
+    names : bool, default False
+        Invite names instead of hashed ids (overrides theirs).
     """
 
-    def __init__(self, tracers: Sequence[Tracer], salt: str | None = None) -> None:
-        super().__init__(salt)
+    def __init__(self, tracers: Sequence[Tracer], salt: str | None = None,
+                 names: bool = False) -> None:  # fmt: skip
+        super().__init__(salt, names)
         self.tracers = list(tracers)
 
     def _openers(self) -> list[Callable[[dict[str, Any]], _Sink | None]]:
@@ -661,7 +712,11 @@ class CombinedTracer(Tracer):
 
 
 def make_tracer(
-    kind: str = "off", *, folder: str | Path | None = None, salt: str | None = None
+    kind: str = "off",
+    *,
+    folder: str | Path | None = None,
+    salt: str | None = None,
+    names: bool = False,
 ) -> Tracer:
     """Build the tracer for ``--trace``.
 
@@ -673,6 +728,8 @@ def make_tracer(
         Folder of the JSONL files (needed for ``jsonl`` and ``both``).
     salt : str, optional
         Salt for player ids.
+    names : bool, default False
+        Player ids are the invite names, not salted hashes.
 
     Returns
     -------
@@ -694,7 +751,7 @@ def make_tracer(
     if kind in ("jsonl", "both"):
         if folder is None:
             raise ValueError("JSONL tracing needs a folder")
-        tracers.append(JsonlTracer(folder, salt=salt))
+        tracers.append(JsonlTracer(folder, salt=salt, names=names))
     if kind in ("langfuse", "both"):
-        tracers.append(LangfuseTracer(salt=salt))
-    return tracers[0] if len(tracers) == 1 else CombinedTracer(tracers, salt=salt)
+        tracers.append(LangfuseTracer(salt=salt, names=names))
+    return tracers[0] if len(tracers) == 1 else CombinedTracer(tracers, salt=salt, names=names)

@@ -173,6 +173,15 @@ In 0.5.0 (since 0.4.1):
   (`WebGame.clear_chat`, `/api/chat/clear`; no model call, so no quota is charged).
   `cardsim assistant` takes `/clear` as well as `/reset`.
 
+Since 0.5.0 (on `develop`):
+
+- `feature/trace-names`: `CARDSIM_TRACE_NAMES=1` makes the invite name the trace's
+  player id (and Langfuse `user_id`) instead of a salted hash; the owner wants to see
+  who asked ("me", "Dad"). Langfuse traces carry an environment:
+  `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets both `production`
+  and names on. Eval uploads were already tagged `sdk-experiment` by the SDK. Hosted
+  tracing itself is still off (no `--trace` in the `CMD`).
+
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
 numba), PIMC, bid/play analysis and batch studies, query API and CLI, HTML dashboard,
 table tracker and `advise`, LLM coach (`cardsim assistant`), browser game

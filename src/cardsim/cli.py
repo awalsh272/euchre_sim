@@ -400,13 +400,17 @@ def _coach_source(choice: str) -> Any:
 
 
 def _tracer(kind: str, state_dir: str, trace_dir: str | None) -> Tracer:
-    """Build the tracer for ``--trace`` (JSONL files under ``<state-dir>/coach_traces``)."""
+    """Build the tracer for ``--trace`` (JSONL files under ``<state-dir>/coach_traces``).
+
+    ``CARDSIM_TRACE_NAMES=1`` writes invite names as player ids instead of salted hashes.
+    """
     from pathlib import Path
 
     folder = Path(trace_dir) if trace_dir else Path(state_dir) / "coach_traces"
     salt = load_salt(state_dir) if kind != "off" else None
+    names = os.environ.get("CARDSIM_TRACE_NAMES", "").strip().lower() in ("1", "true", "yes")
     try:
-        return make_tracer(kind, folder=folder, salt=salt)
+        return make_tracer(kind, folder=folder, salt=salt, names=names)
     except RuntimeError as exc:
         raise SystemExit(f"--trace {kind}: {exc}") from exc
 
