@@ -43,7 +43,13 @@ class TableSession:
     game : TwoHandedEuchre
         Rules used for a new hand.
     samples : int
-        Worlds per advice call.
+        Worlds per advice call, when the model does not ask for a number.
+    max_samples : int
+        Most worlds one advice call may sample.
+    fixed_samples : bool
+        If true, every advice call samples ``samples`` worlds and a number the model
+        asks for is ignored. The web game sets it so the coach analyzes with the same
+        worlds as the Hint panel and gives the same figures.
     pass_mode : str
         Dealer model for valuing a pass.
     results_dir : str
@@ -60,6 +66,8 @@ class TableSession:
     path: Path | None = None
     game: TwoHandedEuchre = field(default_factory=TwoHandedEuchre)
     samples: int = 200
+    max_samples: int = 2000
+    fixed_samples: bool = False
     pass_mode: str = "heuristic"
     results_dir: str = DEFAULT_RESULTS
     read_only: bool = False
@@ -194,8 +202,8 @@ def undo(session: TableSession) -> dict[str, Any]:
 
 
 def _n_samples(session: TableSession, samples: int | None) -> int:
-    n = int(samples) if samples else session.samples
-    return max(10, min(n, 2000))
+    n = int(samples) if samples and not session.fixed_samples else session.samples
+    return max(10, min(n, session.max_samples))
 
 
 def _analyze(session: TableSession, tracker: TableTracker, n: int) -> dict[str, Any]:

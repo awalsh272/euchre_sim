@@ -6,6 +6,7 @@ import urllib.request
 import pytest
 
 from cardsim.assistant import ScriptedBackend
+from cardsim.assistant.tools import get_advice, review_bid
 from cardsim.games.euchre import TwoHandedEuchre
 from cardsim.games.euchre.config import TwoHandedEuchreConfig
 from cardsim.games.euchre.tracker import parse_card
@@ -71,6 +72,27 @@ def test_hint_and_chat():
     with pytest.raises(RuntimeError, match="cannot start the coach"):
         g.chat("hi")
     assert g.view()["coach_error"] == "no key"
+
+
+def test_coach_gives_the_hints_figures():
+    # The hint and the coach analyze the same decision with the same worlds, so their
+    # figures match exactly; before, they used different seeds and could disagree.
+    script = ScriptedBackend([[("get_advice", {"samples": 40})], "Done.", "Again."])
+    g = WebGame(seed=2, samples=10, backend_factory=lambda: script)
+    g.chat("what now?", samples=30)
+    assert g.session.samples == 30
+    hint = g.hint(30)
+    coach = get_advice(g.session, samples=500)  # the model's own number is ignored
+    assert coach["n_worlds"] == hint["n_worlds"] == 30
+    assert coach["options"] == hint["options"] and coach["best"] == hint["best"]
+    # A look back at the bid sees the same worlds as the hint did at the time.
+    g.act(hint["best"])
+    review = review_bid(g.session)
+    assert review["options"] == hint["options"]
+    # The world cap applies to the coach too.
+    g.session.max_samples = 20
+    g.chat("again?", samples=500)
+    assert g.session.samples == 20
 
 
 def test_clear_chat_forgets_the_conversation():
