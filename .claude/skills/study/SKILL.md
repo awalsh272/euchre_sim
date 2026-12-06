@@ -75,7 +75,8 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
     about 0.06 per deal, 0.15–0.3 on marginal hands (count 9–13). To check a rule in
     own-view play, use `scripts/playout_rules.py` (call/pass) or
     `scripts/suit_rule_playouts.py` (suit choice; no measurable bias found there).
-  - PIMC ignores what bids signal about hidden cards.
+  - PIMC ignores what bids signal about hidden cards (except `PIMCAgent(worlds="bid")`,
+    off by default; see `docs/findings/pimc_bid_worlds.md`).
 
 ## 4. Writing it up
 

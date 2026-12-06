@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from cardsim.analysis.play import recommend_play
+from cardsim.analysis.play_features import TRUMP_WEIGHTS, opponent_bid
 from cardsim.core.cards import iter_bits, popcount
 from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
 from cardsim.games.euchre.two_handed import (
@@ -21,6 +22,7 @@ __all__ = [
     "COUNT_THRESHOLD",
     "COUNT_WEIGHTS",
     "DEFAULT_PLAY_RULES",
+    "PIMC_WORLDS",
     "PLAY_RULES",
     "SOURCE_ORDERS",
     "SUIT_RULES",
@@ -349,6 +351,10 @@ class HeuristicAgent:
         return min(legal, key=key)
 
 
+PIMC_WORLDS = ("uniform", "bid")
+"""tuple of str: World models for :class:`PIMCAgent` (``worlds``)."""
+
+
 @dataclass
 class PIMCAgent:
     """Two-handed euchre player that picks each card by PIMC from its own view.
@@ -373,12 +379,28 @@ class PIMCAgent:
         Double-dummy solver backend.
     bidder : Agent, optional
         Policy for the bidding phase; defaults to ``HeuristicAgent()``.
+    worlds : {"uniform", "bid"}, default "uniform"
+        How worlds are drawn. ``"uniform"``: every consistent world equally likely.
+        ``"bid"``: conditioned on how the opponent bid, each world weighted by
+        ``w ** t`` (``t`` trumps in the opponent's hand, ``w`` from ``trump_weights``
+        by :func:`~cardsim.analysis.play_features.opponent_bid`); see
+        ``docs/findings/pimc_bid_worlds.md``.
+    trump_weights : dict of str to float, optional
+        Weight per bid situation for ``worlds="bid"``; defaults to
+        :data:`~cardsim.analysis.play_features.TRUMP_WEIGHTS`.
     """
 
     n_worlds: int = 50
     max_exhaustive: int = 2000
     backend: str = "numba"
     bidder: object | None = None
+    worlds: str = "uniform"
+    trump_weights: dict[str, float] | None = None
+
+    def __post_init__(self) -> None:
+        """Validate ``worlds``."""
+        if self.worlds not in PIMC_WORLDS:
+            raise ValueError(f"worlds must be one of {PIMC_WORLDS}")
 
     def act(self, game: TwoHandedEuchre, state: TwoHandedState, rng: np.random.Generator) -> int:
         """Choose an action.
@@ -403,9 +425,13 @@ class PIMCAgent:
         legal = game.legal_actions(state)
         if len(legal) == 1:
             return legal[0]
+        weight = None
+        if self.worlds == "bid":
+            weights = self.trump_weights if self.trump_weights is not None else TRUMP_WEIGHTS
+            weight = weights[opponent_bid(state, state.to_act)]
         rec = recommend_play(game, state, n_samples=self.n_worlds,
                              max_exhaustive=self.max_exhaustive, backend=self.backend,
-                             rng=rng)  # fmt: skip
+                             rng=rng, trump_weight=weight)  # fmt: skip
         sign = 1.0 if state.to_act == state.caller else -1.0
 
         def key(a) -> tuple[float, float, int]:
