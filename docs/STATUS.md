@@ -202,6 +202,10 @@ In order of expected payoff. Details are in the sections below.
 4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
    then the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
+6. **Coach versioning, evals and monitoring** (see "Coach evaluation"): PR 1
+   (configs, scorers, cases, runner, baseline) and PR 2 (tracing, Langfuse registry,
+   eval upload) done; PR 3 left. Not
+   ranked against the others by the owner yet.
 
 ### Card play
 
@@ -254,6 +258,54 @@ Left:
   a pruned, compiled expectiminimax (Star1/Star2 on chance nodes), to measure the early
   hand and the bid.
 
+### Coach evaluation
+
+Plan agreed with the owner 2026-12-05: [docs/coach_eval_plan.md](coach_eval_plan.md),
+on `feature/coach-evals`. Langfuse Cloud (Hobby plan, free) for traces, experiments and
+feedback, built on OpenTelemetry; scorers are plain Python with no vendor import; the
+hosted app also keeps a JSONL trace log on the Fly volume. Coach versions are config
+files in git (prompt, model, effort, tools fingerprint), loadable by name and compared
+side by side offline; Langfuse prompt labels act as the registry, so `production` can be
+promoted or rolled back without a redeploy. No online A/B tests.
+
+Done on `feature/coach-evals-pr1` (PR 1, no Langfuse): coach version `1.0.0` in
+`assistant/coach_configs/` (locked; `scripts/new_coach_version.py`), `Assistant(coach=)`,
+scorers (`assistant/scorers.py`), the 12 live conversations as eval cases
+(`evals/coach/cases.toml`), the runner (`assistant/evals.py`, `scripts/coach_eval.py`:
+repeats, several `--coach` at once, `--compare`, `--rescore`), and `pytest -m live` on
+the same cases. **Baseline on Haiku, low effort: 55/60 case runs pass (91.7%), $0.08
+for the whole run.** The failures are real slips: recording the bid it just
+recommended (about 13% of setup turns) and once skipping `review_play` in the web
+coach. Details in the plan's "Baseline" section.
+
+Done on `feature/coach-evals-pr2` (PR 2): `assistant/tracing.py` (`NullTracer`,
+`JsonlTracer` with 90-day daily files, `LangfuseTracer` on the Langfuse SDK 5.3 /
+OpenTelemetry, one shared trace id; `--trace off|jsonl|langfuse|both` on `assistant`
+and `play-web`, off by default), `assistant/registry.py` + `scripts/coach_registry.py`
+(`push`, `status`, `promote` gated on a saved eval comparison, `rollback` via a
+`previous` label), the web app following the `production` label (`--coach auto`,
+bundled config only, logged fallback to the default), and `scripts/coach_eval.py
+--upload` / `--upload-run` (dataset `coach-cases`, one experiment per coach replayed
+from the saved run, no new model calls). The `langfuse` package is the `trace` extra,
+installed in the Docker image. Details in the plan's "PR 2 as built".
+
+Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
+its calibration, trace-to-case); then turn tracing on in the `Dockerfile` `CMD`
+(`--trace both`) once the panel tells friends questions are logged. For the hosted app
+the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
+`LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
+`LANGFUSE_HOST` for the URL. Grow the cases toward 25.
+A tool spec change now needs a new major coach version (a test fails until there is
+one). Open for the owner: Langfuse region, the online judge model, a feedback comment
+box.
+
+Done on `feature/coach-bid-guard`: **coach 1.1.0, the bid guard**, now the default.
+`record_bid` accepts only a bid the player's current message names. On 10 runs of every
+case it lifts cases passed from 95.0% to 99.2% (+4.2 ± 2.2), with no regressions; the
+own-advice slip is gone (the guard blocked it in 6 of 60 setup turns, and the coach then
+asked what was bid). The remaining slip: sometimes answering a look-back without
+`review_play` (1 in 10 runs of a review case). Details in the plan's "Coach versions".
+
 ### Coach
 
 Done on `feature/coach-review-play` (2026-12-05):
@@ -278,8 +330,8 @@ Done on `feature/coach-review-play` (2026-12-05):
   the bid it just recommended, as if the player had made it. Measured on the setup turn
   alone: 1 in 35 runs on `develop`, 4 in 40 on this branch after the prompt and the
   `record_bid`/`record_play` descriptions were told never to record the coach's own
-  advice (not a significant difference). Expect an occasional live failure from it; a
-  confirm step before recording the player's own bid would remove it.
+  advice (not a significant difference). Fixed in coach 1.1.0 by a code guard rather
+  than the prompt (see "Coach evaluation").
 
 Left:
 

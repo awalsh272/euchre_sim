@@ -80,6 +80,12 @@ use, so you can switch between them. The tools are listed in
 panel has the same setting.
 Smaller local models work, but they handle multi-step tool calls less reliably.
 
+The coach is versioned (`--coach VERSION`; see [docs/coach_eval_plan.md](docs/coach_eval_plan.md)).
+`--trace jsonl|langfuse|both` records every question (tools, tokens, cost, the reply)
+to daily JSONL files under `.cardsim-state/coach_traces/` and/or Langfuse
+(`uv sync --extra trace` and the `LANGFUSE_*` variables); `play-web` takes the same
+options and, with the Langfuse keys set, serves the version labelled `production`.
+
 ### The web app: play, practise deals, dashboard
 
 ```bash

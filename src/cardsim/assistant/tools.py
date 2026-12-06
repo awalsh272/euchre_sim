@@ -10,6 +10,7 @@ can read the message and correct itself.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -49,6 +50,10 @@ class TableSession:
         Folder of study results for :func:`lookup_study_stats`.
     read_only : bool
         If true, tools that change the hand are not offered (the web game owns it).
+    player_message : str or None
+        The player's current message, set by the assistant when its coach version has
+        ``bid_guard``: then :func:`record_bid` accepts only a bid this message names.
+        ``None`` (the default) turns the guard off.
     """
 
     tracker: TableTracker | None = None
@@ -58,6 +63,7 @@ class TableSession:
     pass_mode: str = "heuristic"
     results_dir: str = DEFAULT_RESULTS
     read_only: bool = False
+    player_message: str | None = None
 
     @classmethod
     def from_file(cls, path: str | Path, **kwargs: Any) -> TableSession:
@@ -107,8 +113,49 @@ def start_hand(
     return t.summary()
 
 
+_SUIT_LETTERS = {"c": "clubs", "d": "diamonds", "h": "hearts", "s": "spades"}
+_SUIT_SYMBOLS = {"clubs": "\u2663", "diamonds": "\u2666", "hearts": "\u2665", "spades": "\u2660"}
+
+
+def bid_named(bid: str, message: str) -> bool:
+    """Whether a player's message names a bid (a suit or a pass).
+
+    Parameters
+    ----------
+    bid : str
+        ``"pass"``, a suit name or its letter.
+    message : str
+        The player's message.
+
+    Returns
+    -------
+    bool
+        True if the message mentions the suit (singular, plural or symbol) or a pass
+        (pass, passed, passes, passing).
+    """
+    b = bid.strip().lower()
+    b = _SUIT_LETTERS.get(b, b)
+    if b == "pass":
+        return re.search(r"\bpass(ed|es|ing)?\b", message, re.I) is not None
+    if b not in _SUIT_SYMBOLS:
+        return True  # not a bid: let the tracker report the error
+    return (re.search(rf"\b{b[:-1]}s?\b", message, re.I) is not None
+            or _SUIT_SYMBOLS[b] in message)  # fmt: skip
+
+
 def record_bid(session: TableSession, bid: str) -> dict[str, Any]:
-    """Record the bid of whoever is to act."""
+    """Record the bid of whoever is to act.
+
+    With ``session.player_message`` set (the bid guard), only a bid the player's
+    current message names is recorded: the coach recording its own advice as if the
+    player had bid was its most common slip.
+    """
+    if session.player_message is not None and not bid_named(bid, session.player_message):
+        raise ToolError(
+            f"the player's message does not mention {bid!r}, so it was not recorded. "
+            "Record only a bid the player says was made, never your own advice; if they "
+            "did bid, ask them which."
+        )
     t = session.need_tracker()
     t.bid(bid)
     session.save()
