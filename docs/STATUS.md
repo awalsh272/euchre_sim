@@ -20,9 +20,13 @@ that changes it. For commands, the architecture map and conventions see
 - pre-commit runs ruff on each commit (`uv run pre-commit install` once per clone).
 - Releases: `release/x.y.z` from `develop`, bump `pyproject.toml` and
   `cardsim.__version__`, PR into `main`, tag `vx.y.z`, merge `main` back into `develop`.
-- Deploying the web app ([docs/deploy.md](deploy.md)): only releases, from a clean
-  checkout of `main`, with `fly deploy --ha=false` (one machine). Secrets are the
-  owner's (`fly secrets import`; never in chat or the repo). Ask before any `fly`
+- Deploying the web app ([docs/deploy.md](deploy.md)): only releases. Pushing a
+  release tag `vx.y.z` on `main` runs the `Deploy` Action (`.github/workflows/deploy.yml`:
+  guard that the commit is on `main`, ruff + pytest, `flyctl deploy --remote-only
+  --ha=false`, `/healthz` check); Claude never pushes tags without the owner's say-so.
+  By hand only if the Action is broken: `fly deploy --ha=false` from a clean checkout
+  of `main` (one machine). Secrets are the owner's (`fly secrets import`, and the
+  GitHub secret `FLY_API_TOKEN`; never in chat or the repo). Ask before any `fly`
   command that creates, changes or deletes Fly resources; read-only ones
   (`fly status`, `fly machines list`, `fly volumes list`) are fine. Keep the deployment
   notes under "Sharing the web app" current.
@@ -409,9 +413,9 @@ config, deploy guide, study data on the volume. Left:
   and a bad invite 403, the API 401 without an invite, `cardsim.__version__` 0.5.0 on
   the machine, the invite file kept across the restart, coach on). The health check
   fails for about 15 s at start while the solvers warm up; that is expected.
-  ([docs/deploy.md](deploy.md); how deploys work is at its top). Run every `fly`
-  command from a clean checkout of `main` (the `hosting` worktree,
-  `.claude/worktrees/hosting`).
+  ([docs/deploy.md](deploy.md); how deploys work is at its top). Releases now deploy
+  through the `Deploy` Action on the tag push; run any manual `fly` command from a
+  clean checkout of `main` (the `hosting` worktree, `.claude/worktrees/hosting`).
   - Set up: the `euchre-sim` Anthropic workspace ($10 monthly spend limit) and its key,
     set as the only Fly secret, `ANTHROPIC_API_KEY` (the app's coach budget is $0.30 a
     day, about $9.30 a month at most). App `cardsim-euchre` (personal org, `iad`), one
@@ -444,7 +448,15 @@ config, deploy guide, study data on the volume. Left:
   `/healthz`, so a broken `Dockerfile`, entrypoint or dependency fails on the PR rather
   than at `fly deploy`. Only `check` is required by the ruleset; adding `docker` is the
   owner's call.
-- Optional: a GitHub Action that deploys on pushes to `main` (CI stage 2).
+- **Automatic deploys**: `.github/workflows/deploy.yml`
+  deploys on a pushed `v*` tag (or Run workflow on a tag, to redeploy or roll back),
+  only for commits on `main`, after ruff + pytest, one deploy at a time, then checks
+  `/healthz`; the deploy job runs in the GitHub environment `production`. It has not
+  run yet; the first real run will be the next release. The `FLY_API_TOKEN` repository
+  secret was set 2026-12-05 (a deploy token for `cardsim-euchre`, named
+  `github-actions`, expiring after one year: recreate it then, see
+  [docs/deploy.md](deploy.md), "Automatic deploys"). Optional: required reviewers on
+  `production`.
 
 ### Later phases
 
