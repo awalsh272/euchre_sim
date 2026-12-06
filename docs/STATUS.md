@@ -248,10 +248,12 @@ Since 0.6.0 (not released yet):
   analysis (`tools.hand_review`), so their figures match. New eval case
   `web-coach-reviews-the-hand`; 2.0.0 is built on 1.4.0 and passed all 112 runs of the suite (14 cases × 8). A tool
   change is a major version, so 1.x configs no longer run (the eval and registry tests
-  now use 2.0.0). Left for the owner: move the Langfuse `production` label to 2.0.0
-  (`promote` with `--run` the 1.3.0-vs-1.4.0 run and `20261206T053621Z-2.0.0`, see the coach versions list in
-  [coach_eval_plan.md](coach_eval_plan.md)); until then the app falls back to the
-  bundled 2.0.0 with a warning. The review covers one hand; a whole-match review (win
+  now use 2.0.0). 2.0.0 holds the Langfuse `production` label since 2026-12-06
+  (prompt version 6, promoted with `--run` the 1.3.0-vs-1.4.0 run and
+  `20261206T053621Z-2.0.0`: cases passed 102/104 → 112/112, no regressions; 1.3.0 is
+  `previous`). `rollback` cannot go back to 1.x: those configs no longer match the
+  code's tools, so it refuses; going back means reverting the code. The hosted app
+  (0.6.1) keeps its bundled 1.x coach until the next release. The review covers one hand; a whole-match review (win
   chance of the match after each hand) was considered and not built.
 
 Done and merged: game-agnostic core, two-handed euchre, double-dummy solvers (Python +
