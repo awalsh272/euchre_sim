@@ -485,6 +485,13 @@ Left:
 
 ### Web app
 
+- Done on `feature/faq-page` (2026-12-06): an **FAQ** page (`/faq`,
+  `web/static/faq.html`, in the nav; the Hint panel links to it): rules, using each page,
+  terms (EV, P(make), ±, worlds, the point count, stuck and strong dealer, the coach's
+  "1 time in 6" wording), worked puzzles (Pass's P(make) is the dealer's; call beats pass
+  when P(make) > P(dealer euchred) + 1/3), method and limits. Its figures are written by
+  hand: update it when the rules of thumb, the bots or the coach's wording change. Add
+  questions friends actually ask.
 - A stronger suit choice for the bots: the linear suit rule (both bots bid with
   `HeuristicAgent`, which now calls at count ≥ 11 but still picks the `suit_strength`
   suit).

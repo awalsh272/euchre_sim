@@ -96,7 +96,7 @@ uv run cardsim play-web --backend none     # no coach (no key needed)
 uv run cardsim play-web --backend openai --model llama3.1   # coach on a local Ollama model
 ```
 
-One local app with three pages:
+One local app with four pages:
 
 - **Play:** a match to 10 against a bot. The default opponent (`--bot pimc`) picks each card by
   sampling the cards it cannot see and solving each sample, so it never peeks; the
@@ -116,6 +116,9 @@ One local app with three pages:
   the hint and coach; it is not scored. **Same setup again** redeals it with new random
   cards, and **Back to the match** resumes the match hand you left.
 - **Dashboard:** the study dashboard for `results/`.
+- **FAQ:** the rules, how to use the app, what the Hint and coach figures mean (whose
+  P(make) the Pass row shows, why a pass can be worth more than an 88% call), and the
+  method and its limits, in plain words. The Hint panel links to it.
 
 The server runs locally, and any model key stays in the server process.
 
