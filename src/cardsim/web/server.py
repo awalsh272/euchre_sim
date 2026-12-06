@@ -21,6 +21,8 @@ path                  method  body / result
 ``/api/chat``         POST    ``{"message": text, "effort": "low", "samples": n}``
                               (effort and samples optional)
                               -> ``{"reply", "tools"}``
+``/api/chat/clear``   POST    forget the coach conversation (the hand is kept)
+                              -> ``{"state"}``
 ``/join/<token>``     GET     open an invite link: sets the sign-in cookie
 ``/healthz``          GET     ``ok`` (for a host's health check; never gated)
 ====================  ======  ==============================================
@@ -545,6 +547,11 @@ class WebGame:
                 self.last_chat_cost = usage.minus(before).cost(getattr(backend, "model", ""))
         return {"reply": reply, "tools": calls}
 
+    def clear_chat(self) -> None:
+        """Forget the coach conversation; the hand and the coach's view of it are kept."""
+        if self.assistant is not None:
+            self.assistant.reset()
+
 
 def warm_up(game: WebGame) -> None:
     """Play one throwaway hand with a hint, so numba compiles before the first visitor.
@@ -869,7 +876,7 @@ def make_server(
                 self._json({"error": f"bad request: {exc}"}, HTTPStatus.BAD_REQUEST)
                 return
             path = self.path.split("?")[0]
-            if path not in (*COMPUTE_PATHS, "/api/chat"):
+            if path not in (*COMPUTE_PATHS, "/api/chat", "/api/chat/clear"):
                 self._json({"error": "not found"}, HTTPStatus.NOT_FOUND)
                 return
             try:
@@ -884,6 +891,9 @@ def make_server(
                                          int(samples) if samples else None)  # fmt: skip
                         if out is None:
                             return
+                    elif path == "/api/chat/clear":  # no model call: no quota or compute slot
+                        g.clear_chat()
+                        out = {"state": self._view(g)}
                     else:
                         if not hosting.slots.acquire(timeout=hosting.compute_wait):
                             self._json({"error": "the server is busy; try again in a moment"},

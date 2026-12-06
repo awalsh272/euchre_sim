@@ -451,7 +451,7 @@ def _assistant_loop(args: argparse.Namespace, session: TableSession, backend: An
     where = "tracking " + args.table if session.tracker else f"no hand yet ({args.table})"
     print(f"euchre coach {bot.coach.version} ({backend.name}: {getattr(backend, 'model', '')}), "
           f"{where}.")  # fmt: skip
-    print("Type a question or what happened. /table shows the hand, /reset clears the chat, "
+    print("Type a question or what happened. /table shows the hand, /clear clears the chat, "
           "/quit exits.")  # fmt: skip
     while True:
         try:
@@ -463,7 +463,7 @@ def _assistant_loop(args: argparse.Namespace, session: TableSession, backend: An
             continue
         if line in ("/quit", "/exit"):
             return
-        if line == "/reset":
+        if line in ("/clear", "/reset"):
             bot.reset()
             print("(conversation cleared)")
             continue
