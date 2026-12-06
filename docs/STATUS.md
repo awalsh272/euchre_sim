@@ -299,8 +299,9 @@ from the saved run, no new model calls). The `langfuse` package is the `trace` e
 installed in the Docker image. Details in the plan's "PR 2 as built".
 
 Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
-its calibration, trace-to-case); then turn tracing on in the `Dockerfile` `CMD`
-(`--trace both`) once the panel tells friends questions are logged. For the hosted app
+its calibration, trace-to-case). Hosted tracing is already on (`--trace both` in the
+`Dockerfile` `CMD`, turned on by the owner before the notice since the invites are
+family); the notice is needed before inviting anyone else. For the hosted app
 the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
 `LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
 `LANGFUSE_HOST` for the URL. Grow the cases toward 25.

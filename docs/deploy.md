@@ -143,13 +143,15 @@ Dashboard page says there are no runs.
   app picks it up within 5 minutes for new conversations, no redeploy. Only versions
   bundled in the deployed release can run; anything else falls back to the default,
   and `fly logs` says why ("coach: using the bundled ...").
-- **Coach traces:** add `--trace both` (or `jsonl`) to the `CMD` to keep one record per
-  question in `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and send it to Langfuse.
-  Off until the coach panel tells friends that questions are logged (coach eval plan,
-  PR 3). `fly.toml` sets `CARDSIM_TRACE_NAMES=1`, so traces and the Langfuse Users page
-  show the invite name ("Dad") rather than a hashed id, and
-  `LANGFUSE_TRACING_ENVIRONMENT=production`, so hosted traces sit apart from local
-  ones (`development`) and eval uploads (`sdk-experiment`) in Langfuse's environment filter. Copy the files with `fly ssh sftp get` (read-only).
+- **Coach traces:** on. The `CMD` runs `--trace both`: one record per question in
+  `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and a trace in Langfuse. The owner
+  turned this on before the coach panel's logging notice (coach eval plan, PR 3) because
+  the invites are family; add the notice before inviting anyone else. `fly.toml` sets
+  `CARDSIM_TRACE_NAMES=1`, so traces and the Langfuse Users page show the invite name
+  ("Dad") rather than a hashed id, and `LANGFUSE_TRACING_ENVIRONMENT=production`, so
+  hosted traces sit apart from local ones (`development`) and eval uploads
+  (`sdk-experiment`) in Langfuse's environment filter. Copy the files with
+  `fly ssh sftp get` (read-only); `--trace off` in the `CMD` turns it off.
 - **Change limits:** edit the `CMD` in the `Dockerfile`, adding `play-web` options such
   as `--coach-daily-budget`, `--coach-per-friend` or `--max-hint-samples`, then release
   and deploy. Defaults: $0.30 a day for the coach across everyone, 30 questions per

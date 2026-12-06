@@ -242,10 +242,12 @@ behaviour was. Every real slip becomes a case, so the offline set follows the pl
 
 ## Privacy and limits
 
-- **Player ids:** a salted hash of the invite name, never the name or token; no API keys,
-  cookies or IPs in traces.
+- **Player ids:** a salted hash of the invite name by default; with
+  `CARDSIM_TRACE_NAMES=1` (set in `fly.toml`) the invite name itself, so Langfuse shows
+  who asked. Never the token; no API keys, cookies or IPs in traces.
 - **Telling friends:** a line in the coach panel ("Coach questions are logged to improve
-  it") before tracing goes live on the hosted app.
+  it"). The owner turned hosted tracing on before it (2026-12-05), while the invites are
+  family; it is needed before inviting anyone else.
 - **Langfuse Hobby:** 50k units a month, 30 days of data, 2 users (check the current
   limits at sign-up). A question is about 10 units (trace, 1–3 generations, 2–4 tool
   spans, a few scores); the coach budget of $0.30 a day caps questions at roughly 100 a
@@ -314,7 +316,7 @@ fixes below; fingerprint `be45d941fbb3`).
   call; `propagate_attributes` sets the user (hashed player), session (hashed player +
   game id), tags `coach_version:…`, `fingerprint:…`, `model:…`, `effort:…`,
   `read_only`/`recording`, and the prompt link. `--trace` is **off by default** on both
-  commands until PR 3's notice tells friends.
+  commands; the hosted app's `Dockerfile` `CMD` runs `--trace both`.
 - **Registry** (`cardsim.assistant.registry`, `scripts/coach_registry.py`): `push`
   makes each config not yet there a version of the text prompt `coach` (text = the
   system prompt with its `{extra}` slot; JSON config = every other field of the
