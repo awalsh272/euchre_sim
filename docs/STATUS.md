@@ -34,7 +34,7 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released **0.7.0** (tag `v0.7.0`): the **Review game** button with its win-chance
+Released and deployed **0.7.0** (tag `v0.7.0`): the **Review game** button with its win-chance
 chart and coach 2.0.0's `review_hand`, and the bots' linear suit rule with coach 1.4.0's
 suit reasons (under "In 0.7.0" below), on top of **0.6.1** (tag `v0.6.1`): the FAQ page
 and the suit-rule playouts study (under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
@@ -588,7 +588,11 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-06: 0.6.1 is live at `https://cardsim-euchre.fly.dev`** (the FAQ
+- **Deployed 2026-12-06: 0.7.0 is live at `https://cardsim-euchre.fly.dev`** (the
+  Review game button and coach 2.0.0, which holds the Langfuse `production` label), by
+  the `Deploy` Action (run 47615776693 on the `v0.7.0` tag push; all steps passed,
+  including its `/healthz` smoke check). Checked after it from outside: `/healthz` 200.
+- 0.6.1 (2026-12-06, the FAQ
   page), by the `Deploy` Action (run 47612870569 on the `v0.6.1` tag push; all steps
   passed, including its `/healthz` smoke check). Checked after it from outside:
   `/healthz` 200, and `/faq` without an invite gives the invite-only page (403) rather
