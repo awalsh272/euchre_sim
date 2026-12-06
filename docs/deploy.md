@@ -41,9 +41,15 @@ app").
   day (about $9.30 a month at most), runs out first so friends see "the coach is resting
   until tomorrow" instead of errors. If you raise the daily budget, raise the Console
   limit to at least 31 times it.
-- **Cost:** while the machine runs, a few dollars a month at most; it stops when nobody
-  is playing (`auto_stop_machines`) and starts on the next visit. A stopped machine and
-  the volume cost cents a month. An app with no machines and no volume costs nothing.
+- **Cost:** while the machine runs, a few dollars a month at most; it is suspended when
+  nobody is playing (`auto_stop_machines = 'suspend'`) and resumes on the next visit. A
+  suspended machine (its disk and memory snapshot) and the volume cost cents a month. An
+  app with no machines and no volume costs nothing.
+- **Idle and resume:** suspend saves the machine's memory, so the next visit resumes in
+  well under a second with games in progress intact. With `'stop'`, used until 2026-12-06, each
+  visit after a quiet spell was a cold boot of a few seconds plus the solver warm-up,
+  and games in memory were lost. The first start after a deploy is still a cold boot,
+  and Fly falls back to a cold boot if a snapshot cannot be restored.
 
 ## First deployment
 
