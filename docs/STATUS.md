@@ -34,7 +34,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
+Released **0.6.1** (tag `v0.6.1`): the FAQ page and the suit-rule playouts study
+(under "In 0.6.1" below), on top of **0.6.0** (tag `v0.6.0`): coach versions with evals, tracing and a Langfuse
 registry, the bid guard, plain-words explanations for bids and card play (coach
 1.3.0), the Hint panel and coach giving the same figures, Clear in the coach panel, the
 trump badge, a CI Docker build and deploys from release tags (under "In 0.6.0" below),
@@ -106,6 +107,14 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   12; 12 vs 11 +0.016 ± 0.009). Double-dummy play overstates the gain of calling by
   0.064 ± 0.017 per deal, concentrated at counts 9–13. Recommended threshold: 11 or 12
   (not 10).
+- `feature/suit-rule-playouts`: `scripts/suit_rule_playouts.py` played the same 6,000
+  deals out with the linear suit rule's suit wherever it differs from `suit_strength`
+  (1,538 deals; `results/suit_playouts_6k_w100`, about 11 min on 10 cores), written up in
+  [docs/findings/suit_rule_playouts.md](findings/suit_rule_playouts.md). The rule, fitted
+  per role on seeds 6000–9999 only, gains +0.036 ± 0.008 per deal for the non-dealer's
+  call and +0.046 ± 0.009 for the stuck dealer in own-view play, as in the study (+0.038,
+  +0.047): no measurable double-dummy bias for suit choice. In the whole bid (count ≥ 11)
+  the non-dealer's switch is worth +0.006 ± 0.004 per deal, the dealer's +0.023 ± 0.006.
 
 - `feature/hosting`: `play-web --public` for sharing with friends: invite links
   (`cardsim invite NAME`) that set a signed cookie, one game per browser with idle
@@ -177,6 +186,12 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+In 0.6.1 (since 0.6.0):
+
+- `feature/faq-page`: an FAQ page in the web app (see "Web app").
+- `feature/suit-rule-playouts`: the suit-rule playouts study (scripts and findings only;
+  the app is unchanged).
+
 In 0.6.0 (since 0.5.0):
 
 - Coach evaluation and versions (`feature/coach-evals-pr1`, `-pr2`, `coach-bid-guard`):
@@ -213,7 +228,9 @@ table tracker and `advise`, LLM coach (`cardsim assistant`), browser game
 Study runs live in `results/` (gitignored): `pilot_2k_w200` (heuristic dealer),
 `pilot_2k_w200_omni` (omniscient dealer), `pilot_300_w200_nested` (nested dealer),
 `ext_8k_w200` (deals 2000–9999, heuristic dealer; pool as `pilot_2k_w200+ext_8k_w200`),
-`playouts_6k_w100` (own-view playouts of seeds 0–5999; `playouts.csv`, not a bid study).
+`playouts_6k_w100` (own-view playouts of seeds 0–5999; `playouts.csv`, not a bid study),
+`suit_playouts_6k_w100` (the same deals with the linear suit rule where its pick differs;
+needs `playouts_6k_w100`).
 
 ## Remaining work
 
@@ -233,8 +250,8 @@ In order of expected payoff. Details are in the sections below.
    (`feature/coach-play-explain`, see "Coach"): the guide's rule per decision and the
    opponent reading are computed for `get_advice` and `review_play` rather than offered
    as separate tools, so the tool specs did not change.
-4. **Settle the suit-choice decision:** check the linear suit rule under own-view play,
-   then the owner decides (see "Studies").
+4. **Settle the suit-choice decision:** the own-view check is done and recommends
+   switching for both seats; the owner decides (see "Studies").
 5. **Finish the deployment** (see "Sharing the web app"); only commands are left.
 6. **Coach explanations** (see "Coach"): plan agreed 2026-12-05,
    [docs/coach_explanations_plan.md](coach_explanations_plan.md). Bidding (coach 1.2.0)
@@ -285,8 +302,15 @@ Left:
 - **Decision for the owner:** whether the fitted linear suit rule replaces `suit_strength`
   for choosing the suit (the call/pass count is now the default, see above). That also
   changes the stuck dealer's pick and so the pass value in every later study.
-- Check the linear suit rule under own-view play (`playout_rules.py` only varies call/pass,
-  always in the `suit_strength` suit), and the stuck dealer's suit choice likewise.
+  **Recommendation: switch for both seats** ([suit_rule_playouts.md](findings/suit_rule_playouts.md)).
+  In own-view playouts the rule gains +0.046 ± 0.009 per stuck deal for the dealer
+  (+0.023 ± 0.006 per deal, counting the non-dealer's pass rate) and +0.036 ± 0.008 on the
+  non-dealer's suit choice, of which +0.006 ± 0.004 survives in the whole bid at count ≥ 11;
+  both match the study, with no double-dummy bias. If switched: take the count in the
+  linear suit, record the dealer's suit rule in study manifests (the heuristic pass value
+  drops by about 0.025, halving its known 0.05 bias), and keep `suit_strength` available
+  as an option, as `call_rule="strength"` is.
+- ~~Check the linear suit rule under own-view play~~: done (`suit_playouts_6k_w100`).
 - Test a rounded, player-friendly version of the linear suit rule.
 - Measure strategy fusion with ISMCTS or CFR.
 
@@ -485,6 +509,13 @@ Left:
 
 ### Web app
 
+- Done on `feature/faq-page` (2026-12-06): an **FAQ** page (`/faq`,
+  `web/static/faq.html`, in the nav; the Hint panel links to it): rules, using each page,
+  terms (EV, P(make), ±, worlds, the point count, stuck and strong dealer, the coach's
+  "1 time in 6" wording), worked puzzles (Pass's P(make) is the dealer's; call beats pass
+  when P(make) > P(dealer euchred) + 1/3), method and limits. Its figures are written by
+  hand: update it when the rules of thumb, the bots or the coach's wording change. Add
+  questions friends actually ask.
 - A stronger suit choice for the bots: the linear suit rule (both bots bid with
   `HeuristicAgent`, which now calls at count ≥ 11 but still picks the `suit_strength`
   suit).
@@ -496,10 +527,13 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-05: 0.5.0 is live at `https://cardsim-euchre.fly.dev`**
-  (machine version 2, image 253 MB; checked after the deploy: `/healthz` 200, the site
-  and a bad invite 403, the API 401 without an invite, `cardsim.__version__` 0.5.0 on
-  the machine, the invite file kept across the restart, coach on). The health check
+- **Deployed 2026-12-06: 0.6.0 is live at `https://cardsim-euchre.fly.dev`**, the first
+  release deployed by the `Deploy` Action (run 47609941992 on the `v0.6.0` tag push:
+  ruff + pytest, `flyctl deploy`, `/healthz`). Checked after it: machine version 3,
+  `/healthz` 200, `cardsim.__version__` 0.6.0 on the machine, the staged `LANGFUSE_*`
+  secrets now deployed, the logs show "coach: version 1.3.0 from Langfuse prompt version
+  4", "coach tracing: both" and both invites kept. 0.5.0 (2026-12-05, machine version
+  2) was deployed by hand. The health check
   fails for about 15 s at start while the solvers warm up; that is expected.
   ([docs/deploy.md](deploy.md); how deploys work is at its top). Releases now deploy
   through the `Deploy` Action on the tag push; run any manual `fly` command from a
@@ -539,8 +573,8 @@ config, deploy guide, study data on the volume. Left:
 - **Automatic deploys**: `.github/workflows/deploy.yml`
   deploys on a pushed `v*` tag (or Run workflow on a tag, to redeploy or roll back),
   only for commits on `main`, after ruff + pytest, one deploy at a time, then checks
-  `/healthz`; the deploy job runs in the GitHub environment `production`. It has not
-  run yet; the first real run will be the next release. The `FLY_API_TOKEN` repository
+  `/healthz`; the deploy job runs in the GitHub environment `production`. It first ran
+  for 0.6.0 on 2026-12-06 and succeeded. The `FLY_API_TOKEN` repository
   secret was set 2026-12-05 (a deploy token for `cardsim-euchre`, named
   `github-actions`, expiring after one year: recreate it then, see
   [docs/deploy.md](deploy.md), "Automatic deploys"). Optional: required reviewers on
@@ -564,6 +598,7 @@ config, deploy guide, study data on the volume. Left:
   pass mode (2k deals ≈ 40 min, 10k ≈ 3.3 h); nested with 20 inner worlds ≈ 9.7 s per deal.
 - Own-view playouts (`playout_rules.py`, `PIMCAgent` on both seats, two hands per deal):
   ~7 s per deal on one core at 100 worlds per card, ~14 s at 200; ~1 s wall per deal on
-  10 cores at 100 worlds (6k deals ≈ 2.3 h on a shared machine).
+  10 cores at 100 worlds (6k deals ≈ 2.3 h on a shared machine). `suit_rule_playouts.py`:
+  ~3.9 s per playout on one core, ~0.4 s wall per deal on 10 cores.
 - Bid-time worlds: C(12,4) × 8! = 19,958,400, so bids are always sampled; enumeration
   (`max_exhaustive`, default 2000) only happens late in a hand.

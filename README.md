@@ -96,7 +96,7 @@ uv run cardsim play-web --backend none     # no coach (no key needed)
 uv run cardsim play-web --backend openai --model llama3.1   # coach on a local Ollama model
 ```
 
-One local app with three pages:
+One local app with four pages:
 
 - **Play:** a match to 10 against a bot. The default opponent (`--bot pimc`) picks each card by
   sampling the cards it cannot see and solving each sample, so it never peeks; the
@@ -116,6 +116,9 @@ One local app with three pages:
   the hint and coach; it is not scored. **Same setup again** redeals it with new random
   cards, and **Back to the match** resumes the match hand you left.
 - **Dashboard:** the study dashboard for `results/`.
+- **FAQ:** the rules, how to use the app, what the Hint and coach figures mean (whose
+  P(make) the Pass row shows, why a pass can be worth more than an 88% call), and the
+  method and its limits, in plain words. The Hint panel links to it.
 
 The server runs locally, and any model key stays in the server process.
 
@@ -337,7 +340,10 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
 - **Picking the suit.** The built-in `suit_strength` picks the solver's best suit 76% of
   the time. A fitted linear rule picks it 83% of the time and gains +0.04 per deal
   (+0.05 for a stuck dealer). Off-suit aces count heavily for *which* suit to call, but
-  barely for *whether* to call: they help a pass as much as a call.
+  barely for *whether* to call: they help a pass as much as a call. The gain holds in
+  own-view play ([docs/findings/suit_rule_playouts.md](docs/findings/suit_rule_playouts.md)):
+  +0.036 ± 0.008 per deal for the non-dealer's suit and +0.046 ± 0.009 for the stuck
+  dealer's, with no measurable double-dummy bias. The bots still use `suit_strength`.
 - **The old strength threshold was right.** For the original rule (call if
   `suit_strength >= 6.0`), 6.0 is within noise of the best value (6.25; 95% interval
   6.0–6.5). The point count beats it, and `HeuristicAgent` now uses the count (below).
