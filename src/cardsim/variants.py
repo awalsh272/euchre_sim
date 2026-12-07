@@ -38,7 +38,9 @@ class Variant:
     parts : dict of str to str
         Part name -> ``"module:attribute"``. Known parts: ``game_cls``, ``agents`` (bot
         name -> factory), ``tracker``, ``advise``, ``review``, ``web_game``,
-        ``warm_up``.
+        ``warm_up``; for bid studies other than two-handed, ``study_records`` (the
+        per-deal worker), ``study_manifest`` (extra manifest fields) and
+        ``dashboard_data`` (the variant's dashboard summary).
     coach_line : str
         Folder of the variant's coach configs under ``assistant/coach_configs``.
     coach_prompt : str
@@ -154,10 +156,22 @@ register_variant(
             "review": "cardsim.analysis.four_handed.review:review_hand",
             "web_game": "cardsim.web.four_handed:FourHandedWebGame",
             "warm_up": "cardsim.web.four_handed:warm_up",
+            "study_records": "cardsim.analysis.four_handed.study:deal_records",
+            "study_manifest": "cardsim.analysis.four_handed.study:manifest_extras",
+            "dashboard_data": "cardsim.analysis.four_handed.dashboard:dashboard_data",
         },
         coach_line="four_handed",
         coach_prompt="coach-4h",
-        roles=(),
+        roles=(
+            "r1_seat1",
+            "r1_seat2",
+            "r1_seat3",
+            "r1_dealer",
+            "r2_seat1",
+            "r2_seat2",
+            "r2_seat3",
+            "r2_dealer_stuck",
+        ),
     )
 )
 

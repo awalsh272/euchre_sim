@@ -195,6 +195,7 @@ def cmd_study(args: argparse.Namespace) -> None:
         pass_mode=args.pass_mode,
         suit_rule=args.suit_rule,
         nested_samples=args.nested_samples,
+        game=game.name,
     )
     run_dir = run_study(game, spec, args.out, run_id=args.run_id, workers=args.workers,
                         config_path=args.config, progress=not args.json)  # fmt: skip
