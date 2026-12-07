@@ -1211,7 +1211,7 @@ _JS_FOUR = r"""
         `${pm(a.best.vs_heuristic, a.best.vs_heuristic_se)} over the heuristic's ` +
         `${a.heuristic_t} (paired, n ${a.best.n}).` : "") + `</p>`;
     }
-    const rows = a.by_count.filter(c => c.n >= 5);
+    const rows = a.by_count.filter(c => c.n >= 5 && c.count >= 11);
     s += table([
       { label: "count", fmt: c => c.count },
       { label: "right bower", fmt: c => c.right ? "yes" : "no" },
@@ -1220,8 +1220,8 @@ _JS_FOUR = r"""
       { label: "P(alone better)", fmt: c => pct(c.p_alone_better) },
     ], rows, { hl: c => c.count >= a.heuristic_t && c.right }) +
       `<p class="note">Gain = EV(alone) &minus; EV(the same bid with the partner), over ` +
-      `every row of the role (cells under n = 5 hidden). Highlighted: where the heuristic ` +
-      `goes alone.</p></div>`;
+      `every row of the role with count 11 or more (cells under n = 5 hidden). ` +
+      `Highlighted: where the heuristic goes alone.</p></div>`;
     return s;
   }
 
