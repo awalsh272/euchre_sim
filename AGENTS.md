@@ -30,7 +30,7 @@ subpackage (`games/euchre/two_handed/`, `analysis/two_handed/`, `assistant/two_h
 the top of its layer. **Rule of two:** code moves from a variant package to a shared
 module only once a second variant needs it, and shared modules never import from a
 variant package: they look the variant up in `cardsim.variants` (`get_variant(name)`,
-`Variant.load(part)`).
+`Variant.load(part)`, `variant_for_game(name)`).
 
 ## Architecture map
 
@@ -49,7 +49,12 @@ variant package: they look the variant up in `cardsim.variants` (`get_variant(na
 | `src/cardsim/games/euchre/two_handed/dd.py` | Pure-Python double-dummy solver (reference), plus `with_call`, `make_solver(backend)`, `play_metrics`, `evaluate_play`. |
 | `src/cardsim/games/euchre/two_handed/chance.py` | `ChanceSolver`: expectiminimax with both hands known and face-down cards drawn at random when revealed (respects `flip_timing`); expected caller net points per card. Pure Python, exact, practical up to about 7–8 tricks left; `chance_depth` and `chance_samples` give cheaper approximations (measured, not better than double-dummy). |
 | `src/cardsim/games/euchre/two_handed/dd_numba.py` | Compiled double-dummy solver with the same API (the default backend). |
-| `src/cardsim/solvers/minimax.py` | Generic alpha-beta + transposition table over any `Game`; the test reference. |
+| `src/cardsim/games/euchre/four_handed/game.py` | `FourHandedEuchre` and `FourHandedState` (partnership euchre, seats 0/2 vs 1/3, `side`, `next_seat` skips a lone maker's partner, `trick_seats`, `trick_winner`). Phases `BID_R1`, `DISCARD`, `BID_R2`, `PLAY`, `DONE`. Actions: `0..23` play or discard a card, `ORDER_UP` 24, `ORDER_ALONE` 25, `CALL_BASE + s` 26–29, `CALL_ALONE_BASE + s` 30–33, `PASS` 34. The dealer may not discard the upcard. `observation` hides the discard from other seats (`HIDDEN` in the history); `determinize` is exactly uniform (per-suit counts drawn from their exact distribution via `_count`), `count_worlds`, `enumerate_worlds`. |
+| `src/cardsim/games/euchre/four_handed/config.py` | `FourHandedEuchreConfig` (`stick_the_dealer`, `allow_alone`, `tricks_to_make = 3`, `points_make`, `points_march`, `points_alone_march = 4`, `points_euchre`, `target_score`), `score(maker_tricks, alone)`, `maker_value`. |
+| `src/cardsim/games/euchre/four_handed/dd.py`, `dd_numba.py` | Partnership double-dummy solver: `DoubleDummySolver` (pure Python reference) and `NumbaDoubleDummySolver` (same API, ~11× faster), `make_solver(backend)`, `maker_tricks`, `action_values`, `with_call(game, state, trump, maker, alone, discard)`, `play_metrics`, `evaluate_play`. |
+| `src/cardsim/games/euchre/four_handed/agents.py` | `hand_count` / `bid_count` (hand-set point count, `COUNT_WEIGHTS`, with round-1 upcard adjustments per seat), `choose_discard`, `heuristic_play` (partner-aware), `HeuristicAgent(order_threshold=12, call_threshold=11, alone_threshold=17)` (method M0), `PIMCAgent(n_worlds=50)` (M1: heuristic bids, PIMC play), `AGENTS`. |
+| `src/cardsim/analysis/four_handed/play.py` | `recommend_play` for four-handed euchre (PIMC + `four_handed/dd.evaluate_play`; `ev` is the player's side's net points). |
+| `src/cardsim/solvers/minimax.py` | Generic alpha-beta + transposition table over any `Game`; the test reference. Two-player games, or partnership games with `side(seat)` (side 0 maximizes). |
 | `src/cardsim/solvers/pimc.py` | Generic PIMC: `pimc(game, state, player, evaluate_actions, mode=...)` returns `PIMCResult`; `sample_world` / `world_weight` give a non-uniform world distribution (drawn in sample mode, weighted in exhaustive mode). |
 | `src/cardsim/analysis/two_handed/bidding.py` | `evaluate_bid` (calls + pass, `pass_mode`). |
 | `src/cardsim/analysis/play.py` | `recommend_play`. |

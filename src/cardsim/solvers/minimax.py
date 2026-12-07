@@ -1,10 +1,12 @@
-"""Generic alpha-beta minimax for two-player, zero-sum, perfect-information games.
+"""Generic alpha-beta minimax for two-sided, zero-sum, perfect-information games.
 
 This solver works on any :class:`cardsim.core.game.Game` through its public protocol.
 It is slow compared with a game-specific solver, and it is meant as a reference
 implementation for tests and for new games that do not have a fast solver yet.
 
-Seat 0 maximizes and seat 1 minimizes the value given by ``value_fn``.
+Seat 0 maximizes and seat 1 minimizes the value given by ``value_fn``. A game with more
+than two seats must give a ``side(seat)`` method (0 or 1) for its partnerships: side 0
+maximizes and side 1 minimizes.
 """
 
 from __future__ import annotations
@@ -44,7 +46,8 @@ class Minimax:
     Parameters
     ----------
     game : Game
-        A two-player game. Every state passed in must be fully known.
+        A two-player game, or a partnership game with a ``side(seat)`` method. Every
+        state passed in must be fully known.
     value_fn : callable, optional
         ``value_fn(game, state) -> float`` giving seat 0's value of a terminal state.
         Defaults to :func:`net_returns`.
@@ -60,9 +63,11 @@ class Minimax:
         game: Game,
         value_fn: Callable[[Game, Any], float] | None = None,
     ) -> None:
-        if game.num_players != 2:
-            raise ValueError("minimax needs a two-player game")
+        side = getattr(game, "side", None)
+        if game.num_players != 2 and side is None:
+            raise ValueError("minimax needs a two-player game or a game with side()")
         self.game = game
+        self._side = side if side is not None else (lambda seat: seat)
         self.value_fn = value_fn or net_returns
         self._tt: dict[Hashable, tuple[float, int]] = {}
         self.nodes = 0
@@ -114,7 +119,7 @@ class Minimax:
                 return v
         self.nodes += 1
         a0, b0 = alpha, beta
-        maximizing = g.current_player(state) == 0
+        maximizing = self._side(g.current_player(state)) == 0
         best = float("-inf") if maximizing else float("inf")
         for action in g.legal_actions(state):
             v = self._search(g.apply(state, action), alpha, beta)

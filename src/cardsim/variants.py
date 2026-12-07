@@ -13,7 +13,14 @@ import importlib
 from dataclasses import dataclass, field
 from typing import Any
 
-__all__ = ["DEFAULT_VARIANT", "VARIANTS", "Variant", "get_variant", "register_variant"]
+__all__ = [
+    "DEFAULT_VARIANT",
+    "VARIANTS",
+    "Variant",
+    "get_variant",
+    "register_variant",
+    "variant_for_game",
+]
 
 
 @dataclass(frozen=True)
@@ -29,8 +36,9 @@ class Variant:
     game : str
         Name of the game in :mod:`cardsim.core.registry`.
     parts : dict of str to str
-        Part name -> ``"module:attribute"``. Known parts: ``game_cls``, ``tracker``,
-        ``advise``, ``review``, ``web_game``, ``warm_up``.
+        Part name -> ``"module:attribute"``. Known parts: ``game_cls``, ``agents`` (bot
+        name -> factory), ``tracker``, ``advise``, ``review``, ``web_game``,
+        ``warm_up``.
     coach_line : str
         Folder of the variant's coach configs under ``assistant/coach_configs``.
     coach_prompt : str
@@ -120,6 +128,7 @@ register_variant(
         game="two_handed_euchre",
         parts={
             "game_cls": "cardsim.games.euchre.two_handed.game:TwoHandedEuchre",
+            "agents": "cardsim.cli:_AGENTS",
             "tracker": "cardsim.games.euchre.two_handed.tracker:TableTracker",
             "advise": "cardsim.analysis.two_handed.advice:advise",
             "review": "cardsim.analysis.two_handed.review:review_hand",
@@ -132,5 +141,44 @@ register_variant(
     )
 )
 
+register_variant(
+    Variant(
+        name="four_handed",
+        label="Four-handed euchre",
+        game="four_handed_euchre",
+        parts={
+            "game_cls": "cardsim.games.euchre.four_handed.game:FourHandedEuchre",
+            "agents": "cardsim.games.euchre.four_handed.agents:AGENTS",
+        },
+        coach_line="four_handed",
+        coach_prompt="coach-4h",
+        roles=(),
+    )
+)
+
 DEFAULT_VARIANT = "two_handed"
 """str: the variant a new session starts with."""
+
+
+def variant_for_game(game_name: str) -> Variant:
+    """Return the variant whose registry game is ``game_name``.
+
+    Parameters
+    ----------
+    game_name : str
+        Name in :mod:`cardsim.core.registry`, e.g. ``"four_handed_euchre"``.
+
+    Returns
+    -------
+    Variant
+        The variant.
+
+    Raises
+    ------
+    KeyError
+        If no variant plays that game.
+    """
+    for v in VARIANTS.values():
+        if v.game == game_name:
+            return v
+    raise KeyError(f"no variant plays {game_name!r}")

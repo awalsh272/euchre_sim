@@ -50,6 +50,7 @@ from cardsim.games.euchre.two_handed.agents import (
 )
 from cardsim.games.euchre.two_handed.game import PASS, TwoHandedEuchre
 from cardsim.games.euchre.two_handed.tracker import TableTracker
+from cardsim.variants import variant_for_game
 
 __all__ = ["build_parser", "main"]
 
@@ -89,9 +90,13 @@ def cmd_simulate(args: argparse.Namespace) -> None:
     game = _game(args.config)
     names = args.agents.split(",")
     if len(names) == 1:
-        names = names * 2
-    agents = [_AGENTS[n]() for n in names]
+        names = names * game.num_players
+    table = variant_for_game(game.name).load("agents")
+    agents = [RandomAgent() if n == "random" else table[n]() for n in names]
     results = [r.to_dict() for r in run_many(game, agents, n=args.n, seed=args.seed)]
+    if game.num_players == 4:
+        _emit_four_handed(game, names, results, args)
+        return
     called = [r for r in results if r["caller"] >= 0]
     make = [r["caller_tricks"] >= game.config.tricks_to_make for r in called]
     summary = {
@@ -101,6 +106,24 @@ def cmd_simulate(args: argparse.Namespace) -> None:
         "stuck_rate": float(np.mean([r["stuck"] for r in called])) if called else None,
         "make_rate": float(np.mean(make)) if called else None,
         "mean_caller_tricks": float(np.mean([r["caller_tricks"] for r in called]))
+        if called
+        else None,
+    }
+    text = "\n".join(f"{k:>20}: {v}" for k, v in summary.items())
+    _emit({"summary": summary, "hands": results} if args.hands else summary, args.json, text)
+
+
+def _emit_four_handed(game, names: list[str], results: list[dict], args) -> None:
+    called = [r for r in results if r["maker"] >= 0]
+    make = [r["maker_tricks"] >= game.config.tricks_to_make for r in called]
+    summary = {
+        "hands": len(results),
+        "agents": names,
+        "mean_points": [float(np.mean([r[f"points_p{i}"] for r in results])) for i in (0, 1)],
+        "round1_rate": float(np.mean([r["round"] == 1 for r in called])) if called else None,
+        "alone_rate": float(np.mean([r["alone"] for r in called])) if called else None,
+        "make_rate": float(np.mean(make)) if called else None,
+        "mean_maker_tricks": float(np.mean([r["maker_tricks"] for r in called]))
         if called
         else None,
     }
@@ -662,7 +685,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--agents", default="heuristic,heuristic",
                     help="comma-separated agents per seat: heuristic, rules, pimc, "
-                         "random")  # fmt: skip
+                         "random (four-handed: heuristic, pimc, random)")  # fmt: skip
     sp.add_argument("--hands", action="store_true", help="include every hand in --json output")
     sp.set_defaults(func=cmd_simulate)
 
