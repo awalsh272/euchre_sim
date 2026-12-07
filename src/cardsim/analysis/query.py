@@ -38,6 +38,7 @@ from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.two_handed.game import PASS, TwoHandedEuchre, TwoHandedState
 
 __all__ = [
+    "DEFAULT_GAME",
     "apply_filters",
     "best_call_for",
     "call_success_rate",
@@ -46,18 +47,42 @@ __all__ = [
     "load_manifest",
     "load_pooled",
     "load_run",
+    "run_game",
 ]
 
 DEFAULT_RESULTS = "results"
 
 
-def list_runs(results_dir: str | Path = DEFAULT_RESULTS) -> pd.DataFrame:
+DEFAULT_GAME = "two_handed_euchre"
+"""str: The game of a manifest that does not name one (every run before four-handed)."""
+
+
+def run_game(manifest: dict[str, Any]) -> str:
+    """Return the registry game of a run's manifest.
+
+    Parameters
+    ----------
+    manifest : dict
+        A run's manifest.
+
+    Returns
+    -------
+    str
+        Its ``game``, or :data:`DEFAULT_GAME` when it has none.
+    """
+    return manifest.get("game") or DEFAULT_GAME
+
+
+def list_runs(results_dir: str | Path = DEFAULT_RESULTS, game: str | None = None) -> pd.DataFrame:
     """List stored runs, newest first.
 
     Parameters
     ----------
     results_dir : str or Path, default "results"
         Directory holding run folders.
+    game : str, optional
+        Only runs of this registry game (e.g. ``"four_handed_euchre"``); a manifest
+        without ``game`` counts as :data:`DEFAULT_GAME`. By default, every run.
 
     Returns
     -------
@@ -68,6 +93,8 @@ def list_runs(results_dir: str | Path = DEFAULT_RESULTS) -> pd.DataFrame:
     rows = []
     for path in sorted(Path(results_dir).glob("*/manifest.json")):
         m = json.loads(path.read_text())
+        if game is not None and run_game(m) != game:
+            continue
         m["run_id"] = m.get("run_id") or path.parent.name
         rows.append(
             {
@@ -106,7 +133,17 @@ def load_pooled(spec: str, results_dir: str | Path = DEFAULT_RESULTS) -> pd.Data
     -------
     pandas.DataFrame
         The concatenated records.
+
+    Raises
+    ------
+    ValueError
+        If the runs are of different games (variants are never pooled).
     """
+    ids = spec.split("+")
+    if len(ids) > 1:
+        games = {run_game(load_manifest(r, results_dir)) for r in ids}
+        if len(games) > 1:
+            raise ValueError(f"cannot pool runs of different games: {sorted(games)}")
     df = pd.concat([load_run(r, results_dir) for r in spec.split("+")], ignore_index=True)
     return df.drop_duplicates(subset=["seed", "decision_role"]).reset_index(drop=True)
 
@@ -356,7 +393,7 @@ def best_call_for(
     role = hand_spec.get("role", "non_dealer")
     hand_state(hand_spec)  # validate
     key = {k: _canonical(hand_spec[k]) for k in ("hand", "up", "opp_up")}
-    runs = [run_id] if run_id else list(list_runs(results_dir).get("run_id", []))
+    runs = [run_id] if run_id else list(list_runs(results_dir, game=game.name).get("run_id", []))
     for rid in runs:
         man = load_manifest(rid, results_dir)
         if man.get("config") != config_to_dict(game.config):

@@ -293,7 +293,7 @@ def cmd_list_runs(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    df = query.list_runs(args.results_dir)
+    df = query.list_runs(args.results_dir, game=args.game)
     _emit(df.to_dict(orient="records"), args.json, df.to_string() if len(df) else "no runs")
 
 
@@ -305,7 +305,7 @@ def cmd_dashboard(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    path, data = write_dashboard(args.results_dir, args.out)
+    path, data = write_dashboard(args.results_dir, args.out, variant=args.variant)
     info = {
         "out": str(path.resolve()),
         "runs": [r["run_id"] for r in data["runs"]],
@@ -744,12 +744,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("list-runs", help="list stored studies")
     common(sp, config=False)
     sp.add_argument("--results-dir", default="results")
+    sp.add_argument("--game", help="only runs of this game, e.g. four_handed_euchre")
     sp.set_defaults(func=cmd_list_runs)
 
     sp = sub.add_parser("dashboard", help="write an HTML dashboard of stored studies")
     common(sp, config=False)
     sp.add_argument("--results-dir", default="results")
-    sp.add_argument("--out", help="output HTML file (default: <results-dir>/dashboard.html)")
+    sp.add_argument(
+        "--out",
+        help="output HTML file (default: <results-dir>/dashboard.html, "
+        "or dashboard_<variant>.html)",
+    )
+    sp.add_argument(
+        "--variant",
+        default="two_handed",
+        choices=("two_handed", "four_handed"),
+        help="whose studies to show",
+    )
     sp.set_defaults(func=cmd_dashboard)
 
     sp = sub.add_parser("table", help="track a real hand from your seat")
