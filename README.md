@@ -1,7 +1,9 @@
 # cardsim
 
-A general card-game simulator and solver. The first game is **two-handed euchre**. The
-analysis engine answers questions like:
+A general card-game simulator and solver. The first game is **two-handed euchre**;
+**four-handed partnership euchre** is being added (rules, solver and bots so far, see
+[docs/four_handed_plan.md](docs/four_handed_plan.md)). The analysis engine answers
+questions like:
 
 - Should the non-dealer call trump or pass? Which suit?
 - When the dealer is stuck, which suit should they call?
@@ -213,6 +215,33 @@ print(evaluate_bid(game, state, n_samples=400, seed=0).to_dict())
 not see the opponent's hand, the opponent's face-down cards, **or their own face-down
 cards**.
 
+## Four-handed euchre as implemented
+
+Standard partnership euchre (`configs/four_handed_euchre.toml`,
+`games/euchre/four_handed/`). Seats 0–3 clockwise (South, West, North, East); 0 and 2
+are partners against 1 and 3.
+
+| Rule | Implementation | Config key |
+|---|---|---|
+| Deal | 5 cards to each seat; the other 4 form the kitty, its top card turned up. | — |
+| Round 1 | From the dealer's left, each seat passes or *orders up* the upcard's suit (alone or not). The dealer then picks the upcard up and discards another card face down (keeping the upcard is a simplification, so everyone knows the dealer holds it). If the dealer's partner goes alone, the dealer sits out and does not pick up. | — |
+| Round 2 | After four passes the upcard is turned down; each seat names another suit (alone or not) or passes. The dealer may not pass (stick the dealer). | `stick_the_dealer` |
+| Going alone | Only the maker; their partner sits the hand out. No defending alone. | `allow_alone` |
+| Play | The dealer's left leads the first trick (skipping a seat that sits out); the trick winner leads the next. Follow the led effective suit. | — |
+| Scoring | Makers: 1 point for 3–4 tricks, 2 for all 5 (4 alone). Makers with ≤ 2 tricks: defenders score 2. Game to 10. | `tricks_to_make`, `points_make`, `points_march`, `points_alone_march`, `points_euchre`, `target_score` |
+
+**Hidden information.** Each seat sees its own hand, the upcard, every played card and
+every bid; the dealer also knows its discard. PIMC worlds (`FourHandedEuchre.determinize`)
+are exactly uniform over placements of the unseen cards that respect hand sizes, the
+dealer holding a picked-up upcard, and the suits each seat has shown out of.
+
+**Solver and bots.** `four_handed/dd.py` is a partnership double-dummy solver (threshold
+search card by card, bound cache per trick boundary, equivalent-card pruning), checked
+against the generic `Minimax` (which now takes a game's `side()`), with a numba port
+(`dd_numba.py`, ~0.1 ms per solve at the first trick, ~11× the Python reference). Bots:
+`HeuristicAgent` (hand-set point count per seat, partner-aware play) and `PIMCAgent`
+(the same bids, PIMC card play).
+
 ## Methodology
 
 ### Hidden-information model
@@ -399,12 +428,14 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
 ```
 configs/                 TOML rule sets
 src/cardsim/core/        game-agnostic: cards/bitmasks, Game protocol, registry, config, agents, simulate
-src/cardsim/games/euchre rules tables, two-handed game, heuristic/PIMC/rule agents, DD solvers
+src/cardsim/games/euchre rules tables (shared); two_handed/ and four_handed/: game, config,
+                         agents, DD solvers (and the two-handed tracker)
+src/cardsim/variants.py  registry of variants, used by shared code to find a variant's parts
 src/cardsim/solvers/     generic minimax and PIMC
-src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
-src/cardsim/assistant/   LLM coach: tools, chat backends, agent loop
-src/cardsim/web/         browser game: server.py (WebGame + JSON API), hosting.py (invites,
-                         per-browser sessions, limits for --public), static/index.html
+src/cardsim/analysis/    generic: play, study, query, dashboard; two_handed/, four_handed/
+src/cardsim/assistant/   LLM coach: generic loop, backends, versions; two_handed/ tools
+src/cardsim/web/         browser game: server.py (JSON API), two_handed.py (WebGame),
+                         hosting.py (invites, per-browser sessions, limits for --public)
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```
@@ -417,5 +448,5 @@ docs/results_schema.md   study output schema
 - **Opponent modelling**: inference from bids and plays when generating worlds.
 - **Faster bid analysis**: quick-trick bounds, and solving all four trump suits per world
   in one compiled call.
-- **More games**: 3- and 4-handed euchre can reuse
-  [rules.py](src/cardsim/games/euchre/rules.py); other decks via `DeckSpec`.
+- **More games**: four-handed euchre is in progress
+  ([docs/four_handed_plan.md](docs/four_handed_plan.md)); other decks via `DeckSpec`.

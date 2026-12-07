@@ -1,0 +1,13 @@
+# Four-handed partnership euchre: stick the dealer, going alone, play to 10.
+# Makers need 3 of 5 tricks for 1 point, all 5 for 2 (4 alone); euchred makers give 2.
+game = "four_handed_euchre"
+
+[rules]
+stick_the_dealer = true
+allow_alone = true
+tricks_to_make = 3
+points_make = 1
+points_march = 2
+points_alone_march = 4
+points_euchre = 2
+target_score = 10

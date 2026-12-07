@@ -217,6 +217,18 @@ On `develop`, not released (since 0.8.1):
   (`672dc18f8ca8`) and coach locks are unchanged, and a seeded 6-deal study gives a
   byte-identical `records.csv` before and after.
 
+- `feature/four-handed-core` (PR1): four-handed partnership euchre's rules, solver and
+  bots, no app yet. `FourHandedEuchre` (stick the dealer, maker-only loners, the dealer
+  keeps the upcard, play to 10), exactly uniform `determinize` (checked by a chi-square
+  test against `enumerate_worlds`), a partnership double-dummy solver checked against
+  `Minimax` (which now accepts a game's `side()`) with a numba port (0.10 ms per solve
+  at the first trick, 11× Python), `HeuristicAgent` (M0, hand-set point count) and
+  `PIMCAgent` (M1), and `cardsim simulate --config configs/four_handed_euchre.toml`.
+  Pilot (1,000 duplicate deal pairs, seeds 100000+, 50 worlds): PIMC card play gains
+  **+0.049 ± 0.016** points per deal over the heuristic's play with the same bids. The
+  OpenSpiel cross-check in the plan was skipped (not installed). The heuristic's
+  thresholds are unfitted (round-1 order rate 60%, alone 7%, makers make it 88%).
+
 In 0.8.1 (since 0.8.0):
 
 - `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by
