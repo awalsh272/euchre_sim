@@ -34,7 +34,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released and deployed **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
+Released **0.8.1** (tag `v0.8.1`): FAQ wording for the bid-weighted play worlds
+and the Dealing… wait (under "In 0.8.1" below), on top of **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
 card-play worlds by the opponent's bid, `PIMCAgent(worlds="bid")`, the Dealing… spinner
 and Fly suspend-when-idle (under "In 0.8.0" below), on top of **0.7.0** (tag `v0.7.0`):
 the **Review game** button with its win-chance chart and coach 2.0.0's `review_hand`,
@@ -204,6 +205,11 @@ In 0.5.0 (since 0.4.1):
   for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
+
+In 0.8.1 (since 0.8.0):
+
+- `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by
+  the bot's bid, and "Set up a deal" says dealing can take a few seconds.
 
 In 0.8.0 (since 0.7.0):
 
