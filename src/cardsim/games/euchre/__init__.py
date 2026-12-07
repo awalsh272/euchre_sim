@@ -1,8 +1,11 @@
-"""Euchre family of games."""
+"""Euchre family of games.
+
+Shared rules live in :mod:`cardsim.games.euchre.rules`; each variant has its own
+subpackage (:mod:`cardsim.games.euchre.two_handed`).
+"""
 
 from cardsim.core.registry import register_game
-from cardsim.games.euchre.config import TwoHandedEuchreConfig
-from cardsim.games.euchre.two_handed import TwoHandedEuchre
+from cardsim.games.euchre.two_handed import TwoHandedEuchre, TwoHandedEuchreConfig
 
 register_game("two_handed_euchre", TwoHandedEuchreConfig, TwoHandedEuchre)
 

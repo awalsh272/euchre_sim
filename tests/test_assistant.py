@@ -118,7 +118,7 @@ def test_review_play_judges_a_past_card_as_it_stood():
 
 
 def test_bid_advice_adds_a_strong_dealer_view_where_it_helps(monkeypatch):
-    import cardsim.assistant.tools as tools
+    import cardsim.assistant.two_handed.tools as tools
 
     calls = []
     ev = {"heuristic": {"pass": 0.3, "hearts": 0.1}, "omniscient": {"pass": -0.2, "hearts": 0.1}}

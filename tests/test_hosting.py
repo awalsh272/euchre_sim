@@ -6,7 +6,7 @@ import pytest
 
 from cardsim.assistant import ScriptedBackend
 from cardsim.assistant.backends import Usage, trim_history
-from cardsim.games.euchre.two_handed import Phase
+from cardsim.games.euchre.two_handed.game import Phase
 from cardsim.web.hosting import (
     CoachGuard,
     HostConfig,
@@ -15,7 +15,8 @@ from cardsim.web.hosting import (
     SessionStore,
     new_token,
 )
-from cardsim.web.server import WebGame, make_server, warm_up
+from cardsim.web.server import make_server
+from cardsim.web.two_handed import WebGame, warm_up
 
 ALICE, BOB = new_token(), new_token()
 

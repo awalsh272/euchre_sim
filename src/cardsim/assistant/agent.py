@@ -13,8 +13,8 @@ from typing import Any
 
 from cardsim.assistant.backends import Backend
 from cardsim.assistant.coaches import CoachConfig
-from cardsim.assistant.tools import TableSession, run_tool, tool_specs
 from cardsim.assistant.tracing import NullTracer, QuestionTrace, Tracer
+from cardsim.assistant.two_handed.tools import TableSession, run_tool, tool_specs
 
 __all__ = ["SYSTEM_PROMPT", "Assistant"]
 

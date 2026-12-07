@@ -5,16 +5,16 @@ import pandas as pd
 import pytest
 
 from cardsim.analysis import query
-from cardsim.analysis.bidding import evaluate_bid
-from cardsim.analysis.features import OPTION_NAMES, hand_features
 from cardsim.analysis.play import recommend_play
 from cardsim.analysis.study import SCHEMA_VERSION, StudySpec, decision_record, run_study
+from cardsim.analysis.two_handed.bidding import evaluate_bid
+from cardsim.analysis.two_handed.features import OPTION_NAMES, hand_features
 from cardsim.cli import main
 from cardsim.core.simulate import run_many
-from cardsim.games.euchre.agents import HeuristicAgent, PIMCAgent
-from cardsim.games.euchre.config import TwoHandedEuchreConfig
 from cardsim.games.euchre.rules import EUCHRE_SPEC as S
-from cardsim.games.euchre.two_handed import CALL_BASE, PASS, Phase, TwoHandedEuchre
+from cardsim.games.euchre.two_handed.agents import HeuristicAgent, PIMCAgent
+from cardsim.games.euchre.two_handed.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.two_handed.game import CALL_BASE, PASS, Phase, TwoHandedEuchre
 
 SPEC = {"hand": "JH JD AH 9C", "up": "KH TS QD 9S", "opp_up": "AS KC 9H TD"}
 
@@ -71,7 +71,7 @@ def test_omniscient_dealer_makes_passing_worse():
 
 def test_heuristic_dealer_suit_rule():
     # Seed where the stuck dealer's linear and suit_strength picks differ on the true deal.
-    from cardsim.games.euchre.agents import pick_suit
+    from cardsim.games.euchre.two_handed.agents import pick_suit
 
     game = TwoHandedEuchre()
     for seed in range(500):
@@ -331,7 +331,7 @@ def test_pimc_agent_bids_with_bidder_and_takes_forced_card():
 
 # ------------------------------------------------- PIMC worlds conditioned on the bid
 def test_trump_weighted_worlds_move_opponent_trumps():
-    from cardsim.analysis.play_features import weighted_trump_odds
+    from cardsim.analysis.two_handed.play_features import weighted_trump_odds
     from cardsim.core.cards import popcount
     from cardsim.games.euchre.rules import trump_tables
 
@@ -362,8 +362,8 @@ def test_weighted_exhaustive_play_matches_manual_average():
     from functools import partial
 
     from cardsim.core.cards import popcount
-    from cardsim.games.euchre.dd import evaluate_play
     from cardsim.games.euchre.rules import trump_tables
+    from cardsim.games.euchre.two_handed.dd import evaluate_play
 
     game = TwoHandedEuchre()
     st = _to_play(game, deal(seed=9)[1], np.random.default_rng(1), plays=16)
@@ -387,7 +387,7 @@ def test_uniform_worlds_unchanged():
     """The default path is the old one: plain pimc over game.determinize."""
     from functools import partial
 
-    from cardsim.games.euchre.dd import evaluate_play
+    from cardsim.games.euchre.two_handed.dd import evaluate_play
     from cardsim.solvers.pimc import pimc
 
     game = TwoHandedEuchre()

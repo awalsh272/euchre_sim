@@ -61,10 +61,10 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   given, and the system prompt forbids guessing cards.
 - `feature/project-docs`: this status file (replacing the untracked HANDOFF.md), design
   gotchas in AGENTS.md, the `study` project skill, pooled runs in
-  `scripts/analyse_bid_study.py`, and the live coach suite `pytest -m live` (3 scripted
+  `scripts/two_handed/analyse_bid_study.py`, and the live coach suite `pytest -m live` (3 scripted
   conversations against Haiku; it catches the invented-card bug on the old code).
-- `feature/learned-rules`, `feature/player-rules`: `scripts/suit_choice.py` and
-  `scripts/call_rule.py` (shared helpers in `scripts/study_common.py`) fit readable
+- `feature/learned-rules`, `feature/player-rules`: `scripts/two_handed/suit_choice.py` and
+  `scripts/two_handed/call_rule.py` (shared helpers in `scripts/two_handed/study_common.py`) fit readable
   suit-choice and call/pass rules, score them out of fold against the current agent, and
   print player guides (point count, call/pass chart, tree-size curve).
   `docs/prior_work.md` surveys prior work on turning solver output into player rules.
@@ -91,7 +91,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   deals; `pilot_2k_w200+ext_8k_w200` is the default view) and, for runs of 1,000+ deals,
   player guides: the call/pass point count with its gain at each total and out-of-fold
   gain over the current agent, cautious/aggressive thresholds, the trump x bower chart and
-  the suit-choice weights. The fitting code moved to `cardsim.analysis.guides` (the
+  the suit-choice weights. The fitting code moved to `cardsim.analysis.two_handed.guides` (the
   scripts' output is unchanged). The coach has an effort setting: `--effort` on
   `assistant` and `play-web`, and a selector in the coach panel.
 - `feature/review-bid`: the coach tool `review_bid` answers "did I call the right suit?"
@@ -105,7 +105,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   so the web game can use it. `feature/pimc-opponent`: `play-web` plays against
   `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
   with `--bot` or the Opponent menu; the header wraps on narrow screens.
-- `feature/playout-rules` write-up: `scripts/playout_rules.py` played seeds 0–5999 of the
+- `feature/playout-rules` write-up: `scripts/two_handed/playout_rules.py` played seeds 0–5999 of the
   10k study out twice (call / pass) with `PIMCAgent` on both seats, 100 worlds per card
   (`results/playouts_6k_w100`, 8,350 s on 10 cores), written up in
   [docs/findings/playouts_6k_w100.md](findings/playouts_6k_w100.md). Under own-view play
@@ -113,7 +113,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   12; 12 vs 11 +0.016 ± 0.009). Double-dummy play overstates the gain of calling by
   0.064 ± 0.017 per deal, concentrated at counts 9–13. Recommended threshold: 11 or 12
   (not 10).
-- `feature/suit-rule-playouts`: `scripts/suit_rule_playouts.py` played the same 6,000
+- `feature/suit-rule-playouts`: `scripts/two_handed/suit_rule_playouts.py` played the same 6,000
   deals out with the linear suit rule's suit wherever it differs from `suit_strength`
   (1,538 deals; `results/suit_playouts_6k_w100`, about 11 min on 10 cores), written up in
   [docs/findings/suit_rule_playouts.md](findings/suit_rule_playouts.md). The rule, fitted
@@ -149,7 +149,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
 
 In 0.4.0 (since 0.3.1):
 
-- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
+- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/two_handed/chance.py`, pure Python,
   tested against a brute force) is an expectiminimax solver that keeps both hands known
   but draws face-down cards at random when they are revealed. Measured in
   [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
@@ -169,7 +169,7 @@ In 0.4.0 (since 0.3.1):
   study pass values are unaffected. A study's `heuristic_action` follows the agent of its
   day: schema 1.1 records the rule in the manifest (`heuristic_rule`; older manifests are
   read as `suit_strength>=6`), the dashboard shows it, and runs with different rules don't
-  pool. `scripts/playout_rules.py` pins the strength rule it was run against.
+  pool. `scripts/two_handed/playout_rules.py` pins the strength rule it was run against.
 - `feature/ci`: a GitHub Actions `check` job (ruff and pytest) on every PR, pre-commit
   ruff hooks, a PR template, and a ruleset that requires CI on `develop` and `main`, so
   merges go through PRs only.
@@ -206,6 +206,17 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+On `develop`, not released (since 0.8.1):
+
+- `feature/variant-layout` (PR0 of the four-handed plan,
+  [docs/four_handed_plan.md](four_handed_plan.md)): files only, no behaviour change.
+  Two-handed code moved into per-variant subpackages (`games/euchre/two_handed/`,
+  `analysis/two_handed/`, `assistant/two_handed/`, `assistant/coach_configs/two_handed/`,
+  `web/two_handed.py` with `WebGame`, `tests/two_handed/`, `scripts/two_handed/`), and
+  `cardsim/variants.py` registers the two-handed variant. Checked: the tools fingerprint
+  (`672dc18f8ca8`) and coach locks are unchanged, and a seeded 6-deal study gives a
+  byte-identical `records.csv` before and after.
+
 In 0.8.1 (since 0.8.0):
 
 - `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by
@@ -231,7 +242,7 @@ In 0.7.0 (since 0.6.1):
 - `feature/linear-suit-default`: the bots pick the suit by the linear suit rule for
   both seats, results schema 1.2, and coach 1.4.0 explaining the suit by its suit value
   (see the entry under "Studies").
-- `feature/review-game`: the **Review game** button, `analysis/review.py`, the
+- `feature/review-game`: the **Review game** button, `analysis/two_handed/review.py`, the
   `review_hand` tool and coach 2.0.0, `production` in Langfuse since 2026-12-06 (see
   below). With this release the hosted app serves 2.0.0; before it, 0.6.1 kept its
   bundled 1.x coach whatever the label said.
@@ -274,7 +285,7 @@ In 0.6.0 (since 0.5.0):
 The review game (in 0.7.0):
 - `feature/review-game`: a **Review game** button beside **Next hand** (and on a
   finished practice deal). It opens a review panel: every bid and card you chose,
-  graded on what you could see then (`analysis/review.py`: best, close to best = within
+  graded on what you could see then (`analysis/two_handed/review.py`: best, close to best = within
   2 SE, inaccuracy, mistake from 0.15 points given up, blunder from 0.5, forced), a
   chart of your chance of winning the hand after every move (double-dummy over 100
   worlds from your view, so both sides play perfectly from each point; exact at the
@@ -463,7 +474,7 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 (agreed with the owner: numbers stay as one trailing line, bidding first, the
 "what has to go right" scenario contrast waits until bids and play are judged).
 
-- `cardsim.assistant.explain.explain_bid` adds an `explain` block to `get_advice` and
+- `cardsim.assistant.two_handed.explain.explain_bid` adds an `explain` block to `get_advice` and
   `review_bid` for bids when the coach version has `explain = true`: each suit's point
   count part by part, the facts it leaves out (off-suit aces, the left bower, low
   trumps, opponent face-up bowers), what the count would do against what the analysis
@@ -486,7 +497,7 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 Done on `feature/coach-play-explain` (2026-12-05): **coach 1.3.0, explanations for card
 play**, the second half of phase 2 of the plan.
 
-- `cardsim.assistant.explain_play.explain_play` adds an `explain` block to `get_advice`
+- `cardsim.assistant.two_handed.explain_play.explain_play` adds an `explain` block to `get_advice`
   and `review_play` for plays when the coach version has `explain_play = true` (a new
   config flag, so 1.2.0 still sees play results without it): the play guide's rule or
   following habit that applies (`guide_pick`, from `RulePlayAgent.choose`, with the
@@ -712,7 +723,8 @@ config, deploy guide, study data on the volume. Left:
   assume); the trump-count part is `PIMCAgent(worlds="bid")` (see "Card play"). Inference
   from the opponent's plays (beyond showing out) is not done.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
-- More games: 3- and 4-handed euchre (reuse `rules.py`), other decks via `DeckSpec`.
+- More games: four-handed euchre is in progress ([docs/four_handed_plan.md](four_handed_plan.md));
+  3-handed euchre and other decks via `DeckSpec` are not planned.
 
 ## Key numbers
 

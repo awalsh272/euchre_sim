@@ -4,7 +4,7 @@
 copies ``OLD``'s config to ``VERSION`` with the code's current tools fingerprint
 (``--set KEY=VALUE`` changes a field), so the prompt can then be edited in the new
 file. ``--lock VERSION`` records a finished
-config's hash in ``coach_configs/lock.json`` (do it in the PR that releases it); from
+config's hash in ``coach_configs/two_handed/lock.json`` (do it in the PR that releases it); from
 then on the file must not change.
 """
 

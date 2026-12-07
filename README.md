@@ -186,7 +186,7 @@ Every command accepts `--json`. Rules come from a TOML file via `--config`
 From Python:
 
 ```python
-from cardsim.analysis.bidding import evaluate_bid
+from cardsim.analysis.two_handed.bidding import evaluate_bid
 from cardsim.analysis.query import hand_state, best_call_for
 from cardsim.games.euchre import TwoHandedEuchre
 
@@ -260,9 +260,9 @@ under perfect play by both sides.
   exception is a face-up card that still covers a face-down card.
 - **Move ordering.** The follower tries the cheapest winning card first, then the lowest
   loser.
-- **Implementations.** [dd.py](src/cardsim/games/euchre/dd.py) is the pure-Python
+- **Implementations.** [dd.py](src/cardsim/games/euchre/two_handed/dd.py) is the pure-Python
   reference, about 30 ms per full 12-trick solve.
-  [dd_numba.py](src/cardsim/games/euchre/dd_numba.py) is the compiled version used by
+  [dd_numba.py](src/cardsim/games/euchre/two_handed/dd_numba.py) is the compiled version used by
   default, about 2.5 ms. Tests check both against a generic alpha-beta solver
   ([minimax.py](src/cardsim/solvers/minimax.py)) on random endgames.
 
@@ -280,7 +280,7 @@ otherwise.
 
 ### Bid evaluation and `pass_mode`
 
-[`evaluate_bid`](src/cardsim/analysis/bidding.py) values each option in each world:
+[`evaluate_bid`](src/cardsim/analysis/two_handed/bidding.py) values each option in each world:
 
 - **Call suit *s*:** the bidder is the caller with *s* as trump, and the lead follows
   `first_lead`. All metrics are from the bidder's side: `ev` is the bidder's net points

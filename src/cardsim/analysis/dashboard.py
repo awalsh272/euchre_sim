@@ -33,8 +33,9 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from cardsim.analysis import guides, query
-from cardsim.analysis.features import OPTION_NAMES
+from cardsim.analysis import query
+from cardsim.analysis.two_handed import guides
+from cardsim.analysis.two_handed.features import OPTION_NAMES
 
 __all__ = [
     "DEFAULT_THRESHOLDS",
@@ -312,7 +313,7 @@ def run_summary(
     thresholds : Sequence of float, default DEFAULT_THRESHOLDS
         Thresholds for the calibration curve.
     with_guides : bool, default True
-        Add player guides (see :mod:`cardsim.analysis.guides`) when the run has at
+        Add player guides (see :mod:`cardsim.analysis.two_handed.guides`) when the run has at
         least :data:`GUIDE_MIN_DEALS` deals and its pass values are not omniscient.
 
     Returns

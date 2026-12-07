@@ -162,23 +162,23 @@ worlds rank best; ΔP(make) the change in the caller's chance to make it.
 ## Reproduce
 
 ```bash
-uv run --with tabulate python scripts/play_rules.py calibrate --run-id play_calibration_20k_linear
-uv run --with tabulate python scripts/pimc_bid_worlds.py calibrate --n 2000 --start 320000 \
+uv run --with tabulate python scripts/two_handed/play_rules.py calibrate --run-id play_calibration_20k_linear
+uv run --with tabulate python scripts/two_handed/pimc_bid_worlds.py calibrate --n 2000 --start 320000 \
     --run-id bid_worlds_calibration_2k
-uv run python scripts/pimc_bid_worlds.py versus --n 400 --start 400000 --baseline \
+uv run python scripts/two_handed/pimc_bid_worlds.py versus --n 400 --start 400000 --baseline \
     --run-id bid_worlds_pilot_400_w100
-uv run python scripts/pimc_bid_worlds.py versus --n 4000 --start 400400 \
+uv run python scripts/two_handed/pimc_bid_worlds.py versus --n 4000 --start 400400 \
     --run-id bid_worlds_4k_w100
-uv run --with tabulate python scripts/pimc_bid_worlds.py analyse \
+uv run --with tabulate python scripts/two_handed/pimc_bid_worlds.py analyse \
     bid_worlds_pilot_400_w100+bid_worlds_4k_w100
 ```
 
 Section e (about 8 min on 10 cores):
 
 ```bash
-uv run python scripts/advice_bid_worlds.py run --n 200 --start 610000 \
+uv run python scripts/two_handed/advice_bid_worlds.py run --n 200 --start 610000 \
     --run-id advice_bid_worlds_200
-uv run python scripts/advice_bid_worlds.py analyse advice_bid_worlds_200
+uv run python scripts/two_handed/advice_bid_worlds.py analyse advice_bid_worlds_200
 ```
 
 The calibrations take about 10 s each on 10 cores, the pilot about 9 min, the main run

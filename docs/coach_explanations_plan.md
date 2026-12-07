@@ -84,7 +84,7 @@ played as if every card were visible.
 ## Status (2026-12-05)
 
 Phases 1, 2 and 4 are done for bids on `feature/coach-explanations`: coach **1.2.0**
-(`explain = true`, `cardsim.assistant.explain`). Card play keeps the 1.1.0 answer for
+(`explain = true`, `cardsim.assistant.two_handed.explain`). Card play keeps the 1.1.0 answer for
 now.
 
 What the eval runs taught:
@@ -105,7 +105,7 @@ What the eval runs taught:
 ## Status (card play, 2026-12-05)
 
 Phase 2 for card play is done on `feature/coach-play-explain`: coach **1.3.0**
-(`explain_play = true`, `cardsim.assistant.explain_play`). It takes in the planned
+(`explain_play = true`, `cardsim.assistant.two_handed.explain_play`). It takes in the planned
 `play_guide` and `read_opponent` tools as parts of the play `explain` block rather than
 as new tools, so the tool specs (and 1.2.0) are unchanged.
 
