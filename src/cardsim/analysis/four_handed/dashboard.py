@@ -21,11 +21,18 @@ Sections, per run and decision role (:data:`~cardsim.analysis.four_handed.study.
   (``worlds`` in the manifest: ``uniform`` today; inference-weighted runs will be
   listed beside it).
 
+The Methods section (PR5 of the four-handed plan) reads two other run kinds
+(:data:`METHOD_KINDS`): duplicate tournaments of the methods M0-M3
+(:func:`tournament_summary`: points per deal against the heuristic and the
+unfamiliar-partner cross-play matrix) and CFR bidding runs (:func:`cfr_summary`:
+training and exploitability-probe curves, call rates against the point count).
+
 Means carry their standard error across decisions, rates the binomial one.
 """
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from pathlib import Path
@@ -43,10 +50,12 @@ from cardsim.games.euchre.rules import SUIT_NAMES
 __all__ = [
     "GAME",
     "alone_summary",
+    "cfr_summary",
     "count_curve",
     "dashboard_data",
     "role_summary",
     "run_summary",
+    "tournament_summary",
 ]
 
 GAME = "four_handed_euchre"
@@ -313,6 +322,90 @@ def _comparison(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return rows
 
 
+METHOD_KINDS = ("tournament", "cfr_bidding")
+"""tuple of str: Run kinds shown in the Methods section."""
+
+_TOURNAMENT_KEYS = ("run_id", "created_at", "n_pairs", "seed", "n_worlds", "strategy",
+                    "reference", "methods", "control", "workers", "elapsed_seconds",
+                    "git_sha", "git_dirty", "cardsim_version", "notes")  # fmt: skip
+_CFR_KEYS = ("run_id", "created_at", "n_deals", "seed", "abstraction", "weighting",
+             "probe_deals", "infosets", "workers", "elapsed_seconds", "git_sha",
+             "git_dirty", "cardsim_version", "notes")  # fmt: skip
+
+
+def tournament_summary(
+    run_id: str, results_dir: str | Path = query.DEFAULT_RESULTS
+) -> dict[str, Any]:
+    """Summarize a method tournament (``kind = "tournament"``) for the Methods section.
+
+    Parameters
+    ----------
+    run_id : str
+        Run folder name.
+    results_dir : str or Path, default "results"
+        Directory holding run folders.
+
+    Returns
+    -------
+    dict
+        ``run_id``, ``manifest`` (main fields), ``matches`` (``summary.json``: points
+        per deal with paired SE per match) and ``crossplay``: the ``methods`` in the
+        matrix, its ``reference`` and ``cells`` (partners ``x`` and ``y``, team
+        ``(x, y)``'s points per deal against the reference, and ``partner_effect``:
+        the cell minus the mean of ``x`` and ``y`` each partnered with itself).
+    """
+    run_dir = Path(results_dir) / run_id
+    man = json.loads((run_dir / "manifest.json").read_text())
+    matches = json.loads((run_dir / "summary.json").read_text())
+    cross = [m for m in matches if m["group"] == "crossplay"]
+    diag = {m["a_first"]: m["ppd"]["mean"] for m in cross if m["a_first"] == m["a_second"]}
+    cells = []
+    for m in cross:
+        x, y = m["a_first"], m["a_second"]
+        effect = None
+        if x != y and x in diag and y in diag:
+            effect = m["ppd"]["mean"] - (diag[x] + diag[y]) / 2
+        cells.append({"x": x, "y": y, "mean": m["ppd"]["mean"], "se": m["ppd"]["se"],
+                      "partner_effect": effect, "match_win": m.get("match_win")})  # fmt: skip
+    order = [x for x in (man.get("methods") or []) if x in diag] or sorted(diag)
+    return {
+        "run_id": run_id,
+        "manifest": {k: man.get(k) for k in _TOURNAMENT_KEYS},
+        "matches": matches,
+        "crossplay": {"methods": order, "reference": man.get("reference"), "cells": cells},
+    }
+
+
+def cfr_summary(run_id: str, results_dir: str | Path = query.DEFAULT_RESULTS) -> dict[str, Any]:
+    """Summarize a CFR bidding run (``kind = "cfr_bidding"``) for the Methods section.
+
+    Parameters
+    ----------
+    run_id : str
+        Run folder name.
+    results_dir : str or Path, default "results"
+        Directory holding run folders.
+
+    Returns
+    -------
+    dict
+        ``run_id``, ``manifest``, ``curve`` (training checkpoints: deals, infosets,
+        probe gains) and ``calls`` (per role: the CFR policy's call and alone rates,
+        the heuristic's call rate, and call rate per point count; see
+        :func:`cardsim.games.euchre.four_handed.cfr_bidding.call_curves`).
+    """
+    run_dir = Path(results_dir) / run_id
+    man = json.loads((run_dir / "manifest.json").read_text())
+    curve = pd.read_csv(run_dir / "curve.csv")
+    calls = json.loads((run_dir / "calls.json").read_text())
+    return {
+        "run_id": run_id,
+        "manifest": {k: man.get(k) for k in _CFR_KEYS},
+        "curve": [{k: _f(v) for k, v in r.items()} for r in curve.to_dict("records")],
+        "calls": calls,
+    }
+
+
 def dashboard_data(results_dir: str | Path = query.DEFAULT_RESULTS) -> dict[str, Any]:
     """Summarize every four-handed bidding study under ``results_dir``.
 
@@ -331,8 +424,18 @@ def dashboard_data(results_dir: str | Path = query.DEFAULT_RESULTS) -> dict[str,
     """
     listing = query.list_runs(results_dir, game=GAME)
     runs, skipped = [], []
+    methods: dict[str, list[dict[str, Any]]] = {"tournaments": [], "cfr": []}
     for _, row in listing.iterrows():
         rid = row["run_id"]
+        if row.get("kind") in METHOD_KINDS:
+            try:
+                if row["kind"] == "tournament":
+                    methods["tournaments"].append(tournament_summary(rid, results_dir))
+                else:
+                    methods["cfr"].append(cfr_summary(rid, results_dir))
+            except (OSError, KeyError, ValueError) as exc:
+                skipped.append({"run_id": rid, "reason": f"{type(exc).__name__}: {exc}"})
+            continue
         if row.get("kind") != "bid_study":
             skipped.append({"run_id": rid, "reason": f"kind is {row.get('kind')!r}"})
             continue
@@ -340,6 +443,8 @@ def dashboard_data(results_dir: str | Path = query.DEFAULT_RESULTS) -> dict[str,
             runs.append(run_summary(rid, results_dir))
         except (OSError, KeyError, ValueError, pd.errors.ParserError) as exc:
             skipped.append({"run_id": rid, "reason": f"{type(exc).__name__}: {exc}"})
+    # tournaments with a cross-play matrix first (newest first within each group)
+    methods["tournaments"].sort(key=lambda t: not t["crossplay"]["cells"])
     loaded = {r["run_id"] for r in runs}
     pools = [run_summary(spec, results_dir)
              for spec in (pooled_groups(listing, results_dir) if len(listing) else [])
@@ -358,5 +463,6 @@ def dashboard_data(results_dir: str | Path = query.DEFAULT_RESULTS) -> dict[str,
         },
         "runs": runs,
         "comparison": _comparison(runs),
+        "methods": methods,
         "skipped": skipped,
     }
