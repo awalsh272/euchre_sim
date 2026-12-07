@@ -1,13 +1,18 @@
 """Batch bidding studies over many random deals.
 
-A study deals ``n_deals`` hands (deal ``i`` uses seed ``seed + i``) and evaluates two
-decisions per deal with :func:`cardsim.analysis.two_handed.bidding.evaluate_bid`:
+A study deals ``n_deals`` hands (deal ``i`` uses seed ``seed + i``) and evaluates the
+bid decisions of each deal. :attr:`StudySpec.game` picks the variant. For two-handed
+euchre (the default) there are two decisions per deal, evaluated with
+:func:`cardsim.analysis.two_handed.bidding.evaluate_bid`:
 
 * ``non_dealer``: the non-dealer's call-or-pass decision;
 * ``dealer_stuck``: the dealer's forced call after the non-dealer passes.
 
 Both are evaluated on every deal, whatever the non-dealer would really have done, so
-each role gets an unbiased sample of hands.
+each role gets an unbiased sample of hands. Other variants supply their own records
+through their :class:`~cardsim.variants.Variant` parts ``study_records`` (a worker
+taking ``(config, spec, deal index)``) and ``study_manifest`` (extra manifest fields);
+four-handed euchre has eight roles, see :mod:`cardsim.analysis.four_handed.study`.
 
 Output goes to ``<out_dir>/<run_id>/``:
 
@@ -42,10 +47,11 @@ from cardsim.core.config import config_to_dict
 from cardsim.games.euchre.two_handed.agents import HeuristicAgent
 from cardsim.games.euchre.two_handed.config import TwoHandedEuchreConfig
 from cardsim.games.euchre.two_handed.game import CALL_BASE, PASS, TwoHandedEuchre, TwoHandedState
+from cardsim.variants import variant_for_game
 
 __all__ = ["SCHEMA_VERSION", "StudySpec", "decision_record", "run_study"]
 
-SCHEMA_VERSION = "1.2"
+SCHEMA_VERSION = "1.3"
 """str: Version of the manifest and records layout. Bump on incompatible changes."""
 
 _METRICS = (("ev", "ev"), ("make", "p_make"), ("march", "p_march"), ("euchred", "p_euchred"))
@@ -77,6 +83,10 @@ class StudySpec:
         Inner worlds for ``pass_mode="nested"``.
     backend : str, default "numba"
         Double-dummy solver backend.
+    game : str, default "two_handed_euchre"
+        Registry name of the game; must match the game passed to :func:`run_study`.
+        Four-handed studies (``"four_handed_euchre"``) use only ``n_deals``, ``seed``,
+        ``n_samples``, ``pass_mode`` (``"heuristic"``) and ``backend``.
     """
 
     n_deals: int
@@ -88,6 +98,10 @@ class StudySpec:
     suit_rule: str = "linear"
     nested_samples: int = 30
     backend: str = "numba"
+    game: str = "two_handed_euchre"
+
+
+TWO_HANDED_GAME = "two_handed_euchre"
 
 
 def decision_record(
@@ -201,16 +215,32 @@ def _iter_records(
     config: dict[str, Any], spec: StudySpec, workers: int
 ) -> Iterator[list[dict[str, Any]]]:
     jobs = [(config, spec, i) for i in range(spec.n_deals)]
+    worker = (_deal_records if spec.game == TWO_HANDED_GAME
+              else variant_for_game(spec.game).load("study_records"))  # fmt: skip
     if workers <= 1:
-        yield from map(_deal_records, jobs)
+        yield from map(worker, jobs)
         return
     chunk = max(1, len(jobs) // (workers * 8))
     with ProcessPoolExecutor(max_workers=workers) as pool:
-        yield from pool.map(_deal_records, jobs, chunksize=chunk)
+        yield from pool.map(worker, jobs, chunksize=chunk)
+
+
+def _manifest_extras(spec: StudySpec) -> dict[str, Any]:
+    if spec.game != TWO_HANDED_GAME:
+        return variant_for_game(spec.game).load("study_manifest")(spec)
+    return {
+        "heuristic_rule": HeuristicAgent(suit_rule=spec.suit_rule).rule_name,
+        "notes": [
+            PASS_MODE_NOTES[spec.pass_mode].format(
+                rule="linear suit rule" if spec.suit_rule == "linear" else "suit_strength"
+            ),
+            *GENERAL_NOTES,
+        ],
+    }
 
 
 def run_study(
-    game: TwoHandedEuchre,
+    game: Any,
     spec: StudySpec,
     out_dir: str | Path = "results",
     *,
@@ -223,8 +253,9 @@ def run_study(
 
     Parameters
     ----------
-    game : TwoHandedEuchre
-        Game (its config is recorded in the manifest).
+    game : TwoHandedEuchre or FourHandedEuchre
+        Game (its config is recorded in the manifest); its ``name`` must equal
+        ``spec.game``.
     spec : StudySpec
         Study parameters.
     out_dir : str or Path, default "results"
@@ -247,7 +278,12 @@ def run_study(
     ------
     FileExistsError
         If the run directory already exists.
+    ValueError
+        If ``game`` is not the game named by ``spec.game``.
     """
+    if game.name != spec.game:
+        raise ValueError(f"game {game.name!r} does not match StudySpec.game {spec.game!r}")
+    extras = _manifest_extras(spec)
     run_id = run_id or _default_run_id(spec)
     run_dir = Path(out_dir) / run_id
     run_dir.mkdir(parents=True, exist_ok=False)
@@ -284,13 +320,7 @@ def run_study(
         "numpy_version": np.__version__,
         "pandas_version": pd.__version__,
         "numba_version": numba.__version__,
-        "heuristic_rule": HeuristicAgent(suit_rule=spec.suit_rule).rule_name,
-        "notes": [
-            PASS_MODE_NOTES[spec.pass_mode].format(
-                rule="linear suit rule" if spec.suit_rule == "linear" else "suit_strength"
-            ),
-            *GENERAL_NOTES,
-        ],
+        **extras,
         "columns": list(df.columns),
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
