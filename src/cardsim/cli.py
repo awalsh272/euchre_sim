@@ -519,8 +519,10 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
+    from cardsim.variants import get_variant
     from cardsim.web.server import serve
-    from cardsim.web.two_handed import WebGame, warm_up
+    from cardsim.web.two_handed import WebGame
+    from cardsim.web.variants import VariantGames
 
     public = args.public
     factory = None
@@ -552,13 +554,26 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         print(f"coach tracing: {args.trace}", flush=True)
 
     rules = _game(args.config)
+    four = get_variant("four_handed").load("web_game")
 
-    def new_game() -> WebGame:
+    def two_handed() -> WebGame:
         return WebGame(rules, human=args.seat, seed=args.seed, samples=args.samples,
                        backend_factory=factory, results_dir=args.results_dir,
                        coach_effort=args.effort, bot=args.bot,
                        coach_max_steps=6 if public else 8, lock_effort=public,
                        coach_source=source, tracer=tracer)  # fmt: skip
+
+    def four_handed() -> Any:
+        return four(seed=args.seed, samples=args.samples, bot=args.bot,
+                    results_dir=args.results_dir)  # fmt: skip
+
+    def new_game() -> VariantGames:
+        return VariantGames({"two_handed": two_handed, "four_handed": four_handed},
+                            default=args.variant)  # fmt: skip
+
+    def warm_up_all() -> None:
+        get_variant("two_handed").load("warm_up")(WebGame(rules, seed=0, bot=args.bot))
+        get_variant("four_handed").load("warm_up")(four(seed=0, bot=args.bot))
 
     if not args.public:
         try:
@@ -598,7 +613,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
                        state_path=str(state_dir / "coach_usage.json"))  # fmt: skip
     hosting = HostConfig(invites=invites, max_hint_samples=args.max_hint_samples, coach=guard)
     print("warming up the solvers...", flush=True)
-    warm_up(WebGame(rules, seed=0, bot=args.bot))
+    warm_up_all()
     print(f"{len(invites.tokens)} invite(s): {', '.join(invites.tokens) or 'none yet'}", flush=True)
     if isinstance(invites, InviteFile):
         print(f"invites are read from {invites.path} as it changes "
@@ -803,10 +818,14 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--config", help="TOML rules file (default: standard rules)")
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
-    sp.add_argument("--seat", type=int, choices=(0, 1), default=0, help="your seat")
+    sp.add_argument("--seat", type=int, choices=(0, 1), default=0,
+                    help="your seat (two-handed; four-handed you sit South)")  # fmt: skip
+    sp.add_argument("--variant", choices=("two_handed", "four_handed"), default="two_handed",
+                    help="the variant the page opens with (the menu switches)")  # fmt: skip
     sp.add_argument("--bot", choices=("pimc", "rules", "heuristic"), default="pimc",
                     help="opponent: pimc (strongest), rules (the play guide's rules, "
-                         "instant) or heuristic (simplest)")  # fmt: skip
+                         "instant; two-handed only, four-handed uses pimc) or heuristic "
+                         "(simplest)")  # fmt: skip
     sp.add_argument("--seed", type=int, help="deal seed (default random)")
     sp.add_argument("--samples", type=int, default=200, help="default worlds per hint")
     sp.add_argument("--backend", choices=(*BACKENDS, "none"), default="anthropic",

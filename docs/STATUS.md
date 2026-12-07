@@ -229,6 +229,22 @@ On `develop`, not released (since 0.8.1):
   OpenSpiel cross-check in the plan was skipped (not installed). The heuristic's
   thresholds are unfitted (round-1 order rate 60%, alone 7%, makers make it 88%).
 
+- `feature/four-handed-app` (PR2): **four-handed euchre in the web app.** The header
+  title is now a menu (Two-handed / Four-handed euchre); each keeps its own match in the
+  session (`VariantGames`, `/api/variant`, `play-web --variant`). The four-seat board:
+  partner North, bots West and East with dealer and maker chips, the upcard (turned up or
+  down), the trick by seat, bid buttons (Order up / Pick it up, alone, suits, Pass) and a
+  click-to-discard step. `FourHandedTracker`, `advise` (bid, discard, play) and
+  `review_hand` for four-handed give the Hint panel and **Review game** (your side's EV
+  and win chance); undo and practice deals (your 5 cards, the upcard, optional other
+  hands) work as in two-handed. No four-handed coach yet (PR3): the chat box says so.
+  `position_seed` moved to `analysis/seeds.py` (two-handed seeds unchanged). The FAQ has
+  a four-handed section; page and gate titles say "Euchre". Timing: a round-1 bid hint
+  at 200 worlds ~0.1 s warm (0.7 s cold), a review ~0.4 s. Known limits: worlds are
+  uniform (no inference from passes), a pass is valued with heuristic bidding after it,
+  and when your partner goes alone the whole hand plays out at once (the board then shows
+  only the last trick; the log has every card).
+
 In 0.8.1 (since 0.8.0):
 
 - `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by

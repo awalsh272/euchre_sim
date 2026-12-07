@@ -149,6 +149,11 @@ register_variant(
         parts={
             "game_cls": "cardsim.games.euchre.four_handed.game:FourHandedEuchre",
             "agents": "cardsim.games.euchre.four_handed.agents:AGENTS",
+            "tracker": "cardsim.games.euchre.four_handed.tracker:FourHandedTracker",
+            "advise": "cardsim.analysis.four_handed.advice:advise",
+            "review": "cardsim.analysis.four_handed.review:review_hand",
+            "web_game": "cardsim.web.four_handed:FourHandedWebGame",
+            "warm_up": "cardsim.web.four_handed:warm_up",
         },
         coach_line="four_handed",
         coach_prompt="coach-4h",

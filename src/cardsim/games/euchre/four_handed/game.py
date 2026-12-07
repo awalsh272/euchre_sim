@@ -804,7 +804,13 @@ class FourHandedEuchre:
         return _count(tuple(len(g) for g in lay.groups), lay.allowed, lay.needs)
 
     def determinize(
-        self, state: FourHandedState, player: int, rng: np.random.Generator
+        self,
+        state: FourHandedState,
+        player: int,
+        rng: np.random.Generator,
+        *,
+        holds: tuple[int, int] | None = None,
+        no_suits: tuple[int, int] | None = None,
     ) -> FourHandedState:
         """Sample uniformly a full state consistent with ``player``'s observation.
 
@@ -823,17 +829,35 @@ class FourHandedEuchre:
             Observing seat.
         rng : numpy.random.Generator
             Random source.
+        holds : tuple of int, optional
+            ``(seat, card)``: also require another seat to hold an unseen card (a
+            tracker uses this when that seat plays it).
+        no_suits : tuple of int, optional
+            ``(seat, mask)``: also require a seat to hold no card of the effective suits
+            in the 4-bit ``mask`` (it is about to show out of them).
 
         Returns
         -------
         FourHandedState
             A consistent full state. For an observer other than the dealer, the
             world's ``discard`` is unknown (``-1``) and the history hides it.
+
+        Raises
+        ------
+        ValueError
+            If no world satisfies the constraints.
         """
         lay = self._layout(state, player)
+        extra = 0
+        if holds is not None or no_suits is not None:
+            lay, extra = _constrain(lay, holds, no_suits)
         sizes = tuple(len(g) for g in lay.groups)
         needs = lay.needs
+        if _count(sizes, lay.allowed, needs) == 0:
+            raise ValueError("no deal of the unseen cards fits what has been seen")
         parts = [0, 0, 0, 0]
+        if holds is not None:
+            parts[lay.others.index(holds[0])] = extra
         for gi, cards in enumerate(lay.groups):
             dists = _dists(len(cards), lay.allowed, gi, needs)
             w = np.array(
@@ -889,6 +913,33 @@ class _Layout:
     groups: tuple[tuple[int, ...], ...]
     needs: tuple[int, ...]  # the three other hands, then the kitty
     allowed: tuple[int, ...]  # per place, a 4-bit mask of groups it may hold
+
+
+def _constrain(
+    lay: _Layout, holds: tuple[int, int] | None, no_suits: tuple[int, int] | None
+) -> tuple[_Layout, int]:
+    """Return ``lay`` with a card fixed in a seat and suits barred, and the fixed card's mask."""
+    groups = [list(g) for g in lay.groups]
+    needs, allowed = list(lay.needs), list(lay.allowed)
+    extra = 0
+    if holds is not None:
+        seat, card = holds
+        if seat not in lay.others or not any(card in g for g in groups):
+            raise ValueError("that card cannot be in that hand")
+        j = lay.others.index(seat)
+        gi = next(i for i, g in enumerate(groups) if card in g)
+        if not allowed[j] >> gi & 1:
+            raise ValueError("that seat has shown out of that card's suit")
+        groups[gi].remove(card)
+        needs[j] -= 1
+        extra = 1 << card
+    if no_suits is not None:
+        seat, mask = no_suits
+        if seat in lay.others:
+            allowed[lay.others.index(seat)] &= ~mask
+    out = replace(lay, groups=tuple(tuple(g) for g in groups), needs=tuple(needs),
+                  allowed=tuple(allowed))  # fmt: skip
+    return out, extra
 
 
 def _discard_index(state: FourHandedState) -> int:

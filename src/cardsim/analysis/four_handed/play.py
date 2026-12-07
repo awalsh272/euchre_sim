@@ -32,8 +32,9 @@ class PlayRecommendation:
     player : int
         Seat to play.
     result : PIMCResult
-        Per-card statistics (``ev`` is the player's side's net points; ``make``,
-        ``march``, ``euchred`` and ``maker_tricks`` describe the makers).
+        Per-card statistics (``ev`` is the player's side's net points, ``win`` 1 when
+        that side scores the hand; ``make``, ``march``, ``euchred`` and ``maker_tricks``
+        describe the makers).
     notes : tuple of str
         Known biases.
     """
@@ -135,7 +136,11 @@ def recommend_play(
         player = state.to_act
     if player != state.to_act:
         raise ValueError("player must be the seat to act")
-    evaluate = partial(evaluate_play, game, player=player, backend=backend)
+    solve = partial(evaluate_play, game, player=player, backend=backend)
+
+    def evaluate(world: FourHandedState) -> dict[int, dict[str, float]]:
+        return {a: {**m, "win": float(m["ev"] > 0)} for a, m in solve(world).items()}
+
     result = pimc(game, state, player, evaluate, mode=mode, n_samples=n_samples,
                   max_exhaustive=max_exhaustive, rng=rng, seed=seed)  # fmt: skip
     return PlayRecommendation(player, result, PLAY_NOTES)

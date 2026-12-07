@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Two-handed euchre</title>
+<title>Euchre</title>
 <style>
   :root {
     --felt: #1f5c45; --felt-dark: #174634; --ink: #1d232a; --muted: #6b7480;
@@ -11,11 +11,16 @@
     --good: #2f855a; --bad: #c53030; --red-suit: #c0392b;
   }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
   body { margin: 0; font: 14px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif;
          color: var(--ink); background: var(--bg); }
   header { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 20px; padding: 10px 20px;
            background: var(--panel); border-bottom: 1px solid var(--line); }
   header h1 { font-size: 17px; margin: 0; font-weight: 650; white-space: nowrap; }
+  .varsel { font: 650 17px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink);
+            border: 1px solid transparent; border-radius: 8px; background: transparent; padding: 2px 4px;
+            cursor: pointer; }
+  .varsel:hover, .varsel:focus { border-color: var(--line); background: #f7f9fb; }
   header > * { flex-shrink: 0; }
   header .meta#meta { flex-shrink: 1; min-width: 200px; }
   header label, header .score { white-space: nowrap; }
@@ -149,18 +154,49 @@
   .revtable td.g, .revtable td.w, .revtable th.w { text-align: left; white-space: nowrap; }
   .revtable i.sw { width: 9px; height: 9px; border-radius: 50%; display: inline-block; margin-right: 5px; vertical-align: 0; }
   .revtable tr.worst td { background: #fff5f5; }
+  /* four-handed board: partner across, opponents left and right, you at the bottom */
+  .table4 { display: grid; grid-template-columns: minmax(96px, 150px) minmax(0, 1fr) minmax(96px, 150px); grid-template-rows: auto 1fr; gap: 10px;
+            align-items: center; }
+  .seat4 { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 8px 6px;
+           border-radius: 12px; background: rgba(0,0,0,.10); border: 2px solid transparent; }
+  .seat4.n { grid-column: 1 / -1; justify-self: center; min-width: 280px; }
+  .seat4.w { grid-column: 1; grid-row: 2; }
+  .seat4.e { grid-column: 3; grid-row: 2; }
+  .seat4.out { opacity: .45; }
+  .seat4.turn { border-color: rgba(246,224,94,.7); }
+  .nm { font-weight: 650; font-size: 13px; color: #fff; display: flex; flex-wrap: wrap; justify-content: center;
+        gap: 5px; align-items: center; }
+  .chip4 { font-size: 11px; font-weight: 600; padding: 1px 7px; border-radius: 999px;
+           background: rgba(255,255,255,.16); color: #e6f0ea; }
+  .chip4.dealer { background: #f6e05e; color: #1d232a; }
+  .chip4.maker { background: #68d391; color: #1d232a; }
+  .bidtxt { font-size: 12px; color: #cfe3d8; min-height: 17px; text-align: center; }
+  .backs { display: flex; min-height: 44px; }
+  .backs .card { width: 30px; height: 44px; margin-left: -14px; }
+  .backs .card:first-child { margin-left: 0; }
+  .trick.center4 { grid-column: 2; grid-row: 2; display: grid; min-height: 300px; gap: 6px 14px;
+                   grid-template: "a n b" auto "w c e" auto "x s y" auto / minmax(0, 1fr) auto minmax(0, 1fr);
+                   place-items: center; padding: 36px 6px 10px; }
+  .center4 .banner { white-space: normal; text-align: center; max-width: 130px; font-size: 13px; }
+  .pos-partner { grid-area: n; } .pos-left { grid-area: w; } .pos-right { grid-area: e; }
+  .pos-you { grid-area: s; } .pos-mid { grid-area: c; }
+  .card.down { opacity: .5; transform: rotate(-8deg); }
+  .kittyhint { font-size: 12px; color: #cfe3d8; text-align: center; margin-top: 4px; }
+  .me4 { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+  .bids button.order { font-weight: 600; }
 </style>
 </head>
 <body>
 <!--NAV-->
 <div id="playview">
 <header>
-  <h1>Two-handed euchre</h1>
+  <h1 id="title">Two-handed euchre</h1>
+  <select id="variantsel" class="varsel" hidden title="Which game to play. Each keeps its own match: switching back resumes your hand."></select>
   <span class="score" id="score"></span>
   <span class="meta" id="meta"></span>
   <span class="practice" id="practice" hidden>practice deal</span>
   <span style="flex:1"></span>
-  <label class="meta">Opponent <select id="botsel" title="PIMC bot: picks each card by sampling the cards it cannot see (strongest, never peeks). Guide-rules bot: plays by the card-play guide's rules (instant). Heuristic bot: simplest rules. Takes effect from the bot's next move."></select></label>
+  <label class="meta"><span id="botlabel">Opponent</span> <select id="botsel" title="PIMC bot: picks each card by sampling the cards it cannot see (strongest, never peeks). Guide-rules bot: plays by the card-play guide's rules (instant). Heuristic bot: simplest rules. Takes effect from the bot's next move."></select></label>
   <button class="btn" id="undo" title="Take back your last move (Ctrl/⌘+Z)">↶ Undo</button>
   <button class="btn" id="newmatch">New match</button>
 </header>
@@ -174,16 +210,28 @@
     <div id="revtable"></div>
     <div class="note" id="revnote"></div>
   </section>
-  <section class="board">
+  <section class="board" id="board2">
     <div class="row"><span class="label">Bot hand</span><div class="row" id="opphand"></div></div>
     <div class="row"><span class="label">Bot table</span><div class="row" id="opptable"></div></div>
     <div class="trick" id="trick"></div>
     <div class="lasttrick" id="lasttrick"></div>
     <div class="row"><span class="label">Your table</span><div class="row" id="mytable"></div></div>
     <div class="row"><span class="label">Your hand</span><div class="row" id="myhand"></div></div>
-    <div class="status" id="status"></div>
-    <div class="row bids" id="actions"></div>
-    <div class="err" id="err"></div>
+    <div id="boardfoot">
+      <div class="status" id="status"></div>
+      <div class="row bids" id="actions"></div>
+      <div class="err" id="err"></div>
+    </div>
+  </section>
+  <section class="board" id="board4" hidden>
+    <div class="table4">
+      <div class="seat4 n" id="seat-partner"></div>
+      <div class="seat4 w" id="seat-left"></div>
+      <div class="trick center4" id="center4"></div>
+      <div class="seat4 e" id="seat-right"></div>
+    </div>
+    <div class="lasttrick" id="lasttrick4"></div>
+    <div class="me4"><span class="nm" id="me4"></span><div class="row" id="myhand4"></div></div>
   </section>
   <aside class="side">
     <div class="panel">
@@ -216,7 +264,7 @@
 <div class="panel setuppage">
   <h2>Set up a deal</h2>
   <div class="note" style="margin-top:0">Pick a row, then click cards to put them there (click a placed card to take it back).
-    Anything left empty is dealt at random, and face-down cards are always random. Practice deals don't count
+    <span id="setupnote">Anything left empty is dealt at random, and face-down cards are always random.</span> Practice deals don't count
     toward the match; going back to the match resumes the hand you left.</div>
   <div class="targets" id="targets"></div>
   <div class="deck" id="deck"></div>
@@ -285,8 +333,14 @@ function stacks(el, labels, mine) {
   });
 }
 
-function render() {
-  const s = S;
+const IS4 = () => !!S && S.variant === "four_handed";
+
+function cardText(name) {
+  return (name[0] === "T" ? "10" : name[0]) + SUITS[name[1]];
+}
+
+// Two-handed board: the bot's hand and stacks, the trick, your stacks and hand.
+function render2(s) {
   $("score").textContent = `You ${s.scores.you} – Bot ${s.scores.bot}  (to ${s.target})`;
   const trump = s.trump ? `${s.trump} ${SUITS[SUIT_OF[s.trump]]}` : "–";
   const caller = s.caller === null ? "–" : (s.caller === s.you ? "you" : "bot");
@@ -334,18 +388,169 @@ function render() {
   } else {
     t.innerHTML = '<span style="color:#cfe3d8">' + (s.phase === "play" ? "lead a card" : "") + "</span>";
   }
-  if (s.trump) {
-    const code = SUIT_OF[s.trump], chip = document.createElement("div");
-    chip.className = "trumpchip";
-    chip.innerHTML = `<span class="ts${code === "H" || code === "D" ? " red" : ""}">${SUITS[code]}</span>`
-      + `<span><b>${s.trump}</b> trump${caller === "–" ? "" : ` · ${caller === "you" ? "you" : "bot"} called`}</span>`;
-    t.appendChild(chip);
-  }
+  if (s.trump) t.appendChild(trumpChip(s.trump, caller === "–" ? "" : `${caller} called`));
   const lt = s.last_trick;
   $("lasttrick").textContent = lt ? `Last trick: ${lt.cards.map(c => c.who + " " + c.card).join(", ")} → ${lt.winner} won` : "";
-  let status = "";
+  if (s.phase === "done" || s.to_act !== "you") return s.phase === "done" ? "" : "Bot to act…";
+  if (s.phase.startsWith("bid")) {
+    s.legal_moves.forEach(m => bidButton(m, m === "pass" ? "Pass" : `${m} ${SUITS[SUIT_OF[m]]}`));
+    return s.phase === "bid_dealer" ? "The bot passed. You're the dealer: you must call a suit." : "Your bid: call a suit or pass.";
+  }
+  return s.trick.length ? "Your turn: follow suit if you can." : "Your lead.";
+}
+
+function trumpChip(trump, extra) {
+  const code = SUIT_OF[trump], chip = document.createElement("div");
+  chip.className = "trumpchip";
+  chip.innerHTML = `<span class="ts${code === "H" || code === "D" ? " red" : ""}">${SUITS[code]}</span>`
+    + `<span><b>${trump}</b> trump${extra ? ` · ${extra}` : ""}</span>`;
+  return chip;
+}
+
+function bidButton(m, text) {
+  const b = document.createElement("button");
+  b.textContent = text;
+  const suit = m.split(" ")[0];
+  b.classList.add(m === "pass" ? "pass" : m.startsWith("order") ? "order"
+    : (suit === "hearts" || suit === "diamonds" ? "suit-red" : "suit-black"));
+  if (m === bestMove) b.classList.add("best");
+  b.onclick = () => act(m);
+  $("actions").appendChild(b);
+}
+
+// ---- four-handed board
+function name4(rel, s = S) {  // "You", "West", "North (partner)"
+  if (rel === "you") return "You";
+  return s.seat_names[rel] + (rel === "partner" ? " (partner)" : "");
+}
+function short4(rel, s = S) { return rel === "you" ? "you" : s.seat_names[rel]; }
+
+function lastBid(s, rel) {
+  for (let i = s.bids.length - 1; i >= 0; i--) if (s.bids[i].who === rel) return s.bids[i].bid;
+  return null;
+}
+
+function bidLabel4(s, m) {
+  if (m === "pass") return "Pass";
+  const verb = s.dealer === "you" ? "Pick it up" : "Order up";
+  if (m === "order up") return `${verb} ${cardText(s.upcard)}`;
+  if (m === "order up alone") return `${verb} alone`;
+  const [suit, alone] = m.split(" ");
+  return `${suit} ${SUITS[SUIT_OF[suit]]}${alone ? " alone" : ""}`;
+}
+
+function chips4(s, rel, box) {
+  if (s.dealer === rel) box.append(el("span", "dealer", "chip4 dealer"));
+  if (s.maker === rel) box.append(el("span", s.alone ? `${s.trump} alone` : `called ${s.trump}`, "chip4 maker"));
+}
+
+function seat4(s, rel) {
+  const box = $("seat-" + rel);
+  box.replaceChildren();
+  box.className = "seat4 " + {partner: "n", left: "w", right: "e"}[rel]
+    + (s.sitting_out === rel ? " out" : "") + (s.to_act === rel && s.phase !== "done" ? " turn" : "");
+  const nm = el("div", undefined, "nm");
+  nm.append(el("span", s.seat_names[rel]), el("span", rel, "chip4"));
+  chips4(s, rel, nm);
+  const backs = el("div", undefined, "backs");
+  for (let i = 0; i < s.hand_sizes[rel]; i++) backs.append(cardEl("back"));
+  const bid = s.phase.startsWith("bid") || s.phase === "discard" ? lastBid(s, rel) : null;
+  const note = s.sitting_out === rel ? "sits out (partner alone)" : bid === "pass" ? "passed" : (bid || "");
+  box.append(nm, backs, el("div", note, "bidtxt"));
+}
+
+function center4(s) {
+  const c = $("center4");
+  c.replaceChildren();
+  c.classList.toggle("done", !!shownTrick);
+  c.title = shownTrick ? "click to carry on" : "";
+  const place = (pos, node) => { node.classList.add("pos-" + pos); c.append(node); };
+  const played = (cards, lt) => cards.forEach((x, i) => {
+    const w = el("div", undefined, lt ? (x.who === lt.winner ? "won" : "lost") : "");
+    w.append(cardEl(x.card), el("div", i === 0 ? `${short4(x.who, s)} led` : short4(x.who, s), "who"));
+    place(x.who, w);
+  });
+  if (shownTrick) {
+    played(shownTrick.cards, shownTrick);
+    const w = shownTrick.winner;
+    place("mid", el("div", w === "you" ? "You won the trick!" : `${name4(w, s)} won the trick`,
+                    "banner " + (shownTrick.our_side ? "you" : "bot")));
+  } else if (s.phase === "play" || s.phase === "done") {
+    played(s.trick, null);
+    if (!s.trick.length && s.phase === "play") {
+      place("mid", el("span", s.to_act === "you" ? "lead a card" : "", "kittyhint"));
+    }
+  } else {
+    const w = el("div");
+    const up = cardEl(s.upcard);
+    if (s.upcard_state === "turned down") up.classList.add("down");
+    const what = s.upcard_state === "turned down" ? "turned down" : s.phase === "discard" ? "picked up" : "turned up";
+    w.append(up, el("div", `${what} · ${short4(s.dealer, s)} dealt`, "kittyhint"));
+    place("mid", w);
+  }
+  if (s.trump) {
+    const by = s.maker ? `${short4(s.maker, s)} called${s.alone ? " alone" : ""}` : "";
+    c.append(trumpChip(s.trump, by));
+  }
+}
+
+function render4(s) {
+  $("score").textContent = `Us ${s.scores.us} – Them ${s.scores.them}  (to ${s.target})`;
+  const trump = s.trump ? `${s.trump} ${SUITS[SUIT_OF[s.trump]]}` : "–";
+  const maker = s.maker ? name4(s.maker, s) + (s.alone ? " alone" : "") : "–";
+  $("meta").textContent = `Hand ${s.hand_no} · dealer: ${name4(s.dealer, s)} · trump: ${trump} · maker: ${maker} · tricks us ${s.tricks_won.us}, them ${s.tricks_won.them}`;
+  ["partner", "left", "right"].forEach(rel => seat4(s, rel));
+  center4(s);
+  const me = $("me4");
+  me.replaceChildren(el("span", `You (${s.seat_names.you})`));
+  chips4(s, "you", me);
+  if (s.sitting_out === "you") me.append(el("span", "sitting out", "chip4"));
+  $("myhand4").innerHTML = "";
+  const discarding = s.phase === "discard";
+  s.your_hand.forEach(c => {
+    const legal = !shownTrick && s.phase !== "done" && s.to_act === "you" && s.legal_moves.includes(c);
+    const d = cardEl(c, {legal, best: legal && c === bestMove});
+    if (legal && discarding) d.title = "discard " + c;
+    $("myhand4").appendChild(d);
+  });
+  const lt = s.last_trick;
+  $("lasttrick4").textContent = lt ? `Last trick: ${lt.cards.map(c => short4(c.who, s) + " " + c.card).join(", ")} → ${short4(lt.winner, s)} won` : "";
+  if (s.phase === "done") return "";
+  if (s.to_act !== "you") return `${name4(s.to_act, s)} to act…`;
+  if (s.phase.startsWith("bid")) {
+    s.legal_moves.forEach(m => bidButton(m, bidLabel4(s, m)));
+    if (s.phase === "bid_round1") {
+      return s.dealer === "you" ? `Your bid: pick up ${cardText(s.upcard)} or pass.`
+        : `Your bid: order ${cardText(s.upcard)} up to ${short4(s.dealer, s)}, or pass.`;
+    }
+    return s.legal_moves.includes("pass") ? "The upcard was turned down. Name another suit, or pass."
+      : "Everyone passed and you're the dealer: you must name a suit.";
+  }
+  if (discarding) return `You picked up ${cardText(s.upcard)}: click a card to discard.`;
+  return s.trick.length ? "Your turn: follow suit if you can." : "Your lead.";
+}
+
+function renderVariants(s) {
+  const vs = $("variantsel"), names = Object.keys(s.variants || {});
+  vs.hidden = names.length < 2;
+  $("title").hidden = !vs.hidden;
+  if (vs.options.length !== names.length) {
+    vs.innerHTML = names.map(n => `<option value="${n}">${s.variants[n]}</option>`).join("");
+  }
+  if (s.variant) vs.value = s.variant;
+  vs.disabled = busy;
+  document.title = (s.variants && s.variants[s.variant]) || "Two-handed euchre";
+}
+
+function render() {
+  const s = S, four = IS4();
+  renderVariants(s);
+  $("board2").hidden = four; $("board4").hidden = !four;
+  (four ? $("board4") : $("board2")).appendChild($("boardfoot"));
+  $("botlabel").textContent = four ? "Bots" : "Opponent";
   const acts = $("actions");
   acts.innerHTML = "";
+  let status = four ? render4(s) : render2(s);
   if (s.phase === "done") {
     status = s.log[s.log.length - 1];
     const button = (text, fn, primary) => {
@@ -366,22 +571,6 @@ function render() {
       acts.lastChild.title = "Grade every decision you made this hand, chart your chance of winning it, and ask the coach for an assessment";
       acts.lastChild.disabled = busy;
     }
-  } else if (s.to_act === "you") {
-    if (s.phase.startsWith("bid")) {
-      status = s.phase === "bid_dealer" ? "The bot passed. You're the dealer: you must call a suit." : "Your bid: call a suit or pass.";
-      s.legal_moves.forEach(m => {
-        const b = document.createElement("button");
-        b.textContent = m === "pass" ? "Pass" : `${m} ${SUITS[SUIT_OF[m]]}`;
-        b.classList.add(m === "pass" ? "pass" : (m === "hearts" || m === "diamonds" ? "suit-red" : "suit-black"));
-        if (m === bestMove) b.classList.add("best");
-        b.onclick = () => act(m);
-        acts.appendChild(b);
-      });
-    } else {
-      status = s.trick.length ? "Your turn: follow suit if you can." : "Your lead.";
-    }
-  } else {
-    status = "Bot to act…";
   }
   if (shownTrick && s.phase === "play") status = "";
   $("status").textContent = status;
@@ -410,7 +599,8 @@ function render() {
   const q = s.coach_quota;
   $("quota").textContent = q && q.enabled ? `${q.left_today} question${q.left_today === 1 ? "" : "s"} left today` : "";
   const bs = $("botsel");
-  if (bs.options.length !== Object.keys(s.bots || {}).length) {
+  const botKeys = Object.keys(s.bots || {});
+  if ([...bs.options].map(o => o.value).join() !== botKeys.join()) {
     bs.innerHTML = Object.entries(s.bots).map(([k, v]) => `<option value="${k}">${v}</option>`).join("");
   }
   bs.value = s.bot; bs.disabled = busy;
@@ -418,14 +608,14 @@ function render() {
     $("effort").value = s.coach_effort; $("effort").dataset.set = "1";
   }
   $("chatin").placeholder = s.coach ? "Ask the coach, e.g. why hearts?"
-    : s.coach_quota ? "The coach is resting until tomorrow" : "Coach off: start play-web with --backend";
+    : s.coach_off || (s.coach_quota ? "The coach is resting until tomorrow" : "Coach off: start play-web with --backend");
 }
 
 function setErr(msg) { $("err").textContent = msg || ""; }
 
 async function refresh() { S = await api("/api/state"); render(); }
 
-function tricksPlayed(s) { return s ? s.tricks_won.you + s.tricks_won.opp : 0; }
+function tricksPlayed(s) { return s ? Object.values(s.tricks_won).reduce((a, b) => a + b, 0) : 0; }
 
 function clearShownTrick() {
   clearTimeout(shownTimer); shownTimer = null;
@@ -478,15 +668,35 @@ async function newHand(reset, setup) {
 }
 
 // ---- deal setup
-const TARGETS = [
-  ["hand", "Your hand", "4 cards you hold"],
-  ["up", "Your table", "your 4 face-up cards"],
-  ["opp_up", "Bot table", "the bot's 4 face-up cards"],
-  ["opp_hand", "Bot hand", "optional: hidden from you"],
-];
+// Per variant: the rows (key, name, note, most cards) and the dealer choices.
+const SETUPS = {
+  two_handed: {
+    targets: [
+      ["hand", "Your hand", "4 cards you hold", 4],
+      ["up", "Your table", "your 4 face-up cards", 4],
+      ["opp_up", "Bot table", "the bot's 4 face-up cards", 4],
+      ["opp_hand", "Bot hand", "optional: hidden from you", 4],
+    ],
+    dealers: [["bot", "bot (you bid first)"], ["you", "you"]],
+    note: "Anything left empty is dealt at random, and face-down cards are always random.",
+  },
+  four_handed: {
+    targets: [
+      ["hand", "Your hand", "5 cards you hold", 5],
+      ["upcard", "Upcard", "the card turned up", 1],
+      ["left", "West (left)", "optional: hidden from you", 5],
+      ["partner", "North (partner)", "optional: hidden from you", 5],
+      ["right", "East (right)", "optional: hidden from you", 5],
+    ],
+    dealers: [["right", "East (you bid first)"], ["you", "you"], ["left", "West"], ["partner", "North (partner)"]],
+    note: "Anything left empty is dealt at random, and the 3 cards under the upcard always are.",
+  },
+};
 const DECK = [];
 for (const s of "CDHS") for (const r of "9TJQKA") DECK.push(r + s);
-let setupCards = {hand: [], up: [], opp_up: [], opp_hand: []}, activeTarget = "hand";
+let setupCards = {}, activeTarget = "hand", setupFor = null;
+const setupKind = () => SETUPS[IS4() ? "four_handed" : "two_handed"];
+const TARGETS_ = () => setupKind().targets;
 
 function miniCard(name, onclick, cls = "") {
   const d = cardEl(name);
@@ -499,7 +709,7 @@ function miniCard(name, onclick, cls = "") {
 function renderSetup() {
   const used = new Set(Object.values(setupCards).flat());
   const t = $("targets"); t.innerHTML = "";
-  TARGETS.forEach(([key, name, sub]) => {
+  TARGETS_().forEach(([key, name, sub, most]) => {
     const row = document.createElement("div");
     row.className = "target" + (key === activeTarget ? " active" : "");
     row.onclick = () => { activeTarget = key; renderSetup(); };
@@ -508,7 +718,7 @@ function renderSetup() {
     setupCards[key].forEach(c => chips.appendChild(miniCard(c, ev => {
       ev.stopPropagation(); setupCards[key] = setupCards[key].filter(x => x !== c); renderSetup();
     })));
-    for (let i = setupCards[key].length; i < 4; i++) {
+    for (let i = setupCards[key].length; i < most; i++) {
       const e = document.createElement("div"); e.className = "card mini slot"; chips.appendChild(e);
     }
     row.appendChild(chips); t.appendChild(row);
@@ -519,10 +729,10 @@ function renderSetup() {
       $("setuperr").textContent = "";
       if (used.has(c)) {
         for (const k in setupCards) setupCards[k] = setupCards[k].filter(x => x !== c);
-      } else if (setupCards[activeTarget].length < 4) {
+      } else if (setupCards[activeTarget].length < most(activeTarget)) {
         setupCards[activeTarget].push(c);
-        if (setupCards[activeTarget].length === 4) {
-          const next = TARGETS.find(([k]) => setupCards[k].length < 4);
+        if (setupCards[activeTarget].length === most(activeTarget)) {
+          const next = TARGETS_().find(([k, , , m]) => setupCards[k].length < m);
           if (next) activeTarget = next[0];
         }
       } else {
@@ -533,13 +743,22 @@ function renderSetup() {
   });
 }
 
-let setupLoaded = false;
+function most(key) { return TARGETS_().find(([k]) => k === key)[3]; }
+
 function openSetup() {
-  if (!setupLoaded && S && S.setup) {
-    for (const [k] of TARGETS) setupCards[k] = [...(S.setup[k] || [])];
-    $("setupdealer").value = S.setup.dealer || "bot";
+  const kind = S ? (S.variant || "two_handed") : "two_handed";
+  if (setupFor !== kind) {  // first visit, or the variant changed: start from its last setup
+    const sk = setupKind();
+    setupCards = Object.fromEntries(sk.targets.map(([k]) => [k, []]));
+    activeTarget = "hand";
+    $("setupdealer").innerHTML = sk.dealers.map(([v, t]) => `<option value="${v}">${t}</option>`).join("");
+    $("setupnote").textContent = sk.note;
+    if (S && S.setup) {
+      for (const [k] of sk.targets) setupCards[k] = [...(S.setup[k] || [])];
+      $("setupdealer").value = S.setup.dealer || sk.dealers[0][0];
+    }
+    setupFor = kind;
   }
-  setupLoaded = true;
   $("setuperr").textContent = "";
   renderSetup();
 }
@@ -557,9 +776,9 @@ function go(path) { history.pushState({}, "", path); route(); }
 window.onpopstate = route;
 document.querySelectorAll(".appnav a[data-spa]").forEach(a =>
   a.onclick = ev => { ev.preventDefault(); go(a.getAttribute("href")); });
-$("setupclear").onclick = () => { for (const [k] of TARGETS) setupCards[k] = []; activeTarget = "hand"; renderSetup(); };
+$("setupclear").onclick = () => { for (const [k] of TARGETS_()) setupCards[k] = []; activeTarget = "hand"; renderSetup(); };
 $("setupdeal").onclick = async () => {
-  const setup = {...Object.fromEntries(TARGETS.map(([k]) => [k, [...setupCards[k]]])), dealer: $("setupdealer").value};
+  const setup = {...Object.fromEntries(TARGETS_().map(([k]) => [k, [...setupCards[k]]])), dealer: $("setupdealer").value};
   const btn = $("setupdeal"), label = btn.textContent;
   btn.disabled = $("setupclear").disabled = true;
   btn.classList.add("working");
@@ -588,7 +807,7 @@ async function hint() {
     const a = (await api("/api/hint", {samples: +$("samples").value})).advice;
     bestMove = a.best;
     const maxEv = Math.max(...a.ranked.map(n => Math.abs(a.options[n].ev)), 0.01);
-    let h = `<table><tr><th>${a.decision === "bid" ? "bid" : "card"}</th><th>EV</th><th></th><th>P(make)</th><th>P(euchred)</th></tr>`;
+    let h = `<table><tr><th>${a.decision === "play" ? "card" : a.decision}</th><th>EV</th><th></th><th>P(make)</th><th>P(euchred)</th></tr>`;
     a.ranked.forEach((n, i) => {
       const o = a.options[n];
       const w = Math.round(46 * Math.max(o.ev, 0) / maxEv);
@@ -697,16 +916,19 @@ async function reviewHand() {
 
 function signed(x) { return (x > 0 ? "−" : "") + Math.abs(x).toFixed(2); }
 
-function moveName(d) {
-  if (d.kind === "bid") return d.move === "pass" ? "pass" : "call " + d.move;
-  return d.move;
+function moveText(kind, m) {
+  if (kind === "bid") return m === "pass" || m.startsWith("order") ? m : "call " + m;
+  if (kind === "discard") return "discard " + m;
+  return m;
 }
+function moveName(d) { return moveText(d.kind, d.move); }
 
 function drawReview(r) {
   const s = r.summary, res = r.result;
   $("revsub").textContent = `· Hand ${S.hand_no}${S.practice ? " (practice)" : ""}`;
   const parts = [];
-  if (res) parts.push(res.you_won ? "You won the hand." : "You lost the hand.");
+  const side = IS4() ? "Your side" : "You";
+  if (res) parts.push(res.you_won ? `${side} won the hand.` : `${side} lost the hand.`);
   parts.push(`${s.best_or_close} of ${s.unforced} choices best or within the noise`);
   parts.push(`expected points given up: ${s.ev_lost_total.toFixed(2)}`);
   $("revsum").textContent = parts.join(" · ");
@@ -715,7 +937,7 @@ function drawReview(r) {
   const used = new Set(r.decisions.map(d => d.grade));
   const leg = $("revlegend");
   const line = el("span"); const sw = el("i"); sw.style.cssText = "width:16px;height:2px;border-radius:1px;background:var(--accent)";
-  line.append(sw, "your chance of winning the hand");
+  line.append(sw, IS4() ? "your side's chance of winning the hand" : "your chance of winning the hand");
   leg.append(line);
   for (const g in GRADES) if (used.has(g)) {
     const sp = el("span"), i = el("i"); i.style.background = GRADES[g][1];
@@ -730,8 +952,8 @@ function drawReview(r) {
   r.decisions.forEach(d => {
     const tr = el("tr", undefined, worst.has(d.index) ? "worst" : "");
     tr.append(el("td", moveName(d)),
-              el("td", d.kind === "bid" ? "bidding" : `trick ${d.trick}${d.you_led ? " (lead)" : ""}`),
-              el("td", d.forced || d.ev_lost === 0 ? "✓" : (d.kind === "bid" && d.best !== "pass" ? "call " + d.best : d.best)),
+              el("td", d.kind === "play" ? `trick ${d.trick}${d.you_led ? " (lead)" : ""}` : d.kind === "bid" ? "bidding" : "discard"),
+              el("td", d.forced || d.ev_lost === 0 ? "✓" : moveText(d.kind, d.best)),
               el("td", d.forced ? "–" : d.ev_lost.toFixed(2)));
     const g = el("td", undefined, "g"), i = el("i", undefined, "sw");
     i.style.background = GRADES[d.grade][1];
@@ -819,6 +1041,19 @@ $("hintbtn").onclick = hint;
 $("revclose").onclick = closeReview;
 $("chatclear").onclick = clearChat;
 $("trick").onclick = () => { if (shownTrick) clearShownTrick(); };
+$("center4").onclick = () => { if (shownTrick) clearShownTrick(); };
+$("variantsel").onchange = async e => {
+  if (busy) return;
+  clearShownTrick();
+  busy = true; setErr("");
+  try {
+    S = (await api("/api/variant", {variant: e.target.value})).state;
+    bestMove = null; clearHint(); closeReview();
+    if ($("chatlog").children.length) $("chatlog").replaceChildren();
+    if (location.pathname === "/setup") openSetup();
+  } catch (err) { setErr(err.message); }
+  busy = false; render();
+};
 $("undo").onclick = () => undo();
 document.addEventListener("keydown", ev => {
   if ((ev.metaKey || ev.ctrlKey) && !ev.shiftKey && ev.key === "z" && !$("playview").hidden
