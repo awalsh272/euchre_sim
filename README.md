@@ -344,6 +344,36 @@ otherwise.
 For `pass`, `make`/`march`/`euchred`/`caller_tricks` describe the **dealer** as caller.
 Each result carries `notes` naming the biases of the mode used.
 
+### Comparing methods (four-handed): duplicate tournaments and CFR bidding
+
+Four methods are compared ([docs/four_handed_plan.md](docs/four_handed_plan.md)):
+**M0** `HeuristicAgent` (point count, rule play), **M1** `PIMCAgent` (heuristic bids,
+PIMC play), **M2** `CFRBidderAgent` (CFR bids, PIMC play) and **M3** (M2 with card-play
+worlds weighted by the CFR bidding policy).
+
+- **Duplicate deals** (`analysis/tournament.py`). Each deal is played twice with the
+  teams swapped, from the same seed; a team's score per deal pair is the mean of its net
+  points over the two games, so the cards' luck cancels and the standard error is the
+  paired one across pairs. The bots' own randomness uses a separate stream in each game,
+  so a stochastic bot against itself gives 0 within its SE. Every match of a run uses the
+  same deals. A control variate (the deal's double-dummy value under heuristic bids,
+  mean 0 by symmetry) removes most of a *single* game's variance but adds little to a
+  duplicate pair, which already cancels it; both are reported.
+- **Cross-play** (unfamiliar partners): every pair of methods as partners against two M0
+  bots. The diagonal ranks the methods; off the diagonal, a cell well below the mean of
+  its two diagonal cells means the partners' conventions do not mix.
+- **Match value** (`analysis/match_value.py`): the chance to win a match to 10 implied by
+  the hand results, assuming independent hands.
+- **CFR bidding** (`solvers/cfr.py`, `four_handed/cfr_bidding.py`): external-sampling
+  MCCFR with Linear CFR weighting over a bidding abstraction. The bid history is implied
+  by the step (bidding stops at the first bid), so an infoset is the step and a bucket of
+  the own hand for the suit that would become trump; round 2 calls only the hand's best
+  suit; the discard is the heuristic's. Leaf payoffs are double-dummy with every hand
+  known (16 numba solves per deal, computed in parallel). The solver is checked on Kuhn
+  poker (exact exploitability below 0.02). An **exploitability probe** fits a single-seat
+  best response over the abstraction (the other three seats fixed) and reports its gain
+  on the deals it was fitted to (biased up) and on held-out deals (a lower bound).
+
 ### Standard errors and confidence intervals
 
 Each action and metric reports the mean, the population std, n, and the standard error:
@@ -364,8 +394,9 @@ difference therefore has a smaller error than the two standard errors suggest.
   card in 4–14% of decisions at about 0.002–0.006 points each and does not bias the values
   ([chance_flips_phase0.md](docs/findings/chance_flips_phase0.md)).
 - **Little inference from actions.** Worlds are uniform apart from shown-out suits,
-  except that play advice weights the opponent's trump count by how they bid (weights
-  fitted on the bots' bidding). Nothing else is read from a bid or a play: PIMC does not
+  except that two-handed play advice weights the opponent's trump count by how they bid
+  (weights fitted on the bots' bidding), and four-handed M3 weights card-play worlds by
+  the CFR bidding policy. Nothing else is read from a bid or a play: PIMC does not
   reason that, for example, an opponent who passed probably lacks aces.
 - **Per-hand objective.** Values are expected points for one hand. They do not account
   for the match score (for example, needing 1 point to win).
@@ -448,6 +479,15 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   tuned against the bot, not against itself
   ([docs/findings/four_handed_pilot.md](docs/findings/four_handed_pilot.md);
   `cardsim dashboard --variant four_handed`).
+- **Four-handed methods (pilot, 2,000 duplicate pairs per match).** Against two
+  heuristic bots, per deal: PIMC play +0.051 ± 0.011, the pilot's thresholds with PIMC
+  play +0.103, CFR bidding with PIMC play (M2) +0.151 ± 0.016 and with bid-weighted
+  worlds (M3) +0.178 ± 0.016 (about 65% of matches to 10). CFR bidding beats heuristic
+  bidding by +0.100 ± 0.015 on the same deals; no pair of methods does worse as
+  partners than apart. The pilot's thresholds lose points with the heuristic's own play
+  (−0.027 ± 0.012) and gain with PIMC play; the bot's defaults are unchanged
+  ([docs/findings/four_handed_methods.md](docs/findings/four_handed_methods.md); the
+  dashboard's Methods section).
 
 ## Project layout
 

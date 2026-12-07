@@ -1255,17 +1255,261 @@ _JS_FOUR = r"""
         { label: "runs", fmt: x => esc(x[1].join(", ")) },
       ], Object.entries(worlds)) +
       `<p class="note">Uniform worlds ignore what the other seats' passes and bids say ` +
-      `about their hands. Inference-weighted worlds (method M3 in the four-handed plan) ` +
-      `will be compared here on the same deals once runs with <code>worlds</code> other ` +
+      `about their hands. Card play with worlds weighted by the CFR bidding policy ` +
+      `(method M3) is compared in the <a href="#methods">Methods</a> section; bid studies ` +
+      `with weighted worlds would be listed here once runs with <code>worlds</code> other ` +
       `than uniform exist.</p></div></div>`;
   }
 
+
+  // ---- Methods (PR5): tournaments of M0-M3 and CFR bidding runs.
+  const MT = (D.methods || {}).tournaments || [], MC = (D.methods || {}).cfr || [];
+  state.trun = 0; state.crun = 0; state.crole = "r1_dealer";
+  const METHOD_NOTE = {
+    "M0": "heuristic: point-count bids, rule play", "M1": "heuristic bids, PIMC play",
+    "M1-pilot": "the bidding pilot's thresholds, PIMC play",
+    "M2": "CFR bids, PIMC play", "M3": "CFR bids, PIMC play with bid-weighted worlds",
+  };
+  const POS = "rgba(47,133,90,", NEG = "rgba(197,48,48,";
+
+  function diffBars(items) {
+    const W = 560, rowH = 30, L = 92, R = 150, H = items.length * rowH + 26;
+    const ext = Math.max(...items.map(d => Math.abs(d.mean) + (d.se || 0)), 0.02);
+    const x = v => L + (W - L - R) * (v + ext) / (2 * ext);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Points per deal">`;
+    s += `<line class="axis" x1="${x(0)}" x2="${x(0)}" y1="2" y2="${H - 22}"/>` +
+      `<text x="${x(0)}" y="${H - 6}" text-anchor="middle">0</text>` +
+      `<text x="${x(-ext)}" y="${H - 6}">${num(-ext, 2)}</text>` +
+      `<text x="${x(ext)}" y="${H - 6}" text-anchor="end">+${num(ext, 2)}</text>`;
+    items.forEach((d, i) => {
+      const y = 4 + i * rowH, cy = y + rowH / 2, a = x(Math.min(d.mean, 0)),
+        b = x(Math.max(d.mean, 0));
+      s += `<text x="${L - 8}" y="${cy + 4}" text-anchor="end">${esc(d.label)}</text>` +
+        `<rect x="${a}" y="${cy - 8}" width="${Math.max(b - a, 1)}" height="16" rx="3" ` +
+        `fill="var(--series-1)"/>`;
+      if (d.se) s += `<line x1="${x(d.mean - d.se)}" x2="${x(d.mean + d.se)}" y1="${cy}" ` +
+        `y2="${cy}" stroke="var(--text)" stroke-width="1.5"/>`;
+      s += `<text x="${W - R + 8}" y="${cy + 4}">${d.mean >= 0 ? "+" : ""}${num(d.mean)} ` +
+        `± ${num(d.se)}</text>` +
+        `<rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent" data-tip="` +
+        esc(`<b>${d.label}</b><br>${d.tip || ""}`) + `"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  function lineChart(series, o) {
+    const W = 620, H = 280, L = 52, R = 120, T = 12, B = 38;
+    const pts = series.flatMap(sr => sr.points).filter(p => p.y != null && p.x != null);
+    if (!pts.length) return '<p class="note">No data.</p>';
+    const fx = o.logx ? (v => Math.log10(Math.max(v, 1))) : (v => v);
+    const xs = pts.map(p => fx(p.x)), x0 = Math.min(...xs), x1 = Math.max(...xs);
+    let lo = o.ylo ?? Math.min(...pts.map(p => p.y)), hi = o.yhi ?? Math.max(...pts.map(p => p.y));
+    if (o.ylo == null) { const pad = (hi - lo) * 0.08 || 0.05; lo -= pad; hi += pad; }
+    const x = v => L + (W - L - R) * (fx(v) - x0) / ((x1 - x0) || 1);
+    const y = v => T + (H - T - B) * (hi - v) / ((hi - lo) || 1);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(o.ylabel)}">`;
+    const step = niceStep((hi - lo) / 5);
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) {
+      s += `<line class="gridl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>` +
+        `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${(o.yfmt || num)(v)}</text>`;
+    }
+    if (lo < 0 && hi > 0) s += `<line class="axis" x1="${L}" x2="${W - R}" y1="${y(0)}" ` +
+      `y2="${y(0)}"/>`;
+    const ticks = o.logx ? Array.from({ length: Math.floor(x1) - Math.ceil(x0) + 1 },
+      (_, i) => Math.pow(10, Math.ceil(x0) + i)) : [...new Set(pts.map(p => p.x))];
+    ticks.forEach(t => s += `<text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">` +
+      `${o.logx ? (t >= 1e6 ? t / 1e6 + "M" : t >= 1e3 ? t / 1e3 + "k" : t) : t}</text>`);
+    s += `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>` +
+      `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${esc(o.xlabel)}</text>` +
+      `<text x="12" y="${(T + H - B) / 2}" text-anchor="middle" ` +
+      `transform="rotate(-90 12 ${(T + H - B) / 2})">${esc(o.ylabel)}</text>`;
+    const used = [];
+    series.forEach(sr => {
+      const p = sr.points.filter(q => q.y != null && q.x != null);
+      if (!p.length) return;
+      s += `<polyline points="${p.map(q => `${x(q.x)},${y(q.y)}`).join(" ")}" fill="none" ` +
+        `stroke="${sr.color}" stroke-width="2"${sr.dash ? ' stroke-dasharray="5 4"' : ""}/>`;
+      p.forEach(q => s += `<circle cx="${x(q.x)}" cy="${y(q.y)}" r="3" fill="${sr.color}" ` +
+        `data-tip="${esc(`<b>${sr.label}</b><br>${o.xlabel}: ${q.x}<br>` +
+        `${(o.yfmt || num)(q.y)}${q.n != null ? ` (n ${q.n})` : ""}`)}"/>`);
+      let ly = y(p[p.length - 1].y) + 4;
+      while (used.some(u => Math.abs(u - ly) < 13)) ly += 13;
+      used.push(ly);
+      s += `<text x="${W - R + 6}" y="${ly}" fill="${sr.color}">${esc(sr.label)}</text>`;
+    });
+    return s + "</svg>";
+  }
+
+  function heatmap(cp) {
+    const ms = cp.methods, n = ms.length, C = 92, L = 92, T = 26;
+    const W = L + n * C + 4, H = T + n * 44 + 4;
+    const cell = (a, b) => cp.cells.find(c => (c.x === a && c.y === b) || (c.x === b && c.y === a));
+    const ext = Math.max(...cp.cells.map(c => Math.abs(c.mean)), 0.02);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W * 1.3}px" ` +
+      `role="img" aria-label="Cross-play matrix">`;
+    ms.forEach((m, j) => s += `<text x="${L + j * C + C / 2}" y="16" text-anchor="middle">` +
+      `${esc(m)}</text>`);
+    ms.forEach((a, i) => {
+      s += `<text x="${L - 8}" y="${T + i * 44 + 26}" text-anchor="end">${esc(a)}</text>`;
+      ms.forEach((b, j) => {
+        const c = cell(a, b); if (!c) return;
+        const al = Math.min(Math.abs(c.mean) / ext, 1) * 0.55 + 0.05;
+        const fill = (c.mean >= 0 ? POS : NEG) + al.toFixed(2) + ")";
+        const tipText = `<b>${a} + ${b}</b> vs ${cp.reference} ${cp.reference}<br>` +
+          `${num(c.mean)} ± ${num(c.se)} points per deal` +
+          (c.partner_effect != null ? `<br>partner effect ${num(c.partner_effect)}` : "") +
+          (c.match_win != null ? `<br>match win ${pct(c.match_win)}` : "");
+        s += `<rect x="${L + j * C + 2}" y="${T + i * 44 + 2}" width="${C - 4}" height="40" ` +
+          `rx="4" fill="${fill}" ${a === b ? 'stroke="var(--text-2)" stroke-width="1"' : ""} ` +
+          `data-tip="${esc(tipText)}"/>` +
+          `<text x="${L + j * C + C / 2}" y="${T + i * 44 + 20}" text-anchor="middle">` +
+          `${c.mean >= 0 ? "+" : ""}${num(c.mean)}</text>` +
+          `<text x="${L + j * C + C / 2}" y="${T + i * 44 + 35}" text-anchor="middle" ` +
+          `class="se" style="font-size:11px">± ${num(c.se)}</text>`;
+      });
+    });
+    return s + "</svg>";
+  }
+
+  function tournamentView() {
+    if (!MT.length) return `<div class="card"><p class="note">No tournament runs yet: ` +
+      `<code>uv run python scripts/four_handed/methods.py tournament ...</code></p></div>`;
+    if (state.trun >= MT.length) state.trun = 0;
+    const t = MT[state.trun], m = t.manifest, cp = t.crossplay;
+    const diag = cp.methods.map(x => cp.cells.find(c => c.x === x && c.y === x)).filter(Boolean)
+      .sort((a, b) => b.mean - a.mean);
+    const heads = t.matches.filter(x => x.group !== "crossplay");
+    let s = `<div class="controls"><label class="sub" for="trunsel">Tournament</label>` +
+      `<select id="trunsel">` + MT.map((x, i) => `<option value="${i}"` +
+      `${i === state.trun ? " selected" : ""}>${esc(x.run_id)} · ${x.manifest.n_pairs} pairs` +
+      `</option>`).join("") + `</select></div>`;
+    s += `<div class="tiles">` + tile("deal pairs per match", m.n_pairs, `seeds from ${m.seed}`) +
+      tile("PIMC worlds", m.n_worlds ?? "&ndash;", "per card decision") +
+      tile("matches", t.matches.length, `${cp.cells.length} cross-play cells`) +
+      tile("elapsed", m.elapsed_seconds == null ? "&ndash;" : `${Math.round(m.elapsed_seconds)}s`,
+        `${m.workers} workers · ${esc((m.git_sha || "?").slice(0, 7))}` +
+        `${m.git_dirty ? " (dirty)" : ""}`) + `</div>`;
+    if (cp.cells.length) s += `<div class="grid wide" style="margin-top:14px"><div class="card">` +
+      `<h3>Points per deal against ${esc(cp.reference)}</h3>` +
+      diffBars(diag.map(c => ({ label: c.x, mean: c.mean, se: c.se,
+        tip: `${esc(METHOD_NOTE[c.x] || "")}<br>match win ${pct(c.match_win)}` }))) +
+      `<p class="note">Each method partnered with itself against two ${esc(cp.reference)} ` +
+      `bots, on the same duplicate deals (each deal played twice with the teams swapped). ` +
+      `Bars show ± 1 paired SE. ${esc(cp.reference)} against itself is exactly 0.</p></div>` +
+      `<div class="card"><h3>Cross-play: unfamiliar partners</h3>` + heatmap(cp) +
+      `<p class="note">Row method partnered with column method, against two ` +
+      `${esc(cp.reference)} bots (points per deal ± paired SE). The diagonal is the ` +
+      `ranking on the left; off the diagonal, a partner effect (hover) well below 0 means ` +
+      `the two methods' bids or play do not mix.</p></div></div>`;
+    if (heads.length) s += `<div class="card" style="margin-top:14px"><h3>Head to head</h3>` +
+      table([
+        { label: "match", fmt: r => esc(r.label) },
+        { label: "pairs", fmt: r => r.n_pairs },
+        { label: "points per deal", fmt: r => pm(r.ppd.mean, r.ppd.se) },
+        { label: "with control variate", fmt: r => r.ppd_cv.mean == null ? "&ndash;" :
+            pm(r.ppd_cv.mean, r.ppd_cv.se) },
+        { label: "single game (no duplicate)", title: "game 1 of each pair only",
+          fmt: r => pm(r.single.mean, r.single.se) },
+        { label: "single + control variate", fmt: r => r.single.cv.mean == null ?
+            "&ndash;" : pm(r.single.cv.mean, r.single.cv.se) },
+        { label: "match win", fmt: r => pct(r.match_win) },
+        { label: "A makes trump", fmt: r => pct(r.make_rate) },
+        { label: "A alone", fmt: r => pct(r.alone_rate) },
+      ], heads) + `<p class="note">Team A's net points per deal over team B. A bot ` +
+      `against itself should give 0 within its SE. The single-game columns use only the ` +
+      `first game of each pair, to show what duplicate deals save; the control variate is ` +
+      `the deal's double-dummy value under heuristic bids. Match win: the chance to win a ` +
+      `match to 10 implied by the hand results, assuming independent hands.</p></div>`;
+    s += `<div class="card" style="margin-top:14px"><h3>All matches</h3>` + table([
+      { label: "match", fmt: r => esc(r.label) },
+      { label: "pairs", fmt: r => r.n_pairs },
+      { label: "points per deal", fmt: r => pm(r.ppd.mean, r.ppd.se) },
+      { label: "match win", fmt: r => pct(r.match_win) },
+      { label: "A makes trump", fmt: r => pct(r.make_rate) },
+      { label: "A alone", fmt: r => pct(r.alone_rate) },
+    ], t.matches) + `<ul class="notes">` + (m.notes || []).map(n => `<li>${esc(n)}</li>`)
+      .join("") + `</ul></div>`;
+    return s;
+  }
+
+  function cfrView() {
+    if (!MC.length) return `<div class="card"><p class="note">No CFR bidding runs yet: ` +
+      `<code>uv run python scripts/four_handed/methods.py train ...</code></p></div>`;
+    if (state.crun >= MC.length) state.crun = 0;
+    const c = MC[state.crun], m = c.manifest, last = c.curve[c.curve.length - 1] || {};
+    const roles = Object.keys(c.calls);
+    if (!roles.includes(state.crole)) state.crole = roles[0];
+    const r = c.calls[state.crole];
+    let s = `<div class="controls"><label class="sub" for="crunsel">CFR run</label>` +
+      `<select id="crunsel">` + MC.map((x, i) => `<option value="${i}"` +
+      `${i === state.crun ? " selected" : ""}>${esc(x.run_id)} · ${x.manifest.n_deals} deals` +
+      `</option>`).join("") + `</select></div>`;
+    s += `<div class="tiles">` + tile("training deals", m.n_deals, `${esc(m.weighting)} CFR`) +
+      tile("infosets", m.infosets, esc(m.abstraction)) +
+      tile("probe gain (fit)", num(last.gain_fit, 4), "upper bound, points per deal") +
+      tile("probe gain (held out)", num(last.gain_held_out, 4), "lower bound") +
+      tile("elapsed", m.elapsed_seconds == null ? "&ndash;" : `${Math.round(m.elapsed_seconds)}s`,
+        `${m.workers} workers`) + `</div>`;
+    const pts = k => c.curve.filter(p => p.iterations > 0).map(p => ({ x: p.iterations, y: p[k] }));
+    s += `<div class="grid wide" style="margin-top:14px"><div class="card">` +
+      `<h3>Exploitability probe during training</h3>` + lineChart([
+        { label: "fit deals", color: "var(--series-1)", points: pts("gain_fit") },
+        { label: "held-out deals", color: "var(--ref)", dash: true, points: pts("gain_held_out") },
+      ], { logx: true, xlabel: "training deals", ylabel: "best-response gain per deal" }) +
+      `<p class="note">Gain of a single-seat best response over the abstraction (the other ` +
+      `three seats fixed to the average strategy), averaged over the four positions. On ` +
+      `the deals it is fitted to it is biased up; on held-out deals it is a lower bound. ` +
+      `Before training (uniform bids) the gain is ${num((c.curve[0] || {}).gain_fit, 2)}.` +
+      `</p></div><div class="card"><h3>Call rates: CFR against the point count</h3>` + table([
+        { label: "role", fmt: x => esc(rl(x.role)) },
+        { label: "CFR calls", fmt: x => pct(x.call) },
+        { label: "CFR alone", fmt: x => pct(x.alone) },
+        { label: "heuristic calls", fmt: x => pct(x.heuristic_call) },
+      ], roles.map(k => ({ role: k, ...c.calls[k] })), { hl: x => x.role === state.crole }) +
+      `<p class="note">Every role on ${r.n} held-out deals, earlier seats forced to pass ` +
+      `(as in the bidding study). Heuristic: order up at ${H.order}, call at ${H.call}.` +
+      `</p></div></div>`;
+    const by = r.by_count.filter(b => b.n >= 30);
+    const t = r.heuristic_t;
+    s += `<div class="card" style="margin-top:14px"><h3>Call probability by point count</h3>` +
+      `<div class="controls"><div class="tabs" id="croletabs">` + roles.map(k =>
+        `<button data-crole="${k}" aria-pressed="${state.crole === k}">${esc(rl(k))}</button>`)
+        .join("") + `</div></div>` + lineChart([
+        { label: "CFR call", color: "var(--series-1)",
+          points: by.map(b => ({ x: b.count, y: b.call, n: b.n })) },
+        { label: "CFR alone", color: "var(--text-2)",
+          points: by.map(b => ({ x: b.count, y: b.alone, n: b.n })) },
+        ...(t == null ? [] : [{ label: `heuristic (${t})`, color: "var(--ref)", dash: true,
+          points: by.map(b => ({ x: b.count, y: b.count >= t ? 1 : 0 })) }]),
+      ], { xlabel: "bid_count", ylabel: "probability", ylo: 0, yhi: 1, yfmt: v => pct(v, 0) }) +
+      `<p class="note">${esc(rl(state.crole, 1))}: the CFR policy's probability of bidding ` +
+      `(alone included) at each point count, counts with n ≥ 30. A threshold rule is a step ` +
+      `from 0 to 1; the bidding pilot's best thresholds are in the threshold section above.` +
+      `</p></div>`;
+    return s;
+  }
+
+  function methodsView() {
+    return h("h2", 'id="methods"', "Methods: M0&ndash;M3") +
+      `<p class="sub">` + ["M0", "M1", "M2", "M3"].map(k => `<b>${k}</b> ${METHOD_NOTE[k]}`)
+        .join(" · ") + `</p>` + tournamentView() + h("h2", "", "CFR bidding (M2)") + cfrView();
+  }
+
+  function bindMethods() {
+    const ts = document.getElementById("trunsel");
+    if (ts) ts.onchange = e => { state.trun = +e.target.value; render(); };
+    const cs = document.getElementById("crunsel");
+    if (cs) cs.onchange = e => { state.crun = +e.target.value; render(); };
+    app.querySelectorAll("#croletabs button").forEach(b =>
+      b.onclick = () => { state.crole = b.dataset.crole; render(); });
+  }
   function render() {
     if (!D.runs.length) {
       app.innerHTML = `<p class="empty">No finished four-handed bidding studies under ` +
         `${esc(D.results_dir)}. Run <code>uv run cardsim study --config ` +
         `configs/four_handed_euchre.toml ...</code>, then <code>uv run cardsim dashboard ` +
-        `--variant four_handed</code>.</p>` + skipped4();
+        `--variant four_handed</code>.</p>` + methodsView() + skipped4();
+      bindMethods();
       return;
     }
     const run = D.runs[state.run];
@@ -1300,8 +1544,10 @@ _JS_FOUR = r"""
     s += thresholdView(r, state.role);
     s += aloneView(r);
     s += samplingView(r, run);
+    s += methodsView();
     s += skipped4();
     app.innerHTML = s;
+    bindMethods();
     document.getElementById("runsel").onchange = e => { state.run = +e.target.value; render(); };
     app.querySelectorAll("#roletabs button").forEach(b =>
       b.onclick = () => { state.role = b.dataset.role; render(); });

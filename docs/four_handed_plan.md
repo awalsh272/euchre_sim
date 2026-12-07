@@ -76,4 +76,9 @@ run without asking.
   is where M3's inference-weighted runs (manifest `worlds`) will be compared with uniform ones.
 - **PR5 `feature/four-handed-methods`**: `analysis/tournament.py` (duplicate harness),
   `solvers/cfr.py` (MCCFR, tested on Kuhn poker), `four_handed/cfr_bidding.py`, `CFRBidderAgent`,
-  bid-weighted worlds, match-win table, Methods dashboard section, pilots only.
+  bid-weighted worlds, match-win table, Methods dashboard section, pilots only. **Done:**
+  pilots `4h_cfr_2m` (MCCFR, 2M deals, 11 min), `4h_methods_2k` (cross-play of M0, M1,
+  M1-pilot, M2, M3 against M0 plus head-to-heads, 2,000 pairs) and `4h_thresholds_3k`,
+  written up in [findings/four_handed_methods.md](findings/four_handed_methods.md):
+  M3 +0.178, M2 +0.151, M1 +0.051 points per deal against M0; CFR bidding +0.100 over
+  heuristic bidding. Full-scale runs (20k+ pairs, a finer abstraction) await the owner.

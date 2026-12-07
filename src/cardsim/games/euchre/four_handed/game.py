@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import itertools
 import math
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cache
 from typing import Any
@@ -811,8 +811,10 @@ class FourHandedEuchre:
         *,
         holds: tuple[int, int] | None = None,
         no_suits: tuple[int, int] | None = None,
+        world_weight: Callable[[FourHandedState], float] | None = None,
+        candidates: int = 8,
     ) -> FourHandedState:
-        """Sample uniformly a full state consistent with ``player``'s observation.
+        """Sample a full state consistent with ``player``'s observation.
 
         Every placement of the unseen cards into the other three hands and the kitty
         that respects the hand sizes, the known cards (a picked-up upcard is in the
@@ -835,6 +837,16 @@ class FourHandedEuchre:
         no_suits : tuple of int, optional
             ``(seat, mask)``: also require a seat to hold no card of the effective suits
             in the 4-bit ``mask`` (it is about to show out of them).
+        world_weight : callable, optional
+            ``world_weight(world) -> float``, a relative likelihood of each world (e.g.
+            :func:`~cardsim.games.euchre.four_handed.cfr_bidding.bid_likelihood`, how
+            likely the other seats' bids are with the hands this world gives them).
+            When given, ``candidates`` uniform worlds are drawn and one is returned
+            with probability proportional to its weight (sampling-importance
+            resampling): approximately a draw from the weighted distribution, exact as
+            ``candidates`` grows. Without it the draw is uniform (the default).
+        candidates : int, default 8
+            Uniform worlds drawn per returned world when ``world_weight`` is given.
 
         Returns
         -------
@@ -847,6 +859,13 @@ class FourHandedEuchre:
         ValueError
             If no world satisfies the constraints.
         """
+        if world_weight is not None:
+            worlds = [self.determinize(state, player, rng, holds=holds, no_suits=no_suits)
+                      for _ in range(max(1, candidates))]  # fmt: skip
+            w = np.array([world_weight(x) for x in worlds], dtype=float)
+            if not w.sum() > 0:
+                return worlds[0]
+            return worlds[int(rng.choice(len(worlds), p=w / w.sum()))]
         lay = self._layout(state, player)
         extra = 0
         if holds is not None or no_suits is not None:

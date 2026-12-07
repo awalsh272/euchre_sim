@@ -289,6 +289,32 @@ On `develop`, not released (since 0.8.1):
   4h cases (`--upload` refuses them for now), study lookups for the four-handed coach
   (PR4's runs are there: `list_runs(game="four_handed_euchre")`), and inference from passes in its worlds.
 
+- `feature/four-handed-methods` (PR5): **the four-handed method comparison M0–M3.**
+  `solvers/cfr.py` (generic external-sampling MCCFR, vanilla / Linear CFR / CFR+,
+  exact exploitability for small games; Kuhn poker reaches < 0.02),
+  `games/euchre/four_handed/cfr_bidding.py` (bidding abstraction of hand buckets per
+  step, 16 numba DD leaf payoffs per deal computed in parallel, a single-seat
+  best-response probe, `strategy.npz` export/load, `bid_likelihood` for M3),
+  `CFRBidderAgent` (M2; `worlds="cfr"` is M3, via the new `world_weight` /
+  `candidates` hook in `FourHandedEuchre.determinize` and `recommend_play`), optional
+  per-seat overrides on `HeuristicAgent` (defaults unchanged),
+  `analysis/tournament.py` (duplicate deals for any game with two sides, cross-play
+  matrix, paired SE, DD control variate, `kind = "tournament"` runs),
+  `analysis/match_value.py`, `analysis/four_handed/methods.py`, the driver
+  `scripts/four_handed/methods.py`, and a **Methods** section on the four-handed
+  dashboard (ranking, cross-play heatmap, head-to-heads, CFR probe curve, CFR call rates
+  against the point count). Pilots (about 40 min on 10 cores), written up in
+  [docs/findings/four_handed_methods.md](findings/four_handed_methods.md): against two
+  heuristic bots, M3 **+0.178 ± 0.016**, M2 **+0.151 ± 0.016**, M1-pilot +0.103, M1
+  +0.051 ± 0.011 points per deal (2,000 duplicate pairs); CFR bidding beats heuristic
+  bidding by +0.100 ± 0.015 on the same deals; M3 over M2 +0.026 ± 0.012 head to head;
+  no partner pair does worse together than apart; M1 vs M1 +0.001 ± 0.010. The bidding
+  pilot's thresholds lose with the heuristic's play (−0.027 ± 0.012) and gain with PIMC
+  play (+0.024 to +0.034); not adopted. CFR probe on 100k fresh deals: 0.006 (fit) /
+  −0.004 (held out), from 0.36 for uniform bids. **Awaiting the owner's go-ahead:** a
+  full tournament (20k+ pairs per match, ~4 h on 10 cores), a finer CFR abstraction or
+  longer training, and choosing which bidder the web app's four-handed bots use.
+
 In 0.8.1 (since 0.8.0):
 
 - `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by
@@ -788,18 +814,21 @@ config, deploy guide, study data on the volume. Left:
 
 ### Later phases
 
-- Match-level, score-aware decisions to `target_score`.
-- CFR or ISMCTS to remove strategy fusion and get mixed or bluffing strategies.
+- Match-level, score-aware decisions to `target_score` (`analysis/match_value.py` has
+  the match-win table `W[a, b]`; nothing uses it to decide yet).
+- CFR or ISMCTS to remove strategy fusion and get mixed or bluffing strategies (CFR now
+  exists for four-handed bidding only: `solvers/cfr.py`, `four_handed/cfr_bidding.py`).
 - Opponent modelling from bids (PIMC ignores what a pass or call signals). The card-play
   pilot measured the size of it (callers hold 0.3–0.5 more trumps than uniform worlds
   assume); the trump-count part is `PIMCAgent(worlds="bid")` (see "Card play"). Inference
   from the opponent's plays (beyond showing out) is not done.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
-- More games: four-handed euchre is in progress ([docs/four_handed_plan.md](four_handed_plan.md):
-  PR0–PR2 and PR4 (studies) done, PR3 (coach) in progress, PR5 (tournament harness, CFR
-  bidder, Methods dashboard section) next; four-handed follow-ups: test the pilot's
-  thresholds as a whole bot in own-view play (PR5's harness), a larger run only with the
-  owner's go-ahead);
+- More games: four-handed euchre ([docs/four_handed_plan.md](four_handed_plan.md):
+  PR0–PR5 done; follow-ups, each needing the owner's go-ahead: a full-scale tournament
+  (20k+ pairs per match) to settle M3 − M2 and the threshold variants, a finer CFR
+  bidding abstraction (off-suit kings, second suit in round 2, learned discard) with a
+  larger probe, M2/M3 against a stronger field, whether the web app's four-handed bots
+  should bid by CFR, score-aware bidding with `match_win_table`, and DMC self-play);
   3-handed euchre and other decks via `DeckSpec` are not planned.
 
 ## Key numbers
@@ -814,3 +843,7 @@ config, deploy guide, study data on the volume. Left:
   ~3.9 s per playout on one core, ~0.4 s wall per deal on 10 cores.
 - Bid-time worlds: C(12,4) × 8! = 19,958,400, so bids are always sampled; enumeration
   (`max_exhaustive`, default 2000) only happens late in a hand.
+- Four-handed (PR5): a CFR bidding deal record (16 numba DD solves) ~1.1 ms on one core;
+  MCCFR traversal ~12 µs per deal; 2M training deals ≈ 11 min on 10 cores. Duplicate
+  pairs: the 18-match pilot (2,000 pairs each, M3 seats ~4× an M1 seat for 8 candidate
+  worlds) took 23.5 min on 10 cores; heuristic-only matches are nearly free.

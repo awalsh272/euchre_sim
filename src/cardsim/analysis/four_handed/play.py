@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
@@ -13,13 +14,19 @@ from cardsim.games.euchre.four_handed.game import FourHandedEuchre, FourHandedSt
 from cardsim.games.euchre.rules import EUCHRE_SPEC
 from cardsim.solvers.pimc import ActionStats, PIMCResult, pimc
 
-__all__ = ["PLAY_NOTES", "PlayRecommendation", "recommend_play"]
+__all__ = ["PLAY_NOTES", "WEIGHTED_PLAY_NOTES", "PlayRecommendation", "recommend_play"]
 
 PLAY_NOTES = (
     "PIMC assumes hidden cards are revealed after this play (strategy fusion), so EVs "
     "are optimistic, most of all early in the hand",
     "worlds respect the upcard, the dealer's pick-up and suits each seat has shown out "
     "of, but no inference from the bidding",
+)
+
+WEIGHTED_PLAY_NOTES = (
+    PLAY_NOTES[0],
+    "worlds are weighted by how likely the other seats' bids are with the hands each "
+    "world gives them, under the CFR bidding policy (method M3)",
 )
 
 
@@ -96,6 +103,8 @@ def recommend_play(
     backend: str = "numba",
     rng: np.random.Generator | None = None,
     seed: int | None = None,
+    world_weight: Callable[[FourHandedState], float] | None = None,
+    candidates: int = 8,
 ) -> PlayRecommendation:
     """Value every legal card for the seat to act.
 
@@ -119,6 +128,13 @@ def recommend_play(
         Random source.
     seed : int, optional
         Seed used when ``rng`` is not given.
+    world_weight : callable, optional
+        Relative likelihood of each world (method M3: how likely the other seats'
+        bids are with the hands it gives them). Sampled worlds are drawn by
+        :meth:`FourHandedEuchre.determinize` with this weight (``candidates`` uniform
+        worlds per world kept); enumerated worlds are weighted. Uniform by default.
+    candidates : int, default 8
+        Uniform candidates per sampled world when ``world_weight`` is given.
 
     Returns
     -------
@@ -141,6 +157,16 @@ def recommend_play(
     def evaluate(world: FourHandedState) -> dict[int, dict[str, float]]:
         return {a: {**m, "win": float(m["ev"] > 0)} for a, m in solve(world).items()}
 
+    if world_weight is None:
+        result = pimc(game, state, player, evaluate, mode=mode, n_samples=n_samples,
+                      max_exhaustive=max_exhaustive, rng=rng, seed=seed)  # fmt: skip
+        return PlayRecommendation(player, result, PLAY_NOTES)
+
+    def sample_world(r: np.random.Generator) -> FourHandedState:
+        return game.determinize(state, player, r, world_weight=world_weight,
+                                candidates=candidates)  # fmt: skip
+
     result = pimc(game, state, player, evaluate, mode=mode, n_samples=n_samples,
-                  max_exhaustive=max_exhaustive, rng=rng, seed=seed)  # fmt: skip
-    return PlayRecommendation(player, result, PLAY_NOTES)
+                  max_exhaustive=max_exhaustive, rng=rng, seed=seed,
+                  sample_world=sample_world, world_weight=world_weight)  # fmt: skip
+    return PlayRecommendation(player, result, WEIGHTED_PLAY_NOTES)
