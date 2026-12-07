@@ -34,7 +34,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-06)
 
-Released and deployed **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
+Released and deployed **0.8.1** (tag `v0.8.1`): FAQ wording for the bid-weighted play worlds
+and the Dealing… wait (under "In 0.8.1" below), on top of **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
 card-play worlds by the opponent's bid, `PIMCAgent(worlds="bid")`, the Dealing… spinner
 and Fly suspend-when-idle (under "In 0.8.0" below), on top of **0.7.0** (tag `v0.7.0`):
 the **Review game** button with its win-chance chart and coach 2.0.0's `review_hand`,
@@ -204,6 +205,11 @@ In 0.5.0 (since 0.4.1):
   for 1.6 s with the winning card highlighted and a "You won the trick!" / "Bot won the
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
+
+In 0.8.1 (since 0.8.0):
+
+- `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by
+  the bot's bid, and "Set up a deal" says dealing can take a few seconds.
 
 In 0.8.0 (since 0.7.0):
 
@@ -624,7 +630,11 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-06: 0.8.0 is live at `https://cardsim-euchre.fly.dev`** (advice
+- **Deployed: 0.8.1 is live at `https://cardsim-euchre.fly.dev`** (FAQ wording), by
+  the `Deploy` Action (run 47721058529 on the `v0.8.1` tag push; all steps passed,
+  including its `/healthz` smoke check). Checked after it from outside: `/healthz` 200
+  (`/faq` is behind the invite gate, so its text was not checked from outside).
+- 0.8.0 (2026-12-06; advice
   weighted by the opponent's bid, the Dealing… spinner, `auto_stop_machines =
   'suspend'`), by the `Deploy` Action (run 47699714329 on the `v0.8.0` tag push; all
   steps passed, including its `/healthz` smoke check). Checked after it from outside:
