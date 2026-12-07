@@ -406,28 +406,32 @@ def _show_tool(name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
     print(f"  [{name}({shown}) -> {status}]", file=sys.stderr)
 
 
-def _coach_source(choice: str) -> Any:
+def _coach_source(choice: str, line: str = "two_handed") -> Any:
     """Return the :class:`~cardsim.assistant.registry.CoachSource` for ``--coach``.
 
     ``auto`` follows the Langfuse ``production`` label when the keys are set and the
     package is installed, else the bundled default; ``production`` (or any label)
-    always follows it; a version number fixes the version.
+    always follows it; a version number fixes the version. Each coach line gets its
+    own source: a version of another line gives this line its bundled default.
     """
+    from cardsim.assistant.coaches import all_versions
     from cardsim.assistant.registry import CoachSource
     from cardsim.assistant.tracing import langfuse_client, langfuse_configured
 
-    if choice in list_versions():
-        return CoachSource(version=choice)
+    if choice in list_versions(line):
+        return CoachSource(version=choice, line=line)
+    if choice in all_versions():
+        return CoachSource(line=line)
     if choice == "auto" and not langfuse_configured():
-        return CoachSource()
+        return CoachSource(line=line)
     try:
         client = langfuse_client()
     except RuntimeError as exc:
         if choice == "auto":
             print(f"coach: not following the production label ({exc})", file=sys.stderr)
-            return CoachSource()
+            return CoachSource(line=line)
         raise SystemExit(f"--coach {choice}: {exc}") from exc
-    return CoachSource(client, label="production" if choice == "auto" else choice)
+    return CoachSource(client, label="production" if choice == "auto" else choice, line=line)
 
 
 def _tracer(kind: str, state_dir: str, trace_dir: str | None) -> Tracer:
@@ -454,10 +458,18 @@ def cmd_assistant(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    session = TableSession.from_file(args.table, game=_game(args.config), samples=args.samples,
-                                     pass_mode=args.pass_mode,
-                                     results_dir=args.results_dir)  # fmt: skip
-    choice = _coach_source(args.coach).current()
+    four = args.variant == "four_handed"
+    if four:
+        from cardsim.assistant.four_handed.tools import FourHandedSession
+
+        kw = {"game": load_game(args.config)} if args.config else {}
+        session: Any = FourHandedSession.from_file(args.table, samples=args.samples,
+                                                   results_dir=args.results_dir, **kw)  # fmt: skip
+    else:
+        session = TableSession.from_file(args.table, game=_game(args.config),
+                                         samples=args.samples, pass_mode=args.pass_mode,
+                                         results_dir=args.results_dir)  # fmt: skip
+    choice = _coach_source(args.coach, session.line).current()
     coach = choice.coach
     model = args.model or (coach.model if args.backend == "anthropic" else None)
     try:
@@ -503,7 +515,12 @@ def _assistant_loop(args: argparse.Namespace, session: TableSession, backend: An
             print("(conversation cleared)")
             continue
         if line == "/table":
-            print(_table_text(session.tracker) if session.tracker else "(no hand)")
+            if session.tracker is None:
+                print("(no hand)")
+            elif session.line == "two_handed":
+                print(_table_text(session.tracker))
+            else:
+                print(json.dumps(session.tracker.summary(), indent=2))
             continue
         try:
             print(f"coach> {bot.ask(line)}")
@@ -542,8 +559,11 @@ def cmd_play_web(args: argparse.Namespace) -> None:
 
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     source = _coach_source(args.coach) if factory is not None else None
-    if source is not None:
-        first = source.current()  # fetch the label at startup (and log a fallback)
+    source4 = _coach_source(args.coach, "four_handed") if factory is not None else None
+    for src in (source, source4):
+        if src is None:
+            continue
+        first = src.current()  # fetch the label at startup (and log a fallback)
         print(f"coach: version {first.coach.version}"
               + (f" from Langfuse prompt version {first.prompt['version']}" if first.prompt
                  else f" (bundled; {first.reason})" if first.reason else " (bundled)"),
@@ -565,7 +585,9 @@ def cmd_play_web(args: argparse.Namespace) -> None:
 
     def four_handed() -> Any:
         return four(seed=args.seed, samples=args.samples, bot=args.bot,
-                    results_dir=args.results_dir)  # fmt: skip
+                    results_dir=args.results_dir, backend_factory=factory,
+                    coach_effort=args.effort, coach_max_steps=6 if public else 8,
+                    lock_effort=public, coach_source=source4, tracer=tracer)  # fmt: skip
 
     def new_game() -> VariantGames:
         return VariantGames({"two_handed": two_handed, "four_handed": four_handed},
@@ -794,6 +816,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--trace-dir", help="JSONL trace folder (default <state-dir>/coach_traces)")
 
     sp = sub.add_parser("assistant", help="chat with the LLM coach about a tracked hand")
+    sp.add_argument("--variant", choices=("two_handed", "four_handed"), default="two_handed",
+                    help="which game's coach (four_handed: the 4h coach line; its --coach "
+                    "default is that line's default version)")  # fmt: skip
     sp.add_argument("--config", help="TOML rules file for a new hand (default: standard)")
     sp.add_argument("--table", default="table.json", help="tracked-hand file")
     sp.add_argument("--backend", choices=BACKENDS, default="anthropic",

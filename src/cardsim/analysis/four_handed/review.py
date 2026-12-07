@@ -10,6 +10,7 @@ its points: making it as makers, or euchring the makers as defenders.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 import numpy as np
@@ -126,6 +127,7 @@ def review_hand(
     *,
     n_samples: int = 200,
     win_samples: int = 100,
+    on_decision: Callable[[dict[str, Any], FourHandedTracker, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Review every decision the player made this hand, and their side's win chance.
 
@@ -137,6 +139,10 @@ def review_hand(
         Worlds per decision analysis (as for a hint, so the figures match).
     win_samples : int, default 100
         Worlds per win-chance estimate.
+    on_decision : callable, optional
+        Called as ``on_decision(decision, before, analysis)`` for each decision, with
+        the tracker just before it and its :func:`advise` output (the coach adds
+        reasons to the worst and best moves from these, without analyzing again).
 
     Returns
     -------
@@ -187,6 +193,8 @@ def review_hand(
         }
         by_event[k] = len(decisions)
         decisions.append(d)
+        if on_decision is not None:
+            on_decision(d, before, a)
     if not decisions:
         raise ValueError("you have not made a decision yet this hand")
 

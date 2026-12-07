@@ -20,6 +20,10 @@ Examples::
     uv run python scripts/coach_registry.py rollback
     uv run python scripts/coach_registry.py rollback --to 1.0.0
 
+    # the four-handed coach line has its own prompt, `coach-4h`
+    uv run python scripts/coach_registry.py push --line four_handed
+    uv run python scripts/coach_registry.py status --line four_handed
+
 Needs ``uv sync --extra trace`` and the ``LANGFUSE_PUBLIC_KEY``, ``LANGFUSE_SECRET_KEY``
 and ``LANGFUSE_BASE_URL`` (or ``LANGFUSE_HOST``) environment variables. The hosted app
 picks up a label move within a few minutes, without a redeploy.
@@ -30,7 +34,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from cardsim.assistant.coaches import list_versions, tools_fingerprint
+from cardsim.assistant.coaches import lines, list_versions, tools_fingerprint
 from cardsim.assistant.registry import (
     RegistryError,
     promote,
@@ -55,30 +59,34 @@ def main() -> None:
     p.add_argument("--runs-dir", default="results/coach_evals")
     p = sub.add_parser("rollback", help="move `production` back")
     p.add_argument("--to", help="coach version (default: the one labelled `previous`)")
+    ap.add_argument("--line", default="two_handed", choices=lines(),
+                    help="coach line (its own Langfuse prompt); promote and rollback --to "
+                    "take it from the version")  # fmt: skip
     a = ap.parse_args()
 
     try:
         client = langfuse_client()
         if a.cmd == "push":
-            lines = push(client, a.versions or None, a.candidate) or ["nothing to push"]
+            out = push(client, a.versions or None, a.candidate, a.line) or ["nothing to push"]
         elif a.cmd == "status":
-            tools, bundled = tools_fingerprint(), set(list_versions())
-            lines = []
-            for v, r in sorted(remote_versions(client).items(), key=lambda x: x[1].prompt_version):
+            tools, bundled = tools_fingerprint(a.line), set(list_versions(a.line))
+            out = []
+            remote = remote_versions(client, a.line)
+            for v, r in sorted(remote.items(), key=lambda x: x[1].prompt_version):
                 note = "" if v in bundled else "  (not in this build)"
                 if r.config.get("tools_fingerprint") != tools:
                     note += "  (other tools)"
-                lines.append(f"prompt v{r.prompt_version}: coach {v}  "
+                out.append(f"prompt v{r.prompt_version}: coach {v}  "
                              f"[{', '.join(r.labels)}]  {r.config.get('commit') or ''}{note}")  # fmt: skip
-            lines = lines or ["no coach versions in Langfuse; run `push`"]
+            out = out or ["no coach versions in Langfuse; run `push`"]
         elif a.cmd == "promote":
-            lines = promote(client, a.version, a.run, a.runs_dir)
+            out = promote(client, a.version, a.run, a.runs_dir)
         else:
-            lines = rollback(client, a.to)
+            out = rollback(client, a.to, None if a.to else a.line)
         client.flush()
     except (RegistryError, RuntimeError, ValueError) as exc:
         sys.exit(f"coach_registry {a.cmd}: {exc}")
-    print("\n".join(lines))
+    print("\n".join(out))
 
 
 if __name__ == "__main__":

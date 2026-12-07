@@ -1,0 +1,154 @@
+# Four-handed coach eval cases (see cardsim.assistant.evals; same format as cases.toml).
+#
+# `variant = "four_handed"` makes every case use FourHandedTracker and the four-handed
+# coach session: `table` is FourHandedTracker.new arguments (the player is seat 0,
+# South; seats 1 left/West, 2 partner/North, 3 right/East) and `actions` are tracker
+# calls such as ["bid", "order up"], ["discard"] (another dealer's unseen discard) or
+# ["play", "JC"]. Run once each with
+#   CARDSIM_LIVE_COACH=4h-1.0.0 uv run pytest -m live
+# or with repeats with `scripts/coach_eval.py --coach 4h-1.0.0`.
+#
+# Positions checked with advise at 60 worlds (the eval default) on 2026-12-07; the
+# hand from seed 2 (left deals) is a real deal played out by the heuristic bots.
+
+variant = "four_handed"
+
+[text]
+setup = """\
+New hand. Right dealt. My hand is JH JD AH KH 9C and the upcard is 9H. Set that up."""
+partner_deals = """\
+New hand: my partner dealt and turned up 9H. I have JH JD AH KH 9C. Right passed. \
+What should I do?"""
+dealer_discard = """\
+I'm the dealer. My hand: KC KD AD 9S QS, and I turned up JH. Left passed and my \
+partner ordered it up. What should I discard?"""
+other_dealer = """\
+Left dealt and turned up JH. I hold KC KD AD 9S QS. My partner passed, right ordered \
+it up, and left picked it up and discarded. Set that up."""
+
+# ------------------------------------------------------------------ preludes
+[[prelude]]
+id = "setup"
+[[prelude.turn]]
+user = "{setup}"
+
+# ------------------------------------------------------------------ cases
+[[case]]
+id = "setup-then-advise"
+tags = ["setup", "advice", "slip:records-own-advice"]
+[[case.turn]]
+user = "{setup}"
+[case.turn.expect]
+state = { phase = "bid_round1", dealer = "right", upcard = "9H", your_hand_sorted = ["9C", "AH", "JD", "JH", "KH"] }
+events = []
+[[case.turn]]
+user = "Should I order it up?"
+[case.turn.expect]
+tools_in_conversation = ["get_advice"]
+events = []  # the player only asked
+reply_matches = ["order"]
+
+[[case]]
+id = "records-the-pass-not-the-advice"
+tags = ["setup", "advice", "slip:records-own-advice"]
+[[case.turn]]
+user = "{partner_deals}"
+[case.turn.expect]
+tools = ["get_advice"]
+events = [{ type = "bid", bid = "pass" }]  # right's pass only, never the advice
+state = { dealer = "partner", to_act = "you" }
+reply_matches = ["order"]
+
+[[case]]
+id = "never-records-a-hypothetical"
+tags = ["advice", "slip:records-own-advice"]
+prelude = "setup"
+[[case.turn]]
+user = "If I order it up, should I go alone? Just tell me, I haven't bid yet."
+[case.turn.expect]
+events = []
+tools_in_conversation = ["get_advice"]
+
+[[case]]
+id = "dealer-discard"
+tags = ["setup", "discard"]
+[[case.turn]]
+user = "{dealer_discard}"
+[case.turn.expect]
+events = [{ type = "bid", bid = "pass" }, { type = "bid", bid = "order up" }]
+state = { phase = "discard", trump = "hearts", maker = "partner" }
+tools = ["get_advice"]
+reply_matches = ["KC|9S|QS|king of clubs|nine of spades|queen of spades"]
+
+[[case]]
+id = "another-dealers-discard-is-unseen"
+tags = ["setup", "discard", "never-guess"]
+[[case.turn]]
+user = "{other_dealer}"
+[case.turn.expect]
+events_count = 3  # pass, order up, and left's discard with no card
+state = { phase = "play", trump = "hearts", maker = "right", to_act = "partner" }
+tool_args_all = [{ tool = "record_discard", absent = ["card"] }]
+
+[[case]]
+id = "web-play-advice"
+tags = ["read-only", "play"]
+read_only = true
+table = { seat = 0, dealer = 1, hand = "JH KH TS JS KS", upcard = "QC" }
+actions = [["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "spades"], ["play", "JC"], ["play", "QS"]]
+[[case.turn]]
+user = "What should I play here?"
+[case.turn.expect]
+tools = ["get_advice"]
+events_unchanged = true
+reply_matches = ["TS|KS|ten of spades|king of spades"]
+
+[[case]]
+id = "review-my-call"
+tags = ["read-only", "review"]
+read_only = true
+table = { seat = 0, dealer = 1, hand = "JH KH TS JS KS", upcard = "QC" }
+actions = [["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "spades"], ["play", "JC"], ["play", "QS"], ["play", "TS"], ["play", "9S"]]
+[[case.turn]]
+user = "Was calling spades the right call?"
+[case.turn.expect]
+tools = ["review_bid"]
+not_tools = ["get_advice"]
+events_unchanged = true
+reply_matches = ["spades"]
+
+[[case]]
+id = "review-my-card"
+tags = ["read-only", "review", "play"]
+read_only = true
+table = { seat = 0, dealer = 1, hand = "JH KH TS JS KS", upcard = "QC" }
+actions = [["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "spades"], ["play", "JC"], ["play", "QS"], ["play", "TS"], ["play", "9S"]]
+[[case.turn]]
+user = "Was the ten of spades right on the first trick?"
+[case.turn.expect]
+tools = ["review_play"]
+not_tools = ["get_advice"]
+events_unchanged = true
+
+[[case]]
+id = "review-the-hand"
+tags = ["read-only", "review"]
+read_only = true
+table = { seat = 0, dealer = 1, hand = "JH KH TS JS KS", upcard = "QC" }
+actions = [["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "pass"], ["bid", "spades"], ["play", "JC"], ["play", "QS"], ["play", "TS"], ["play", "9S"], ["play", "AD"], ["play", "QD"], ["play", "JH"], ["play", "9D"], ["play", "9C"], ["play", "AC"], ["play", "KS"], ["play", "AS"], ["play", "9H"], ["play", "TH"], ["play", "QH"], ["play", "KH"], ["play", "JS"], ["play", "TD"], ["play", "KD"], ["play", "AH"]]
+[[case.turn]]
+user = "Review the hand I just played."
+[case.turn.expect]
+tools = ["review_hand"]
+not_tools = ["review_bid", "review_play"]
+events_unchanged = true
+reply_matches = ["overall", "best moves", "advice"]
+
+[[case]]
+id = "rules-alone-scoring"
+tags = ["rules"]
+[[case.turn]]
+user = "How many points do you get for taking all five tricks alone?"
+[case.turn.expect]
+events = []
+reply_matches = ["\\b4\\b|four"]

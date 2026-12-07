@@ -245,6 +245,29 @@ On `develop`, not released (since 0.8.1):
   and when your partner goes alone the whole hand plays out at once (the board then shows
   only the last trick; the log has every card).
 
+- `feature/four-handed-coach` (PR3): **the four-handed coach.** Coach configs are now
+  per line (`coach_configs/two_handed/`, `coach_configs/four_handed/`), each with its
+  own lock, default version and tools fingerprint; four-handed versions are
+  `4h-X.Y.Z`, default `4h-1.0.0`, and the Langfuse prompt is `coach-4h`
+  (`coach_registry.py --line`). Sessions own tool dispatch (`TableSession` /
+  `FourHandedSession` `tool_specs` and `run_tool`, the variant part `coach_tools`), so
+  the agent is variant-free. `assistant/four_handed/` has the tools (set up the hand,
+  record bids, discards and plays with the bid guard, `get_advice`, `review_bid`,
+  `review_play` (a discard is reviewed by naming its card), `review_hand`,
+  `explain_rules`) and plain-words reasons from the point count (order up 12, call 11,
+  alone 17 with the right bower). `odds_in_words` / `cost_in_words` moved to
+  `assistant/words.py`, the web chat to the `web/coach.py` mixin shared by both games.
+  The four-handed web game has the coach (chat, Clear, resets on new hand, undo and
+  practice deals); `cardsim assistant --variant four_handed`. Evals: `Case.variant`,
+  scorers dispatch on the table, `evals/coach/cases_4h.toml` (10 cases); live run
+  `CARDSIM_LIVE_COACH=4h-1.0.0 pytest -m live`: **10/10** on the second run (the first
+  run gave 6/10; fixed a scorer bug on "order up" and told the coach to record another
+  dealer's discard with no card). The two-handed tools fingerprint (`672dc18f8ca8`) and
+  locks are unchanged. Left: push `coach-4h` to Langfuse and label it `production`
+  (owner's call; until then the bundled 4h-1.0.0 is used), a Langfuse dataset for the
+  4h cases (`--upload` refuses them for now), study lookups for the four-handed coach
+  after PR4, and inference from passes in its worlds.
+
 In 0.8.1 (since 0.8.0):
 
 - `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by

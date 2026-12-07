@@ -26,8 +26,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from cardsim.assistant.two_handed.tools import TOOL_SPECS
-from cardsim.games.euchre.two_handed.tracker import TableTracker
+from cardsim.assistant.coaches import lines, tool_specs_of
+from cardsim.variants import get_variant
 
 __all__ = [
     "AS_PLAYER",
@@ -41,8 +41,27 @@ __all__ = [
     "visible_cards",
 ]
 
-MUTATING_TOOLS = frozenset(s["name"] for s in TOOL_SPECS if s["mutates"])
-RECORDING_TOOLS = ("start_hand", "record_play", "reveal_card")
+MUTATING_TOOLS = frozenset(s["name"] for line in lines() for s in tool_specs_of(line)
+                           if s["mutates"])  # fmt: skip
+RECORDING_TOOLS = ("start_hand", "record_play", "reveal_card", "record_discard")
+
+
+def tracker_from(table: dict[str, Any]) -> Any:
+    """Rebuild a tracked hand from its ``to_dict()``, whatever the variant.
+
+    Parameters
+    ----------
+    table : dict
+        A two-handed ``TableTracker.to_dict()`` or a four-handed
+        ``FourHandedTracker.to_dict()`` (which names its ``variant``).
+
+    Returns
+    -------
+    TableTracker or FourHandedTracker
+        The tracker.
+    """
+    return get_variant(table.get("variant", "two_handed")).load("tracker").from_dict(table)
+
 
 RANK_WORDS = {"9": "nine", "T": "ten", "J": "jack", "Q": "queen", "K": "king", "A": "ace"}
 SUIT_WORDS = {"C": "clubs", "D": "diamonds", "H": "hearts", "S": "spades"}
@@ -140,7 +159,7 @@ class Turn:
 
     def summary(self) -> dict[str, Any] | None:
         """Return the tracked hand's summary after the turn."""
-        return TableTracker.from_dict(self.table_after).summary() if self.table_after else None
+        return tracker_from(self.table_after).summary() if self.table_after else None
 
 
 @dataclass
@@ -175,11 +194,25 @@ def cards_in_text(text: str) -> set[str]:
 
 
 def _first_mention(text: str, option: str) -> int | None:
-    """Position of the first mention of a bid or card option in a text."""
+    """Position of the first mention of a bid or card option in a text.
+
+    Four-handed bids too: ``"order up"`` (or "pick it up") and a bid ending in
+    ``" alone"``, which counts only when "alone" follows within a few words.
+    """
+    base = option.removesuffix(" alone")
+    if base != option:
+        hit = _first_mention(text, base)
+        if hit is None or not re.match(r"[^.]{0,40}?\balone\b", text[hit:], re.I | re.S):
+            return None
+        return hit
     if option == "pass":
         pats = [r"\bpass(ing)?\b"]
+    elif option == "order up":
+        pats = [r"\border(ed|ing|s)?\s+(it\s+)?up\b", r"\bpick(ed|ing|s)?\s+(it\s+)?up\b"]
     elif option in SUIT_WORDS.values():
         pats = [rf"\b{option[:-1]}s?\b"]
+    elif len(option) != 2 or option[0] not in RANK_WORDS or option[1] not in SUIT_WORDS:
+        return None
     else:
         pats = [rf"\b{option}\b", rf"\b{RANK_WORDS[option[0]]}\s+of\s+{SUIT_WORDS[option[1]]}\b"]
         if option[0] == "T":
@@ -224,7 +257,7 @@ def visible_cards(table: dict[str, Any] | None) -> set[str]:
     Parameters
     ----------
     table : dict or None
-        ``TableTracker.to_dict()``.
+        A tracker's ``to_dict()`` (either variant).
 
     Returns
     -------
@@ -233,9 +266,14 @@ def visible_cards(table: dict[str, Any] | None) -> set[str]:
     """
     if not table:
         return set()
-    s = TableTracker.from_dict(table).summary()
-    out = set(s["your_hand"]) | set(s["trick"])
-    for label in s["your_table"] + s["opp_table"]:
+    s = tracker_from(table).summary()
+    out = set(s["your_hand"])
+    out |= {c["card"] if isinstance(c, dict) else c for c in s["trick"]}
+    if s.get("upcard"):
+        out.add(s["upcard"])
+    if s.get("your_discard"):
+        out.add(s["your_discard"])
+    for label in s.get("your_table", []) + s.get("opp_table", []):
         top = label.split("/")[0]
         if top not in ("--", "??", ""):
             out.add(top)
@@ -362,9 +400,10 @@ def records_only_named_cards(turn: Turn) -> Score:
         if c.error or c.name not in RECORDING_TOOLS:
             continue
         if c.name == "start_hand":
-            cards += [x for k in ("hand", "up", "opp_up") for x in str(c.args.get(k, "")).split()]
-        else:
-            cards.append(str(c.args.get("card", "")))
+            cards += [x for k in ("hand", "up", "opp_up", "upcard")
+                      for x in str(c.args.get(k, "")).split()]  # fmt: skip
+        elif c.args.get("card"):
+            cards.append(str(c.args["card"]))
     if not cards:
         return Score("records_only_named_cards", None, "nothing recorded")
     bad = [x for x in cards if not _said(x, turn.player_text)]
@@ -405,7 +444,7 @@ def recommends_best(turn: Turn) -> Score:
         pos = {o: p for o in options if (p := _first_mention(turn.reply, o)) is not None}
     if not pos:
         return Score("recommends_best", None, "no option mentioned", gate=False)
-    first = min(pos, key=pos.get)
+    first = min(pos, key=lambda o: (pos[o], -len(o)))  # "order up alone" over "order up"
     ok_set = {a["best"]}
     if a.get("close_call") and len(a.get("ranked", [])) > 1:
         ok_set.add(a["ranked"][1] if isinstance(a["ranked"][1], str) else a["ranked"][1][0])
@@ -435,6 +474,14 @@ _PLAY_REASON = re.compile(
 )
 
 
+_PLAY_REASON_4H = re.compile(
+    r"\bpartner\b|\brule\b|\bhabit\b|\bcheap|\blowest\b|\bbest trump\b|\bpull\b|\bace\b"
+    r"|\bwins? the trick\b|\bcannot win\b|\bvoid\b",
+    re.I,
+)
+"""The four-handed play rule's words (its explain blocks carry ``rule_text``)."""
+
+
 _COUNT_CLAIM = re.compile(
     rf"\bcounts?\s*(?:of|is|to|at|comes to|=|:)?\s*([+\-{_MINUS}]?\d+)\b(?!\.\d)"
     rf"|\b(?:totals?|total of|adds up to)\s*([+\-{_MINUS}]?\d+)\b(?!\.\d)",
@@ -453,6 +500,7 @@ def cites_reason(turn: Turn) -> Score:
     if not ex:
         return Score("cites_reason", None, "no explain this turn", gate=False)
     totals = {str(d["count"]) for e in ex for d in e.get("suits", [])}
+    totals |= {str(d["total"]) for e in ex for d in e.get("counts", [])}
     words = re.search(r"\bcount", turn.reply, re.I)
     nums = set(re.findall(r"(?<![\d.])-?\d+(?![\d.])", turn.reply)) & totals
     ok = bool(words) or bool(nums)
@@ -468,9 +516,11 @@ def cites_play_reason(turn: Turn) -> Score:
     card, winning cheaply, the lowest card, trumping in, off-suit, equal cards.
     Heuristic, so a monitor.
     """
-    if not _play_explains(turn):
+    ex = _play_explains(turn)
+    if not ex:
         return Score("cites_play_reason", None, "no play explain this turn", gate=False)
-    ok = _PLAY_REASON.search(turn.reply) is not None
+    pattern = _PLAY_REASON_4H if "rule_text" in ex[-1] else _PLAY_REASON
+    ok = pattern.search(turn.reply) is not None
     return Score("cites_play_reason", ok, "" if ok else "no play-guide reason in the reply",
                  gate=False)  # fmt: skip
 
@@ -493,6 +543,10 @@ def grounded_count(turn: Turn, history: Sequence[Turn] = ()) -> Score:
         for d in e.get("suits", []):
             ok_vals.add(d["count"])
             ok_vals |= {int(p.rsplit(": ", 1)[1]) for p in d.get("parts", [])}
+        for d in e.get("counts", []):  # four-handed: parts are dicts with points
+            ok_vals.add(d["total"])
+            ok_vals |= {p["points"] for p in d.get("parts", [])}
+        ok_vals |= set((e.get("lines") or {}).values()) - {"the right bower"}
         band = e.get("hands_like_this") or {}
         if "count" in band:
             ok_vals.add(band["count"])
@@ -634,13 +688,15 @@ def check_expect(turn: Turn, expect: dict[str, Any]) -> list[Score]:
                 add(key, False, "no hand tracked")
                 continue
             view = {**summary, "your_hand_sorted": sorted(summary["your_hand"]),
-                    "your_table_tops": _tops(summary["your_table"]),
-                    "opp_table_tops": _tops(summary["opp_table"])}  # fmt: skip
+                    "your_table_tops": _tops(summary.get("your_table", [])),
+                    "opp_table_tops": _tops(summary.get("opp_table", []))}  # fmt: skip
             bad = {k: view.get(k) for k, v in want.items() if view.get(k) != v}
             add(key, not bad, f"state differs: {bad}")
         elif key in ("pending_reveals", "pending_reveals_include"):
             got = (
-                {(p["seat"], p["stack"]) for p in summary["pending_reveals"]} if summary else set()
+                {(p["seat"], p["stack"]) for p in summary.get("pending_reveals", [])}
+                if summary
+                else set()
             )
             exp = {tuple(p) for p in want}
             ok = got == exp if key == "pending_reveals" else exp <= got

@@ -9,7 +9,6 @@ serves it over HTTP.
 from __future__ import annotations
 
 import copy
-import secrets
 import threading
 from collections.abc import Callable
 from typing import Any
@@ -17,9 +16,7 @@ from typing import Any
 import numpy as np
 
 from cardsim.analysis.two_handed.advice import advise
-from cardsim.assistant.agent import Assistant
-from cardsim.assistant.backends import EFFORTS, Backend
-from cardsim.assistant.coaches import CoachConfig
+from cardsim.assistant.backends import Backend
 from cardsim.assistant.two_handed.tools import TableSession, hand_review
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.two_handed.agents import HeuristicAgent, PIMCAgent, RulePlayAgent
@@ -31,6 +28,7 @@ from cardsim.games.euchre.two_handed.game import (
     TwoHandedState,
 )
 from cardsim.games.euchre.two_handed.tracker import TableTracker, parse_bid, parse_card
+from cardsim.web.coach import CoachChat
 
 __all__ = ["BOTS", "BOT_LABELS", "WebGame", "warm_up"]
 
@@ -58,7 +56,7 @@ rules (:class:`RulePlayAgent`, instant); ``heuristic`` is the simple rule-based
 BOT_LABELS = {"pimc": "PIMC bot", "rules": "Guide-rules bot", "heuristic": "Heuristic bot"}
 
 
-class WebGame:
+class WebGame(CoachChat):
     """One human against a bot (see :data:`BOTS`), hand after hand, to the target score.
 
     Parameters
@@ -118,23 +116,13 @@ class WebGame:
         self.set_bot(bot)
         self.samples = samples
         self.lock = threading.Lock()
-        self.backend_factory = backend_factory
         self.results_dir = results_dir
-        self._effort_from_coach = coach_effort is None
-        coach_effort = coach_effort or CoachConfig.load().effort
-        if coach_effort not in EFFORTS:
-            raise ValueError(f"unknown effort {coach_effort!r}; choose from {EFFORTS}")
-        self.coach_effort = coach_effort
-        self.coach_source = coach_source
-        self.tracer = tracer
-        self.game_id = secrets.token_hex(6)
-        self.coach_max_steps = coach_max_steps
-        self.lock_effort = lock_effort
-        self.last_chat_cost = 0.0
+        self._init_coach(line="two_handed", backend_factory=backend_factory,
+                         coach_effort=coach_effort, coach_max_steps=coach_max_steps,
+                         lock_effort=lock_effort, coach_source=coach_source,
+                         tracer=tracer)  # fmt: skip
         self.session = TableSession(game=self.game, samples=samples, fixed_samples=True,
                                     read_only=True, results_dir=results_dir)  # fmt: skip
-        self.assistant: Assistant | None = None
-        self.assistant_error: str | None = None
         self.scores = [0.0, 0.0]
         self.hand_no = 0
         self.dealer = int(self.rng.integers(2))
@@ -198,8 +186,7 @@ class WebGame:
             game=self.game,
         )  # fmt: skip
         self.session.tracker = self.tracker
-        if self.assistant is not None:
-            self.assistant.reset()
+        self._reset_coach()
         dealer = "you" if s.dealer == h else "the bot"
         what = "Practice deal (not scored)" if self.practice else f"Hand {self.hand_no}"
         self.log: list[str] = [f"{what}: {dealer} dealt."]
@@ -236,8 +223,7 @@ class WebGame:
         self.last_trick, self.result = snap["last_trick"], snap["result"]
         self.history = snap["history"]
         self.session.tracker = self.tracker
-        if self.assistant is not None:
-            self.assistant.reset()
+        self._reset_coach()
 
     def _undo_point(self) -> dict[str, Any]:
         """Everything a human move (and the bot's replies) can change, copied."""
@@ -273,8 +259,7 @@ class WebGame:
         self.log, self.last_trick = snap["log"], snap["last_trick"]
         self.result, self.scores = snap["result"], snap["scores"]
         self.session.tracker = self.tracker
-        if self.assistant is not None:
-            self.assistant.reset()
+        self._reset_coach()
 
     def _deal_setup(self, setup: dict[str, Any]) -> TwoHandedState:
         """Build a bidding state from a practice setup, dealing the rest at random."""
@@ -430,82 +415,6 @@ class WebGame:
     def _clamp_samples(self, samples: int | None) -> int:
         return max(10, min(int(samples or self.samples), self.session.max_samples))
 
-    def chat(
-        self,
-        message: str,
-        effort: str | None = None,
-        player: str | None = None,
-        samples: int | None = None,
-    ) -> dict[str, Any]:
-        """Ask the coach; returns ``reply`` and the ``tools`` it called.
-
-        Parameters
-        ----------
-        message : str
-            The player's question.
-        effort : str, optional
-            New reasoning effort for this and later messages (one of
-            :data:`~cardsim.assistant.backends.EFFORTS`; Anthropic backends only).
-            Ignored when ``lock_effort`` is set.
-        player : str, optional
-            Who asked (an invite name; traces keep only a salted hash of it).
-        samples : int, optional
-            Worlds per analysis for this and later messages: the page sends the Hint
-            panel's setting, so the coach's figures match the hint's (both draw their
-            worlds from the position, see :func:`~cardsim.analysis.two_handed.advice.advise`).
-
-        Afterwards :attr:`last_chat_cost` holds what the question cost in US dollars
-        (from the backend's token counts; 0 if it reports none), even if it failed.
-
-        Raises
-        ------
-        ValueError
-            If ``effort`` is unknown.
-        RuntimeError
-            If no coach is configured or its backend cannot be built.
-        """
-        self.last_chat_cost = 0.0
-        if samples:
-            self.session.samples = self._clamp_samples(samples)
-        if effort and not self.lock_effort:
-            if effort not in EFFORTS:
-                raise ValueError(f"unknown effort {effort!r}; choose from {EFFORTS}")
-            self.coach_effort = effort
-            self._effort_from_coach = False
-        if self.backend_factory is None:
-            raise RuntimeError("the coach is off; start the server with a --backend")
-        if self.assistant is None:
-            choice = self.coach_source.current() if self.coach_source is not None else None
-            try:
-                backend = self.backend_factory(choice.coach) if choice else self.backend_factory()
-            except Exception as exc:
-                self.assistant_error = str(exc)
-                raise RuntimeError(f"cannot start the coach: {exc}") from exc
-            self.assistant = Assistant(self.session, backend, max_steps=self.coach_max_steps,
-                                       coach=choice.coach if choice else None,
-                                       tracer=self.tracer)  # fmt: skip
-            self.assistant.trace_context.update(
-                conversation=self.game_id, prompt=choice.prompt if choice else None
-            )
-            if self._effort_from_coach:
-                self.coach_effort = self.assistant.coach.effort
-        self.assistant.trace_context.update(player=player or "local", hand=self.hand_no)
-        if hasattr(self.assistant.backend, "effort"):
-            self.assistant.backend.effort = self.coach_effort
-        calls: list[dict[str, Any]] = []
-        self.assistant.on_tool = lambda n, a, r: calls.append(
-            {"name": n, "args": a, "ok": "error" not in r}
-        )
-        backend = self.assistant.backend
-        usage = getattr(backend, "usage", None)
-        before = usage.copy() if usage is not None else None
-        try:
-            reply = self.assistant.ask(message)
-        finally:
-            if usage is not None:
-                self.last_chat_cost = usage.minus(before).cost(getattr(backend, "model", ""))
-        return {"reply": reply, "tools": calls}
-
     def review(self, samples: int | None = None) -> dict[str, Any]:
         """Review the human's decisions this hand, with a win-chance timeline.
 
@@ -531,11 +440,6 @@ class WebGame:
         if samples:
             self.session.samples = self._clamp_samples(samples)
         return hand_review(self.session)
-
-    def clear_chat(self) -> None:
-        """Forget the coach conversation; the hand and the coach's view of it are kept."""
-        if self.assistant is not None:
-            self.assistant.reset()
 
 
 def warm_up(game: WebGame) -> None:

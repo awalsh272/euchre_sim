@@ -38,7 +38,8 @@ class Variant:
     parts : dict of str to str
         Part name -> ``"module:attribute"``. Known parts: ``game_cls``, ``agents`` (bot
         name -> factory), ``tracker``, ``advise``, ``review``, ``web_game``,
-        ``warm_up``.
+        ``warm_up``, ``coach_tools`` (the coach line's tool specs) and
+        ``coach_session`` (the coach's session class).
     coach_line : str
         Folder of the variant's coach configs under ``assistant/coach_configs``.
     coach_prompt : str
@@ -134,6 +135,8 @@ register_variant(
             "review": "cardsim.analysis.two_handed.review:review_hand",
             "web_game": "cardsim.web.two_handed:WebGame",
             "warm_up": "cardsim.web.two_handed:warm_up",
+            "coach_tools": "cardsim.assistant.two_handed.tools:TOOL_SPECS",
+            "coach_session": "cardsim.assistant.two_handed.tools:TableSession",
         },
         coach_line="two_handed",
         coach_prompt="coach",
@@ -154,6 +157,8 @@ register_variant(
             "review": "cardsim.analysis.four_handed.review:review_hand",
             "web_game": "cardsim.web.four_handed:FourHandedWebGame",
             "warm_up": "cardsim.web.four_handed:warm_up",
+            "coach_tools": "cardsim.assistant.four_handed.tools:TOOL_SPECS",
+            "coach_session": "cardsim.assistant.four_handed.tools:FourHandedSession",
         },
         coach_line="four_handed",
         coach_prompt="coach-4h",

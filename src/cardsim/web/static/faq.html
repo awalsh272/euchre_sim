@@ -159,7 +159,21 @@ two-handed and four-handed keeps both matches: going back resumes your hand.</p>
 <p>Yes, from your seat only: every option is valued over many deals of the cards you cannot
 see, each played out double-dummy, for <b>your side's</b> expected points. A pass is valued
 with the rest of the bidding made by the heuristic bot (point count), and the deals do not
-yet use what the other players' passes tell you. The four-handed coach is not ready yet.</p>
+yet use what the other players' passes tell you.</p>
+
+<h3 id="four-coach">Does the coach play four-handed too?<a class="self" href="#four-coach">#</a></h3>
+<p>Yes: switching the game menu to Four-handed euchre gives you the four-handed coach (its
+own versions, named 4h-1.0.0 and so on). It answers from your seat, for your side, with
+the same figures as the Hint panel, and explains bids with the bots’ point count: 3 per
+trump, 2 more for the right bower and 1 more for the left, 2 per off-suit ace, 1 per
+off-suit void when you hold 2 or more trumps, and in round 1 plus or minus 2 for who gets
+the upcard (2 more when it is the right bower). The bots order up at 12, name a suit in
+round 2 at 11 and go alone at 17 with the right bower. For a card it quotes the bots’
+partner-aware rule (lead your best trump when your side made it, an off-suit ace
+otherwise; play low when your partner is winning, else win as cheaply as you can) and
+says when the analysis disagrees. It also reviews your bids, discards, cards and whole
+hands, like the two-handed coach. Each game keeps its own conversation: switching the
+menu clears the chat.</p>
 </section>
 
 <!-- ================================================================= app -->

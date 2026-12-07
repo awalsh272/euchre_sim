@@ -67,6 +67,7 @@ run without asking.
   review, `web/four_handed.py`, the variant dropdown (both matches kept, `/api/variant`), four-seat board.
 - **PR3 `feature/four-handed-coach`**: `assistant/four_handed/` tools and explanations, coach line
   `four_handed/4h-1.0.0.toml` with its own lock, `CoachSource` keyed by variant, eval cases.
+  Done (see STATUS): coach lines keyed by variant, Langfuse prompt `coach-4h` (not pushed yet).
 - **PR4 `feature/four-handed-studies`**: `StudySpec.game`, four-handed roles, per-game pooling,
   `/dashboard?variant=four_handed`, pilot runs and findings.
 - **PR5 `feature/four-handed-methods`**: `analysis/tournament.py` (duplicate harness),

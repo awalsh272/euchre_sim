@@ -94,6 +94,41 @@ class TableSession:
     explain_play: bool = False
     _review: tuple[tuple[Any, ...], Any] | None = field(default=None, repr=False)
 
+    line = "two_handed"
+    """str: the coach line whose tools this session runs."""
+
+    def tool_specs(self, read_only: bool | None = None) -> list[dict[str, Any]]:
+        """Return this line's tool specs offered to the model (see :func:`tool_specs`).
+
+        Parameters
+        ----------
+        read_only : bool, optional
+            Leave out tools that change the hand (default :attr:`read_only`).
+
+        Returns
+        -------
+        list of dict
+            The specs.
+        """
+        return tool_specs(self.read_only if read_only is None else read_only)
+
+    def run_tool(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        """Run one tool call on this session (see :func:`run_tool`).
+
+        Parameters
+        ----------
+        name : str
+            Tool name.
+        args : dict or None
+            Arguments from the model.
+
+        Returns
+        -------
+        dict
+            The result, or ``{"error": ...}``.
+        """
+        return run_tool(self, name, args)
+
     @classmethod
     def from_file(cls, path: str | Path, **kwargs: Any) -> TableSession:
         """Open a session on a table file, loading it if it exists.

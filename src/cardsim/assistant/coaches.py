@@ -291,6 +291,8 @@ class CoachConfig:
             raise ValueError(f"coach version {version!r} is in line {found!r}, not {line!r}")
         path = config_dir(found) / f"{version}.toml"
         data = tomllib.loads(path.read_text())
+        if data.pop("line", found) != found:
+            raise ValueError(f"{path.name} names another line than its folder, {found!r}")
         if data.get("version") != version:
             raise ValueError(f"{path.name} says version {data.get('version')!r}")
         return cls(**data, line=found)

@@ -22,6 +22,9 @@ Examples::
     # list coach versions
     uv run python scripts/coach_eval.py --versions
 
+    # the four-handed coach: its own cases (picked when --coach is a 4h version)
+    uv run python scripts/coach_eval.py --coach 4h-1.0.0
+
     # also record the run in Langfuse: the cases sync to the dataset `coach-cases` and
     # each coach becomes an experiment with the scorers' results as scores (needs
     # `uv sync --extra trace` and the LANGFUSE_* variables); or upload a saved run
@@ -39,8 +42,9 @@ import json
 import sys
 from pathlib import Path
 
-from cardsim.assistant.coaches import CoachConfig, list_versions, tools_fingerprint
+from cardsim.assistant.coaches import CoachConfig, all_versions, line_of
 from cardsim.assistant.evals import (
+    CASES_4H,
     DEFAULT_CASES,
     CoachRun,
     compare,
@@ -103,7 +107,8 @@ def main() -> None:
     ap.add_argument("--effort", help="override the version's effort")
     ap.add_argument("--repeats", type=int, default=5)
     ap.add_argument("--tags", nargs="*", default=[], help="only cases with these tags or ids")
-    ap.add_argument("--cases", default=str(DEFAULT_CASES))
+    ap.add_argument("--cases", default=None,
+                    help=f"case file (default {DEFAULT_CASES}, or {CASES_4H} for a 4h coach)")  # fmt: skip
     ap.add_argument("--samples", type=int, default=60, help="worlds per analysis")
     ap.add_argument("--jobs", type=int, default=4, help="conversations at once")
     ap.add_argument("--out", default="results/coach_evals")
@@ -117,18 +122,22 @@ def main() -> None:
     )
     ap.add_argument("--upload-run", metavar="RUN", help="record a saved run in Langfuse")
     a = ap.parse_args()
+    if a.cases is None:
+        four = a.coach and line_of(a.coach[0]) == "four_handed"
+        a.cases = str(CASES_4H if four else DEFAULT_CASES)
 
     if a.upload_run:
         upload(a.upload_run, a.cases, a.jobs)
         return
+    if a.upload and Path(a.cases).name != DEFAULT_CASES.name:
+        sys.exit("--upload records only the two-handed cases (dataset coach-cases) so far")
     client = _client() if a.upload else None  # fail before spending money
 
     if a.versions:
-        tools = tools_fingerprint()
-        for v in list_versions():
+        for v in all_versions():
             c = CoachConfig.load(v)
-            ok = "" if c.tools_fingerprint == tools else "  (tools changed: cannot run)"
-            print(f"{v:8s} {c.model} / {c.effort}  {c.changelog}{ok}")
+            ok = "" if c.tools_match() else "  (tools changed: cannot run)"
+            print(f"{v:9s} {c.model} / {c.effort}  {c.changelog}{ok}")
         return
 
     if a.rescore:
@@ -157,7 +166,11 @@ def main() -> None:
     cases = load_cases(a.cases, a.tags)
     if not cases:
         sys.exit("no cases match")
-    runs = [CoachRun(CoachConfig.load(v), a.model, a.effort) for v in (a.coach or [None])]
+    line = "four_handed" if cases[0].variant == "four_handed" else "two_handed"
+    runs = [CoachRun(CoachConfig.load(v, None if v else line), a.model, a.effort)
+            for v in (a.coach or [None])]  # fmt: skip
+    if any(r.coach.line != line for r in runs):
+        sys.exit(f"the cases are {cases[0].variant}; give coaches of that line")
     n = len(cases) * a.repeats * len(runs)
     print(f"{n} conversations: {len(cases)} cases x {a.repeats} repeats x {len(runs)} coaches")
     folder, summary = run_suite(cases, runs, repeats=a.repeats, out_dir=a.out,
