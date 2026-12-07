@@ -1,7 +1,10 @@
-"""Local web game: play two-handed euchre against the heuristic bot, with hints and the coach.
+"""Local web game: play euchre against bots, with hints, reviews and the coach.
 
-:class:`~cardsim.web.two_handed.WebGame` holds the game; :func:`serve` exposes it over a
-small JSON API and serves the single-page UI:
+:class:`~cardsim.web.two_handed.WebGame` (two-handed) or
+:class:`~cardsim.web.four_handed.FourHandedWebGame` holds a match, and
+:class:`~cardsim.web.variants.VariantGames` holds one of each, switched from the page's
+variant menu. :func:`serve` exposes them over a small JSON API and serves the
+single-page UI:
 
 ====================  ======  ==============================================
 path                  method  body / result
@@ -9,14 +12,19 @@ path                  method  body / result
 ``/``, ``/setup``     GET     the game page (play, or set up a practice deal)
 ``/dashboard``        GET     the study dashboard, built from ``results_dir``
 ``/faq``              GET     questions and answers: rules, the app, terms, method
-``/api/state``        GET     :meth:`WebGame.view`
+``/api/state``        GET     :meth:`WebGame.view` (with ``variant`` and ``variants``
+                              when the game is a :class:`VariantGames`)
 ``/api/new``          POST    start the next hand (``{"reset": true}``: new match;
                               ``{"setup": {...}}``: a practice deal, see
                               :meth:`WebGame.new_hand`)
 ``/api/act``          POST    ``{"move": "pass" | "hearts" | "JH" ...}``
 ``/api/undo``         POST    ``{"to": i}`` (optional): take back your moves in
                               this hand, see :meth:`WebGame.undo`
-``/api/bot``          POST    ``{"bot": "pimc" | "rules" | "heuristic"}``: change the opponent
+``/api/bot``          POST    ``{"bot": "pimc" | "rules" | "heuristic"}``: change the
+                              opponent (four-handed: the three bots)
+``/api/variant``      POST    ``{"variant": "two_handed" | "four_handed"}``: switch to
+                              that variant's match (each keeps its own hand and
+                              score) -> ``{"state"}``
 ``/api/hint``         POST    ``{"samples": n}`` -> ``advise`` (the hand's analysis)
 ``/api/chat``         POST    ``{"message": text, "effort": "low", "samples": n}``
                               (effort and samples optional)
@@ -58,8 +66,9 @@ from cardsim import __version__
 from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.web.hosting import HostConfig, SessionStore
 from cardsim.web.two_handed import WebGame, warm_up
+from cardsim.web.variants import VariantGames
 
-__all__ = ["WebGame", "make_server", "serve", "warm_up"]
+__all__ = ["VariantGames", "WebGame", "make_server", "serve", "warm_up"]
 
 
 # --------------------------------------------------------------------- HTTP
@@ -159,7 +168,7 @@ GATE_PAGE = """<!doctype html><html lang="en"><head><meta charset="utf-8">
 <style>body { font: 17px system-ui, -apple-system, "Segoe UI", sans-serif; background: #1d232a;
 color: #e2e8f0; display: grid; place-items: center; min-height: 90vh; margin: 0; }
 main { max-width: 26em; padding: 24px; text-align: center; } h1 { font-weight: 650; }</style>
-</head><body><main><h1>Two-handed euchre</h1>
+</head><body><main><h1>Euchre</h1>
 <p>__MSG__</p></main></body></html>"""
 
 GATE_NO_COOKIE = ("This game is invite-only. Open the invite link you were sent; "
@@ -170,7 +179,8 @@ AUTH_COOKIE = "cardsim_auth"
 SESSION_COOKIE = "cardsim_sid"
 AUTH_DAYS = 90
 HTML_PATHS = ("/", "/index.html", "/setup", "/dashboard", "/faq")
-COMPUTE_PATHS = ("/api/new", "/api/act", "/api/undo", "/api/bot", "/api/hint", "/api/review")
+COMPUTE_PATHS = ("/api/new", "/api/act", "/api/undo", "/api/bot", "/api/variant", "/api/hint",
+                 "/api/review")  # fmt: skip
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "::1")
 
 log = logging.getLogger("cardsim.web")
@@ -187,7 +197,7 @@ def _with_nonce(page: bytes, nonce: str) -> bytes:
 
 
 def make_server(
-    game: WebGame | SessionStore,
+    game: WebGame | VariantGames | SessionStore,
     host: str = "127.0.0.1",
     port: int = 8765,
     *,
@@ -198,8 +208,8 @@ def make_server(
 
     Parameters
     ----------
-    game : WebGame or SessionStore
-        One game shared by every visitor (local use), or a
+    game : WebGame, VariantGames or SessionStore
+        One game (or one game per variant) shared by every visitor (local use), or a
         :class:`~cardsim.web.hosting.SessionStore` giving each browser its own.
     host : str, default "127.0.0.1"
         Interface (local only by default).
@@ -218,16 +228,16 @@ def make_server(
     """
     if hosting is None:
         hosting = HostConfig(max_hint_samples=2000, compute_slots=64, detailed_errors=True)
-    if isinstance(game, WebGame):
+    if isinstance(game, SessionStore):
+        get_game = game.get
+        results_dir = results_dir or "results"
+    else:
         single = game
 
-        def get_game(sid: str | None) -> tuple[str | None, WebGame]:
+        def get_game(sid: str | None) -> tuple[str | None, Any]:
             return sid, single
 
         results_dir = results_dir or game.results_dir
-    else:
-        get_game = game.get
-        results_dir = results_dir or "results"
     dashboard = _Dashboard(results_dir)
     invites = hosting.invites
     guard = hosting.coach
@@ -459,6 +469,10 @@ def make_server(
                 g.undo(None if to is None else int(to))
             elif path == "/api/bot":
                 g.set_bot(str(body.get("bot", "")))
+            elif path == "/api/variant":
+                if not isinstance(g, VariantGames):
+                    raise ValueError("this server plays one variant only")
+                g.set_variant(str(body.get("variant", "")))
             elif path == "/api/review":
                 g.session.max_samples = hosting.max_hint_samples  # as for the coach: same worlds
                 samples = body.get("samples")
@@ -472,7 +486,7 @@ def make_server(
 
 
 def serve(
-    game: WebGame | SessionStore,
+    game: WebGame | VariantGames | SessionStore,
     host: str = "127.0.0.1",
     port: int = 8765,
     open_browser: bool = True,
@@ -484,7 +498,7 @@ def serve(
 
     Parameters
     ----------
-    game : WebGame or SessionStore
+    game : WebGame, VariantGames or SessionStore
         See :func:`make_server`.
     host : str, default "127.0.0.1"
         Interface.

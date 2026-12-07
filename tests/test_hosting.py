@@ -194,7 +194,7 @@ def test_gate_blocks_until_invite_opened(hosted):
     port, _ = hosted
     c = Client(port)
     status, page, _ = c.req("GET", "/")
-    assert status == 403 and b"invite" in page and b"Two-handed euchre" in page
+    assert status == 403 and b"invite" in page and b"<h1>Euchre</h1>" in page
     assert c.req("GET", "/api/state")[0] == 401
     assert c.req("POST", "/api/act", {"move": "pass"})[0] == 401
     assert c.req("GET", "/dashboard")[0] == 403

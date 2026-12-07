@@ -19,11 +19,10 @@ passer) really does. Bids are analyzed with uniform worlds either way. See
 
 from __future__ import annotations
 
-import hashlib
-import json
 from typing import Any
 
 from cardsim.analysis.play import recommend_play
+from cardsim.analysis.seeds import position_seed
 from cardsim.analysis.two_handed.bidding import evaluate_bid
 from cardsim.analysis.two_handed.play_features import TRUMP_WEIGHTS, opponent_bid
 from cardsim.games.euchre.two_handed.game import Phase
@@ -46,27 +45,6 @@ def _compact(stats: dict[str, Any]) -> dict[str, float]:
             out["ev_se"] = round(m.std_err, 4)
     out["caller_tricks"] = round(stats["caller_tricks"].mean, 3)
     return out
-
-
-def position_seed(tracker: TableTracker) -> int:
-    """Return a random seed that depends only on the tracked position.
-
-    The seed hashes the rules, the player's initial view and every event so far, so
-    two trackers in the same position (for example the live hand and one replayed to
-    that point) give the same seed, and any other position gives a different one.
-
-    Parameters
-    ----------
-    tracker : TableTracker
-        The hand so far, from the player's seat.
-
-    Returns
-    -------
-    int
-        A 64-bit seed for :func:`numpy.random.default_rng`.
-    """
-    record = json.dumps(tracker.to_dict(), sort_keys=True, separators=(",", ":"))
-    return int.from_bytes(hashlib.sha256(record.encode()).digest()[:8], "big")
 
 
 def advise(

@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>FAQ · Two-handed euchre</title>
+<title>FAQ · Euchre</title>
 <style>
   :root {
     --ink: #1d232a; --muted: #6b7480; --panel: #ffffff; --bg: #eef1f4; --line: #d9dee4;
@@ -56,6 +56,7 @@ Hint panel and the coach's answers mean, and how they are worked out.</p>
 <h2>Contents</h2>
 <ul class="toc">
   <li><a href="#rules">The rules</a></li>
+  <li><a href="#four">Four-handed euchre</a></li>
   <li><a href="#app">Using the app</a></li>
   <li><a href="#terms">Words and numbers</a></li>
   <li><a href="#puzzles">“That number looks wrong”</a></li>
@@ -68,6 +69,8 @@ Hint panel and the coach's answers mean, and how they are worked out.</p>
 <!-- ================================================================= rules -->
 <section id="rules">
 <h2>The rules</h2>
+<p>These are the rules of <b>two-handed</b> euchre. The menu at the top left of the Play
+page switches to <a href="#four">four-handed euchre</a>.</p>
 
 <h3 id="deal">How is the deal laid out?<a class="self" href="#deal">#</a></h3>
 <p>The deck has 24 cards: 9, 10, J, Q, K and A in each of the four suits. All 24 are dealt,
@@ -115,6 +118,48 @@ names trump is the <b>caller</b>; the other player defends.</p>
 <p>The first to 10 points wins the match. Because a euchre costs twice what a make earns,
 calling is a gamble you need to win about two times in three (see
 <a href="#breakeven">below</a>).</p>
+</section>
+
+<!-- ================================================================= four-handed -->
+<section id="four">
+<h2>Four-handed euchre</h2>
+
+<h3 id="four-table">Who is at the table?<a class="self" href="#four-table">#</a></h3>
+<p>You sit South and your partner (a bot) sits North; bots West and East are the other
+side. Partners sit across from each other and score together. Switching the menu between
+two-handed and four-handed keeps both matches: going back resumes your hand.</p>
+
+<h3 id="four-rules">How is it played here?<a class="self" href="#four-rules">#</a></h3>
+<ul>
+  <li><b>The deal:</b> 5 cards each; one of the 4 left over is turned up, the other 3 stay
+    hidden. The deal passes to the left each hand.</li>
+  <li><b>Round one:</b> starting left of the dealer, each player may <b>order up</b> the
+    upcard (its suit becomes trump and the dealer picks it up and discards a card) or pass.</li>
+  <li><b>Round two:</b> if everyone passed, the upcard is turned down and each player may
+    name any other suit, or pass. The dealer cannot pass in round two
+    (<b>stick the dealer</b>).</li>
+  <li><b>Going alone:</b> whoever names trump may go alone; their partner sits the hand
+    out. Defenders cannot go alone.</li>
+  <li><b>Play:</b> left of the dealer leads; follow suit if you can (the left bower is a
+    trump); the winner of each trick leads the next. There are 5 tricks.</li>
+  <li><b>The dealer may not discard the upcard</b> after picking it up: a small
+    simplification that rarely matters.</li>
+</ul>
+
+<h3 id="four-scoring">How is a hand scored?<a class="self" href="#four-scoring">#</a></h3>
+<table>
+  <tr><th>Makers take</th><th>Result</th></tr>
+  <tr><td>3 or 4 tricks</td><td>Makers score 1</td></tr>
+  <tr><td>all 5</td><td>A march: 2, or 4 if the maker went alone</td></tr>
+  <tr><td>2 or fewer</td><td>Euchred: the defenders score 2</td></tr>
+</table>
+<p>The first side to 10 wins the match.</p>
+
+<h3 id="four-hint">Do the hint and review work the same way?<a class="self" href="#four-hint">#</a></h3>
+<p>Yes, from your seat only: every option is valued over many deals of the cards you cannot
+see, each played out double-dummy, for <b>your side's</b> expected points. A pass is valued
+with the rest of the bidding made by the heuristic bot (point count), and the deals do not
+yet use what the other players' passes tell you. The four-handed coach is not ready yet.</p>
 </section>
 
 <!-- ================================================================= app -->

@@ -1,8 +1,8 @@
 # cardsim
 
 A general card-game simulator and solver. The first game is **two-handed euchre**;
-**four-handed partnership euchre** is being added (rules, solver and bots so far, see
-[docs/four_handed_plan.md](docs/four_handed_plan.md)). The analysis engine answers
+**four-handed partnership euchre** is being added (rules, solver, bots and the web game
+with hints and reviews so far; see [docs/four_handed_plan.md](docs/four_handed_plan.md)). The analysis engine answers
 questions like:
 
 - Should the non-dealer call trump or pass? Which suit?
@@ -116,11 +116,21 @@ One local app with four pages:
   chose (best, close to best, inaccuracy, mistake, blunder, forced) on what you could
   see at the time, charts your chance of winning the hand after every move, and asks the
   coach for an assessment: overall, best and worst moves, the turning point and advice.
+- **Four-handed euchre:** the menu in the top-left corner (where the title was) switches
+  the Play page between two-handed and four-handed euchre, or start on it with
+  `--variant four_handed`. Each variant keeps its own match, so switching back resumes
+  the hand you left. Four-handed, you sit South with a bot partner (North) against bots
+  West and East (**Bots** menu: PIMC or heuristic card play, both bid by point count).
+  You bid **Order up** (or **Pick it up** as dealer), **Order up alone**, a suit, a suit
+  alone, or **Pass**; as dealer you click the card to discard. **Hint**, **Undo**,
+  **Review game** and practice deals work as in two-handed, from your seat, valued for
+  your side. The four-handed coach is not there yet.
 - **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
   cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
   face-down card, is dealt at random. The practice hand is played on the Play page with
   the hint and coach; it is not scored. **Same setup again** redeals it with new random
-  cards, and **Back to the match** resumes the match hand you left.
+  cards, and **Back to the match** resumes the match hand you left. Four-handed, the rows
+  are your 5 cards, the upcard and (optionally) each other seat's hand.
 - **Dashboard:** the study dashboard for `results/`.
 - **FAQ:** the rules, how to use the app, what the Hint and coach figures mean (whose
   P(make) the Pass row shows, why a pass can be worth more than an 88% call), and the
@@ -241,6 +251,14 @@ against the generic `Minimax` (which now takes a game's `side()`), with a numba 
 (`dd_numba.py`, ~0.1 ms per solve at the first trick, ~11× the Python reference). Bots:
 `HeuristicAgent` (hand-set point count per seat, partner-aware play) and `PIMCAgent`
 (the same bids, PIMC card play).
+
+**Advice.** `FourHandedTracker` follows a hand from one seat (placeholders for unseen
+cards, re-dealt when a play contradicts them). `analysis/four_handed/advice.advise` values
+the seat's bid, discard or card over uniform worlds from its view, double-dummy, as the
+side's expected net points (plus P(make), P(march), P(euchred), maker tricks and P(win));
+a pass is valued with the rest of the bidding made by `HeuristicAgent`.
+`review.review_hand` grades every decision and charts the side's chance of winning the
+hand, as in two-handed. Worlds use no inference from other seats' bids yet.
 
 ## Methodology
 
