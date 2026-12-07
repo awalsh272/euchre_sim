@@ -2,7 +2,7 @@
 
 A general card-game simulator and solver. The first game is **two-handed euchre**;
 **four-handed partnership euchre** is being added (rules, solver, bots and the web game
-with hints and reviews so far; see [docs/four_handed_plan.md](docs/four_handed_plan.md)). The analysis engine answers
+with hints, reviews and the coach so far; see [docs/four_handed_plan.md](docs/four_handed_plan.md)). The analysis engine answers
 questions like:
 
 - Should the non-dealer call trump or pass? Which suit?
@@ -124,7 +124,7 @@ One local app with four pages:
   You bid **Order up** (or **Pick it up** as dealer), **Order up alone**, a suit, a suit
   alone, or **Pass**; as dealer you click the card to discard. **Hint**, **Undo**,
   **Review game** and practice deals work as in two-handed, from your seat, valued for
-  your side. The four-handed coach is not there yet.
+  your side. The coach (`4h-1.0.0`) answers in the chat box as in two-handed.
 - **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
   cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
   face-down card, is dealt at random. The practice hand is played on the Play page with

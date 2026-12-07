@@ -7,8 +7,9 @@ interface as the two-handed :class:`~cardsim.web.two_handed.WebGame`, so
 :mod:`cardsim.web.server` serves either; :class:`~cardsim.web.variants.VariantGames`
 holds one of each per session.
 
-The coach for this variant is not there yet (it comes with its own coach line); until
-then :meth:`FourHandedWebGame.chat` refuses and the page hides the chat.
+The coach is the four-handed coach line (:mod:`cardsim.assistant.four_handed.tools`,
+versions ``4h-X.Y.Z``), read-only like the two-handed one; the chat itself is the
+shared :class:`~cardsim.web.coach.CoachChat`.
 """
 
 from __future__ import annotations
@@ -16,13 +17,13 @@ from __future__ import annotations
 import copy
 import threading
 from collections.abc import Callable
-from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
 
 from cardsim.analysis.four_handed.advice import advise
-from cardsim.analysis.four_handed.review import review_hand
+from cardsim.assistant.backends import Backend
+from cardsim.assistant.four_handed.tools import FourHandedSession, hand_review
 from cardsim.core.cards import iter_bits
 from cardsim.games.euchre.four_handed.agents import HeuristicAgent, PIMCAgent
 from cardsim.games.euchre.four_handed.game import (
@@ -41,8 +42,9 @@ from cardsim.games.euchre.four_handed.game import (
 from cardsim.games.euchre.four_handed.tracker import FourHandedTracker, bid_name, parse_bid
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.two_handed.tracker import parse_card
+from cardsim.web.coach import CoachChat
 
-__all__ = ["BOTS", "BOT_LABELS", "COACH_OFF", "FourHandedWebGame", "warm_up"]
+__all__ = ["BOTS", "BOT_LABELS", "FourHandedWebGame", "warm_up"]
 
 BOTS: dict[str, Callable[[], Any]] = {
     "pimc": lambda: PIMCAgent(n_worlds=50),
@@ -54,29 +56,11 @@ BOTS: dict[str, Callable[[], Any]] = {
 
 BOT_LABELS = {"pimc": "PIMC bots", "heuristic": "Heuristic bots"}
 
-COACH_OFF = "The four-handed coach is not ready yet; hints and reviews work."
-
 SETUP_KEYS = {"hand": 5, "upcard": 1, "left": 5, "partner": 5, "right": 5}
 """dict: practice-setup group -> most cards (``left`` is West, ``right`` East)."""
 
 
-@dataclass
-class AnalysisSettings:
-    """World counts for hints and reviews (the server caps ``max_samples``).
-
-    Parameters
-    ----------
-    samples : int
-        Default worlds per analysis.
-    max_samples : int, default 2000
-        Most worlds one analysis may sample.
-    """
-
-    samples: int
-    max_samples: int = 2000
-
-
-class FourHandedWebGame:
+class FourHandedWebGame(CoachChat):
     """The human at South with a bot partner (North) against bots West and East.
 
     Parameters
@@ -92,6 +76,21 @@ class FourHandedWebGame:
         to ``"pimc"`` (the two-handed ``rules`` bot has no four-handed version).
     results_dir : str, default "results"
         Study results (for the dashboard).
+    backend_factory : callable, optional
+        Returns a chat backend for the coach (called with the chosen
+        :class:`~cardsim.assistant.coaches.CoachConfig` when ``coach_source`` is set);
+        ``None`` disables the coach.
+    coach_effort : str, optional
+        Reasoning effort for the coach; default the coach version's own.
+    coach_max_steps : int, default 8
+        Model calls the coach may make per question.
+    lock_effort : bool, default False
+        Ignore effort changes from the page.
+    coach_source : CoachSource, optional
+        Picks the four-handed coach version when the conversation starts (a
+        :class:`~cardsim.assistant.registry.CoachSource` with ``line="four_handed"``).
+    tracer : Tracer, optional
+        Traces every coach question.
     """
 
     human = 0
@@ -104,16 +103,25 @@ class FourHandedWebGame:
         samples: int = 200,
         bot: str = "pimc",
         results_dir: str = "results",
+        backend_factory: Callable[..., Backend] | None = None,
+        coach_effort: str | None = None,
+        coach_max_steps: int = 8,
+        lock_effort: bool = False,
+        coach_source: Any = None,
+        tracer: Any = None,
     ) -> None:
         self.game = game or FourHandedEuchre()
         self.rng = np.random.default_rng(seed)
         self.set_bot(bot if bot in BOTS else "pimc")
         self.samples = samples
-        self.session = AnalysisSettings(samples)
+        self.session = FourHandedSession(game=self.game, samples=samples, fixed_samples=True,
+                                         read_only=True, results_dir=results_dir)  # fmt: skip
         self.lock = threading.Lock()
         self.results_dir = results_dir
-        self.backend_factory = None
-        self.last_chat_cost = 0.0
+        self._init_coach(line="four_handed", backend_factory=backend_factory,
+                         coach_effort=coach_effort, coach_max_steps=coach_max_steps,
+                         lock_effort=lock_effort, coach_source=coach_source,
+                         tracer=tracer)  # fmt: skip
         self.scores = [0.0, 0.0]  # per side: 0 is the human's
         self.hand_no = 0
         self.dealer = int(self.rng.integers(4))
@@ -172,6 +180,8 @@ class FourHandedWebGame:
         hand = [EUCHRE_SPEC.name(c) for c in iter_bits(s.hands[self.human])]
         up = EUCHRE_SPEC.name(s.upcard)
         self.tracker = FourHandedTracker.new(self.human, s.dealer, hand, up, game=self.game)
+        self.session.tracker = self.tracker
+        self._reset_coach()
         what = "Practice deal (not scored)" if self.practice else f"Hand {self.hand_no}"
         self.log: list[str] = [f"{what}: {self._who(s.dealer)} dealt; "
                                f"{EUCHRE_SPEC.name(s.upcard)} turned up."]  # fmt: skip
@@ -207,6 +217,8 @@ class FourHandedWebGame:
         self.log = [*snap["log"], "Back to the match."]
         self.last_trick, self.result = snap["last_trick"], snap["result"]
         self.history = snap["history"]
+        self.session.tracker = self.tracker
+        self._reset_coach()
 
     def _undo_point(self) -> dict[str, Any]:
         tracker = copy.deepcopy(self.tracker, {id(self.game): self.game})
@@ -238,6 +250,8 @@ class FourHandedWebGame:
         self.state, self.tracker = snap["state"], snap["tracker"]
         self.log, self.last_trick = snap["log"], snap["last_trick"]
         self.result, self.scores = snap["result"], snap["scores"]
+        self.session.tracker = self.tracker
+        self._reset_coach()
 
     def _seat(self, rel: str) -> int:
         return {"you": 0, "left": 1, "partner": 2, "right": 3}[rel]
@@ -398,9 +412,10 @@ class FourHandedWebGame:
             :meth:`FourHandedTracker.summary` fields plus ``scores`` (``us`` and
             ``them``), ``target``, ``hand_no``, ``log``, ``last_trick`` (the cards with
             who played them, the ``winner`` and ``our_side``), ``result``,
-            ``match_over``, ``coach`` (always ``False`` for now) and ``coach_off``,
-            ``bot``, ``bots``, ``practice``, ``setup`` and ``undo_points`` (as in the
-            two-handed game).
+            ``match_over``, ``coach`` (whether a chat backend is configured),
+            ``coach_error``, ``coach_effort``, ``coach_effort_locked``, ``bot``,
+            ``bots``, ``practice``, ``setup`` and ``undo_points`` (as in the two-handed
+            game).
         """
         v = self.tracker.summary()
         us, them = self.human & 1, 1 - (self.human & 1)
@@ -412,11 +427,7 @@ class FourHandedWebGame:
             last_trick=self.last_trick,
             result=self.result,
             match_over=self.match_over,
-            coach=False,
-            coach_off="No four-handed coach yet",
-            coach_error=None,
-            coach_effort=None,
-            coach_effort_locked=False,
+            **self._coach_view(),
             bot=self.bot_name,
             bots=BOT_LABELS,
             practice=self.practice,
@@ -433,7 +444,10 @@ class FourHandedWebGame:
         return advise(self.tracker, n_samples=self._clamp_samples(samples))
 
     def review(self, samples: int | None = None) -> dict[str, Any]:
-        """Review the human's decisions this hand (see :func:`review_hand`).
+        """Review the human's decisions this hand (see :func:`hand_review`).
+
+        The same cached review as the coach's ``review_hand`` tool, so the page's chart
+        and the coach's assessment give the same figures.
 
         Parameters
         ----------
@@ -452,21 +466,7 @@ class FourHandedWebGame:
         """
         if samples:
             self.session.samples = self._clamp_samples(samples)
-        return review_hand(self.tracker, n_samples=self.session.samples)
-
-    def chat(self, message: str, effort: str | None = None, player: str | None = None,
-             samples: int | None = None) -> dict[str, Any]:  # fmt: skip
-        """Refuse: the four-handed coach is not ready yet.
-
-        Raises
-        ------
-        RuntimeError
-            Always.
-        """
-        raise RuntimeError(COACH_OFF)
-
-    def clear_chat(self) -> None:
-        """Do nothing (there is no coach conversation)."""
+        return hand_review(self.session)
 
 
 def warm_up(game: FourHandedWebGame) -> None:

@@ -9,19 +9,39 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Protocol
 
 from cardsim.assistant.backends import Backend
 from cardsim.assistant.coaches import CoachConfig
 from cardsim.assistant.tracing import NullTracer, QuestionTrace, Tracer
-from cardsim.assistant.two_handed.tools import TableSession, run_tool, tool_specs
 
-__all__ = ["SYSTEM_PROMPT", "Assistant"]
+__all__ = ["SYSTEM_PROMPT", "Assistant", "CoachSession"]
 
 SYSTEM_PROMPT = CoachConfig.load().system
 """str: the default coach version's system prompt, with an ``{extra}`` slot (kept for
 callers that format it themselves; prompts live in versioned coach configs, see
 :mod:`cardsim.assistant.coaches`)."""
+
+
+class CoachSession(Protocol):
+    """What :class:`Assistant` needs from a session: its line and its tools.
+
+    :class:`~cardsim.assistant.two_handed.tools.TableSession` and
+    :class:`~cardsim.assistant.four_handed.tools.FourHandedSession` are the two.
+    """
+
+    line: str
+    read_only: bool
+    explain: bool
+    explain_play: bool
+    player_message: str | None
+
+    def tool_specs(self, read_only: bool | None = None) -> list[dict[str, Any]]:
+        """Return the tool specs offered to the model."""
+
+    def run_tool(self, name: str, args: dict[str, Any] | None) -> dict[str, Any]:
+        """Run one tool call."""
+
 
 STEP_LIMIT_REPLY = "(stopped: too many tool calls for one message; try asking more specifically)"
 
@@ -31,14 +51,17 @@ class Assistant:
 
     Parameters
     ----------
-    session : TableSession
-        Tracked hand and analysis settings.
+    session : CoachSession
+        Tracked hand, analysis settings and the coach line's tools (a two-handed
+        :class:`~cardsim.assistant.two_handed.tools.TableSession` or a
+        :class:`~cardsim.assistant.four_handed.tools.FourHandedSession`).
     backend : Backend
         Chat model.
     coach : CoachConfig, optional
         Coach version: its system prompt and step limit (default: the default
-        version). Its model and effort are not applied here: the backend already has
-        them (see :func:`cardsim.assistant.evals.backend_for`).
+        version of the session's line). Its line must be the session's. Its model and
+        effort are not applied here: the backend already has them
+        (see :func:`cardsim.assistant.evals.backend_for`).
     max_steps : int, optional
         Model calls allowed per user message (guards against loops); default the
         coach's ``max_steps``.
@@ -64,7 +87,7 @@ class Assistant:
 
     def __init__(
         self,
-        session: TableSession,
+        session: CoachSession,
         backend: Backend,
         *,
         coach: CoachConfig | None = None,
@@ -74,7 +97,10 @@ class Assistant:
     ) -> None:
         self.session = session
         self.backend = backend
-        self.coach = coach or CoachConfig.load()
+        self.coach = coach or CoachConfig.load(line=session.line)
+        if self.coach.line != session.line:
+            raise ValueError(f"coach {self.coach.version} is for {self.coach.line} euchre, "
+                             f"but the session is {session.line}")  # fmt: skip
         self.max_steps = max_steps or self.coach.max_steps
         self.on_tool = on_tool
         self.tracer = tracer or NullTracer()
@@ -89,7 +115,7 @@ class Assistant:
         read_only = self.session.read_only
         self.session.explain = self.coach.explain
         self.session.explain_play = self.coach.explain_play
-        self.backend.reset(self.coach.system_prompt(read_only), tool_specs(read_only))
+        self.backend.reset(self.coach.system_prompt(read_only), self.session.tool_specs(read_only))
 
     def fingerprint(self) -> str:
         """Return the coach fingerprint as run.
@@ -147,7 +173,7 @@ class Assistant:
                         "error": f"arguments were not a JSON object: {call.bad_args[:200]}"
                     }
                 else:
-                    result = run_tool(self.session, call.name, call.args)
+                    result = self.session.run_tool(call.name, call.args)
                 trace.tool_end(result)
                 if self.on_tool:
                     self.on_tool(call.name, call.args, result)

@@ -397,7 +397,7 @@ def test_http_variant_switch():
         status, body = call(url + "/api/act", {"move": state["legal_moves"][0]})
         assert status == 200
         status, body = call(url + "/api/chat", {"message": "hi"})
-        assert status == 400 and "four-handed coach" in json.loads(body)["error"]
+        assert status == 400 and "coach is off" in json.loads(body)["error"]  # no --backend
         assert call(url + "/api/variant", {"variant": "nope"})[0] == 400
     finally:
         srv.shutdown()

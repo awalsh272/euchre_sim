@@ -12,6 +12,7 @@ from cardsim.assistant.registry import (
     RegistryError,
     find_comparison,
     promote,
+    prompt_name,
     prompt_payload,
     push,
     rollback,
@@ -149,3 +150,21 @@ def test_coach_source_backs_off_when_langfuse_is_down():
     assert client.get_prompt_calls == 1
     assert CoachSource().current().reason is None  # no Langfuse at all: no complaint
     assert CoachSource(version="2.0.0").current().prompt is None
+
+
+def test_four_handed_line_uses_its_own_prompt():
+    assert prompt_name() == "coach" and prompt_name("four_handed") == "coach-4h"
+    assert CoachSource(line="four_handed").current().coach.version == "4h-1.0.0"
+    assert CoachSource(version="4h-1.0.0", line="four_handed").current().coach.line == (
+        "four_handed"
+    )
+    c = CoachConfig.load("4h-1.0.0")
+    config = {"version": "4h-1.0.0", "tools_fingerprint": tools_fingerprint("four_handed")}
+    client = FakeLangfuse()
+    client.create_prompt(name="coach-4h", prompt=c.system, config=config, labels=["production"])
+    asked = []
+    fetch = client.get_prompt
+    client.get_prompt = lambda name, **kw: (asked.append(name), fetch(name, **kw))[1]
+    choice = CoachSource(client, line="four_handed").current()
+    assert asked == ["coach-4h"]
+    assert choice.coach == c and choice.prompt == {"name": "coach-4h", "version": 1}

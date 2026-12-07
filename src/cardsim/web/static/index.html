@@ -607,7 +607,7 @@ function render() {
   if (!$("effort").dataset.set && s.coach_effort) {  // start from the server's --effort
     $("effort").value = s.coach_effort; $("effort").dataset.set = "1";
   }
-  $("chatin").placeholder = s.coach ? "Ask the coach, e.g. why hearts?"
+  $("chatin").placeholder = s.coach ? (IS4() ? "Ask the coach, e.g. should I order it up?" : "Ask the coach, e.g. why hearts?")
     : s.coach_off || (s.coach_quota ? "The coach is resting until tomorrow" : "Coach off: start play-web with --backend");
 }
 
