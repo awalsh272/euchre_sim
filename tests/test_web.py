@@ -319,7 +319,7 @@ def test_dashboard_page_is_cached_on_disk(tmp_path, monkeypatch):
     (run / "manifest.json").write_text("{}")
     calls = []
 
-    def fake_data(results_dir):
+    def fake_data(results_dir, **kw):
         calls.append(results_dir)
         return {}
 
@@ -338,7 +338,7 @@ def test_dashboard_page_is_cached_on_disk(tmp_path, monkeypatch):
 def test_dashboard_without_writable_folder_still_serves(tmp_path, monkeypatch):
     from cardsim.web import server
 
-    monkeypatch.setattr(server, "dashboard_data", lambda d: {})
+    monkeypatch.setattr(server, "dashboard_data", lambda d, **kw: {})
     monkeypatch.setattr(server, "render_html", lambda data, nav: "page")
     (tmp_path / ".dashboard-cache").write_text("not a folder")
     assert server._Dashboard(str(tmp_path)).page() == b"page"

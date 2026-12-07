@@ -440,6 +440,14 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   match the opponent's real trump count, but play gains nothing measurable over plain
   PIMC (+0.003 ± 0.007 per deal, 4,400 deals); off by default
   ([docs/findings/pimc_bid_worlds.md](docs/findings/pimc_bid_worlds.md)).
+- **Four-handed bidding (pilot, 2,000 deals).** The four-handed heuristic bot bids about
+  half as often as the solver in every seat. Against heuristic bots, the best point-count
+  thresholds are order up at 10 (the dealer at 9) and, in round 2, call at 7 (the dealer's
+  opponents) or 9 (the dealer's partner), against the bot's 12 and 11; the dealer should
+  go alone from 15. Not adopted yet: double-dummy play flatters calling and each seat was
+  tuned against the bot, not against itself
+  ([docs/findings/four_handed_pilot.md](docs/findings/four_handed_pilot.md);
+  `cardsim dashboard --variant four_handed`).
 
 ## Project layout
 

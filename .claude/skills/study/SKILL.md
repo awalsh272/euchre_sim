@@ -1,6 +1,6 @@
 ---
 name: study
-description: Run, extend, analyse or write up a cardsim bidding study (call/pass, suit choice, call thresholds, pass_mode, learned call rules) and report card/statistical results for two-handed euchre. Use for any question answered from results/ data or needing a new simulation run, and before writing a docs/findings/ page.
+description: Run, extend, analyse or write up a cardsim bidding study (call/pass, suit choice, call thresholds, pass_mode, learned call rules; four-handed order-up, call and alone thresholds by seat and round) and report card/statistical results for two-handed or four-handed euchre. Use for any question answered from results/ data or needing a new simulation run, and before writing a docs/findings/ page.
 ---
 
 # Running and analysing cardsim studies
@@ -77,6 +77,30 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
     `scripts/two_handed/suit_rule_playouts.py` (suit choice; no measurable bias found there).
   - PIMC ignores what bids signal about hidden cards (except `PIMCAgent(worlds="bid")`,
     off by default; see `docs/findings/pimc_bid_worlds.md`).
+
+## 3b. Four-handed studies
+
+```bash
+uv run cardsim study --config configs/four_handed_euchre.toml --n N --seed SEED --samples 200 --run-id 4h_NAME
+uv run python scripts/four_handed/analyse_bid_study.py RUN[+RUN]
+uv run cardsim dashboard --variant four_handed      # results/dashboard_four_handed.html
+```
+
+- **Owner's rule: pilot runs only.** Ask before anything bigger than a pilot (a 10k run is
+  about 30 minutes). Cost: about 0.75 s per deal on one core for all eight roles at 200
+  worlds; `4h_pilot_2k_w200` took 345 s on 10 cores. Name runs `4h_<what>_<n>_w<samples>`.
+- Eight roles per deal, each reached by forcing the earlier seats to pass (random hands
+  per role). `reached == 1` keeps the rows a table of heuristic bots would reach; report
+  both when they differ.
+- EV is the bidder's **side's** net points. Thresholds are on `bid_count` (the heuristic's
+  point count, `games/euchre/four_handed/agents.py`); `cardsim.analysis.four_handed.dashboard`
+  has `count_curve` and `alone_summary`.
+- Caveats to state: a pass is valued with heuristic bids after it, so each role's best
+  threshold is a best response to the heuristic, not an equilibrium (test a changed bot
+  as a whole, in own-view play); uniform worlds (no inference from earlier passes;
+  manifest `worlds`); double-dummy play after the bid; winner's curse on `best_ev`.
+- Never pool or compare four-handed runs with two-handed ones (`list_runs(game=...)`;
+  `load_pooled` refuses). Findings: [docs/findings/four_handed_pilot.md](../../../docs/findings/four_handed_pilot.md).
 
 ## 4. Writing it up
 

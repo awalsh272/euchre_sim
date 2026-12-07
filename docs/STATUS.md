@@ -245,6 +245,27 @@ On `develop`, not released (since 0.8.1):
   and when your partner goes alone the whole hand plays out at once (the board then shows
   only the last trick; the log has every card).
 
+- `feature/four-handed-studies` (PR4): **four-handed bidding studies and their
+  dashboard page.** `StudySpec.game` (default `two_handed_euchre`; a seeded two-handed
+  study's `records.csv` is byte-identical before and after) and `cardsim study --config
+  configs/four_handed_euchre.toml`. Eight roles per deal (`r1_seat1` … `r1_dealer`,
+  `r2_seat1` … `r2_dealer_stuck`), each reached by forcing the earlier seats to pass, so
+  every role sees random hands; a `reached` column marks the rows a table of heuristic
+  bots would reach (`analysis/four_handed/study.py`, schema 1.3). Runs are listed and
+  pooled per game (`list_runs(game=)`, `list-runs --game`; `load_pooled` refuses to mix
+  games; the two-handed coach's `lookup_study_stats` and `best_call_for` only read
+  two-handed runs). The four-handed page (`cardsim dashboard --variant four_handed`,
+  `/dashboard?variant=four_handed`; plain `/dashboard` follows the session's variant and
+  the nav links both pages): call rates by seat and round, order-up and call thresholds
+  on `bid_count`, alone thresholds, and all positions vs reached positions with room for
+  inference-weighted runs. The two-handed page is unchanged. Pilot `4h_pilot_2k_w200`
+  (345 s on 10 cores), [docs/findings/four_handed_pilot.md](findings/four_handed_pilot.md):
+  the heuristic bids about half as often as the solver; against heuristic bots the best
+  thresholds are order up at 10 (dealer 9) and call at 7–9 in round 2 (heuristic 12 / 11),
+  worth +0.01 to +0.11 per decision, and the dealer gains from going alone at 15
+  (+0.10 ± 0.01). Not adopted: double-dummy bias, each seat a best response to the
+  heuristic.
+
 - `feature/four-handed-coach` (PR3): **the four-handed coach.** Coach configs are now
   per line (`coach_configs/two_handed/`, `coach_configs/four_handed/`), each with its
   own lock, default version and tools fingerprint; four-handed versions are
@@ -266,7 +287,7 @@ On `develop`, not released (since 0.8.1):
   locks are unchanged. Left: push `coach-4h` to Langfuse and label it `production`
   (owner's call; until then the bundled 4h-1.0.0 is used), a Langfuse dataset for the
   4h cases (`--upload` refuses them for now), study lookups for the four-handed coach
-  after PR4, and inference from passes in its worlds.
+  (PR4's runs are there: `list_runs(game="four_handed_euchre")`), and inference from passes in its worlds.
 
 In 0.8.1 (since 0.8.0):
 
@@ -774,7 +795,11 @@ config, deploy guide, study data on the volume. Left:
   assume); the trump-count part is `PIMCAgent(worlds="bid")` (see "Card play"). Inference
   from the opponent's plays (beyond showing out) is not done.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
-- More games: four-handed euchre is in progress ([docs/four_handed_plan.md](four_handed_plan.md));
+- More games: four-handed euchre is in progress ([docs/four_handed_plan.md](four_handed_plan.md):
+  PR0–PR2 and PR4 (studies) done, PR3 (coach) in progress, PR5 (tournament harness, CFR
+  bidder, Methods dashboard section) next; four-handed follow-ups: test the pilot's
+  thresholds as a whole bot in own-view play (PR5's harness), a larger run only with the
+  owner's go-ahead);
   3-handed euchre and other decks via `DeckSpec` are not planned.
 
 ## Key numbers

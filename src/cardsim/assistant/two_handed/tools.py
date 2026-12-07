@@ -532,7 +532,7 @@ def lookup_study_stats(
     filters: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Summarize stored study results for decisions matching ``filters``."""
-    runs = list_runs(session.results_dir)
+    runs = list_runs(session.results_dir, game="two_handed_euchre")
     if not runs.empty:
         # Only study runs hold decision records; playout runs (playouts.csv) do not.
         has_records = runs["run_id"].map(

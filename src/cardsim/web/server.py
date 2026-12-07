@@ -10,7 +10,8 @@ single-page UI:
 path                  method  body / result
 ====================  ======  ==============================================
 ``/``, ``/setup``     GET     the game page (play, or set up a practice deal)
-``/dashboard``        GET     the study dashboard, built from ``results_dir``
+``/dashboard``        GET     the study dashboard, built from ``results_dir``; ``?variant=``
+                              picks the variant (default: the session's current one)
 ``/faq``              GET     questions and answers: rules, the app, terms, method
 ``/api/state``        GET     :meth:`WebGame.view` (with ``variant`` and ``variants``
                               when the game is a :class:`VariantGames`)
@@ -61,9 +62,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from cardsim import __version__
 from cardsim.analysis.dashboard import dashboard_data, render_html
+from cardsim.variants import DEFAULT_VARIANT, VARIANTS
 from cardsim.web.hosting import HostConfig, SessionStore
 from cardsim.web.two_handed import WebGame, warm_up
 from cardsim.web.variants import VariantGames
@@ -107,19 +110,46 @@ def _faq_page() -> bytes:
     return page.replace("<!--NAV-->", _plain_nav("/faq")).encode()
 
 
-class _Dashboard:
-    """The dashboard page, rebuilt only when the set of finished runs changes.
+def dashboard_variants() -> list[str]:
+    """Return the variants that have a dashboard page, in menu order.
 
-    The page is also saved in ``results_dir/.dashboard-cache/`` with the key it was
-    built for, so a restarted server (a hosted machine that stopped when idle) serves it
-    at once instead of fitting the player guides again. A folder that cannot be written
-    just means no cache.
+    Returns
+    -------
+    list of str
+        Two-handed euchre (the shared page's own data) and every variant with a
+        ``dashboard_data`` part.
+    """
+    return [n for n, v in VARIANTS.items() if n == DEFAULT_VARIANT or "dashboard_data" in v.parts]
+
+
+def _dashboard_nav(variant: str) -> str:
+    """Return the nav bar for a dashboard page, with links to each variant's page."""
+    links = "".join(
+        f'<a href="/dashboard?variant={n}"{' class="active"' if n == variant else ""}>'
+        f"{html.escape(VARIANTS[n].label)}</a>"
+        for n in dashboard_variants()
+    )
+    return _plain_nav("/dashboard").replace(
+        "</nav>", f'<span style="color:#718096;margin:0 4px">|</span>{links}</nav>'
+    )
+
+
+class _Dashboard:
+    """One variant's dashboard page, rebuilt only when the set of finished runs changes.
+
+    The page is also saved in ``results_dir/.dashboard-cache/`` (two-handed) or
+    ``.dashboard-cache-<variant>/`` with the key it was built for, so a restarted server
+    (a hosted machine that stopped when idle) serves it at once instead of fitting the
+    player guides again. A folder that cannot be written just means no cache.
     """
 
     CACHE = ".dashboard-cache"
 
-    def __init__(self, results_dir: str) -> None:
+    def __init__(self, results_dir: str, variant: str = DEFAULT_VARIANT) -> None:
         self.results_dir = Path(results_dir)
+        self.variant = variant
+        if variant != DEFAULT_VARIANT:
+            self.CACHE = f"{_Dashboard.CACHE}-{variant}"
         self.key: list | None = None
         self.html = b""
         self.lock = threading.Lock()
@@ -155,8 +185,9 @@ class _Dashboard:
             if key != self.key:
                 html = self._load_cache(key)
                 if html is None:
-                    nav = _plain_nav("/dashboard")
-                    html = render_html(dashboard_data(self.results_dir), nav=nav).encode()
+                    nav = _dashboard_nav(self.variant)
+                    data = dashboard_data(self.results_dir, variant=self.variant)
+                    html = render_html(data, nav=nav).encode()
                     if key[1]:  # no runs: nothing worth saving (the folder may not exist)
                         self._save_cache(key, html)
                 self.html, self.key = html, key
@@ -238,7 +269,7 @@ def make_server(
             return sid, single
 
         results_dir = results_dir or game.results_dir
-    dashboard = _Dashboard(results_dir)
+    dashboards = {n: _Dashboard(results_dir, n) for n in dashboard_variants()}
     invites = hosting.invites
     guard = hosting.coach
 
@@ -295,6 +326,14 @@ def make_server(
             return invites is None or invites.check_cookie(
                 self._cookies().get(AUTH_COOKIE)) is not None  # fmt: skip
 
+        def _dashboard_variant(self) -> str:
+            """Return the ``?variant=`` asked for, else the session's current variant."""
+            query = parse_qs(urlsplit(self.path).query)
+            name = (query.get("variant") or [""])[0]
+            if name not in dashboards:
+                name = getattr(self._game(), "variant", DEFAULT_VARIANT)
+            return name if name in dashboards else DEFAULT_VARIANT
+
         def _game(self) -> WebGame:
             old = self._cookies().get(SESSION_COOKIE)
             sid, g = get_game(old)
@@ -346,7 +385,8 @@ def make_server(
                 self._send(200, _faq_page(), "text/html; charset=utf-8")
             elif path == "/dashboard":
                 try:
-                    self._send(200, dashboard.page(), "text/html; charset=utf-8")
+                    self._send(200, dashboards[self._dashboard_variant()].page(),
+                               "text/html; charset=utf-8")  # fmt: skip
                 except Exception as exc:  # a bad run must not take the game down
                     log.exception("dashboard failed")
                     why = html.escape(str(exc)) if hosting.detailed_errors else "see the log"

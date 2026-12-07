@@ -69,7 +69,11 @@ run without asking.
   `four_handed/4h-1.0.0.toml` with its own lock, `CoachSource` keyed by variant, eval cases.
   Done (see STATUS): coach lines keyed by variant, Langfuse prompt `coach-4h` (not pushed yet).
 - **PR4 `feature/four-handed-studies`**: `StudySpec.game`, four-handed roles, per-game pooling,
-  `/dashboard?variant=four_handed`, pilot runs and findings.
+  `/dashboard?variant=four_handed`, pilot runs and findings. **Done:** eight roles per deal,
+  each reached by forced passes (random hands per role, plus a `reached` flag for the rows a
+  table of heuristic bots reaches); pilot `4h_pilot_2k_w200`, written up in
+  [findings/four_handed_pilot.md](findings/four_handed_pilot.md). The page's sampling section
+  is where M3's inference-weighted runs (manifest `worlds`) will be compared with uniform ones.
 - **PR5 `feature/four-handed-methods`**: `analysis/tournament.py` (duplicate harness),
   `solvers/cfr.py` (MCCFR, tested on Kuhn poker), `four_handed/cfr_bidding.py`, `CFRBidderAgent`,
   bid-weighted worlds, match-win table, Methods dashboard section, pilots only.
