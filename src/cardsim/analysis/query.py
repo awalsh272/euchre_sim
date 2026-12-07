@@ -31,11 +31,11 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from cardsim.analysis.bidding import evaluate_bid
-from cardsim.analysis.features import OPTION_NAMES
+from cardsim.analysis.two_handed.bidding import evaluate_bid
+from cardsim.analysis.two_handed.features import OPTION_NAMES
 from cardsim.core.config import config_to_dict
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
-from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre, TwoHandedState
+from cardsim.games.euchre.two_handed.game import PASS, TwoHandedEuchre, TwoHandedState
 
 __all__ = [
     "apply_filters",

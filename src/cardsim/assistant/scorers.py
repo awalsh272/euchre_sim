@@ -26,8 +26,8 @@ from collections.abc import Iterator, Sequence
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from cardsim.assistant.tools import TOOL_SPECS
-from cardsim.games.euchre.tracker import TableTracker
+from cardsim.assistant.two_handed.tools import TOOL_SPECS
+from cardsim.games.euchre.two_handed.tracker import TableTracker
 
 __all__ = [
     "AS_PLAYER",

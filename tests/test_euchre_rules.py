@@ -1,9 +1,9 @@
 import pytest
 
 from cardsim.core.cards import mask_of
-from cardsim.games.euchre.config import TwoHandedEuchreConfig
 from cardsim.games.euchre.rules import EUCHRE_SPEC as S
 from cardsim.games.euchre.rules import legal_follow_mask, trump_tables
+from cardsim.games.euchre.two_handed.config import TwoHandedEuchreConfig
 
 HEARTS, DIAMONDS = 2, 1
 

@@ -1,7 +1,7 @@
 """Batch bidding studies over many random deals.
 
 A study deals ``n_deals`` hands (deal ``i`` uses seed ``seed + i``) and evaluates two
-decisions per deal with :func:`cardsim.analysis.bidding.evaluate_bid`:
+decisions per deal with :func:`cardsim.analysis.two_handed.bidding.evaluate_bid`:
 
 * ``non_dealer``: the non-dealer's call-or-pass decision;
 * ``dealer_stuck``: the dealer's forced call after the non-dealer passes.
@@ -36,12 +36,12 @@ import numpy as np
 import pandas as pd
 
 import cardsim
-from cardsim.analysis.bidding import GENERAL_NOTES, PASS_MODE_NOTES, evaluate_bid
-from cardsim.analysis.features import OPTION_NAMES, hand_features
+from cardsim.analysis.two_handed.bidding import GENERAL_NOTES, PASS_MODE_NOTES, evaluate_bid
+from cardsim.analysis.two_handed.features import OPTION_NAMES, hand_features
 from cardsim.core.config import config_to_dict
-from cardsim.games.euchre.agents import HeuristicAgent
-from cardsim.games.euchre.config import TwoHandedEuchreConfig
-from cardsim.games.euchre.two_handed import CALL_BASE, PASS, TwoHandedEuchre, TwoHandedState
+from cardsim.games.euchre.two_handed.agents import HeuristicAgent
+from cardsim.games.euchre.two_handed.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.two_handed.game import CALL_BASE, PASS, TwoHandedEuchre, TwoHandedState
 
 __all__ = ["SCHEMA_VERSION", "StudySpec", "decision_record", "run_study"]
 

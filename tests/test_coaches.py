@@ -113,7 +113,7 @@ def test_bid_guard_blocks_a_bid_the_player_never_named():
 
 
 def test_bid_named():
-    from cardsim.assistant.tools import bid_named
+    from cardsim.assistant.two_handed.tools import bid_named
 
     assert bid_named("pass", "They passed, and I called spades.")
     assert bid_named("S", "They passed, and I called spades.")

@@ -45,14 +45,14 @@ exist (`recommend_play`) but two biases are larger:
 
 So the plan uses PIMC labels to *propose* rules and **playouts** (whole hands played
 from each player's own view, with no peeking) to *judge* them, as
-`scripts/playout_rules.py` does for the call/pass rules. A rule enters the guide only
+`scripts/two_handed/playout_rules.py` does for the call/pass rules. A rule enters the guide only
 with a measured gain (or no loss) in playouts, with a paired standard error.
 
 ## Pipeline
 
 ### Phase 0: pilot (code on this branch, run `play_2k_w100`)
 
-`scripts/play_study.py run` takes deals 0–1999 (dealt as in `cardsim study`), lets
+`scripts/two_handed/play_study.py run` takes deals 0–1999 (dealt as in `cardsim study`), lets
 `HeuristicAgent` bid on both seats, then plays each deal four times with that contract:
 PIMC versus PIMC (`pp`), PIMC non-dealer versus heuristic dealer (`ph`), the reverse
 (`hp`) and heuristic versus heuristic (`hh`). PIMC uses 100 worlds per decision.
@@ -61,7 +61,7 @@ PIMC versus PIMC (`pp`), PIMC non-dealer versus heuristic dealer (`ph`), the rev
   heuristic's, per seat, paired on the deal. This says how much a better play guide can
   gain at most (PIMC is not perfect, so it is a guide, not a bound).
 - **Decision log:** every PIMC decision with more than one legal card, with visible-card
-  features from [`cardsim.analysis.play_features`](../src/cardsim/analysis/play_features.py)
+  features from [`cardsim.analysis.two_handed.play_features`](../src/cardsim/analysis/two_handed/play_features.py)
   (`decisions.csv`) and every legal card's PIMC EV, mean tricks and features
   (`candidates.csv`). Decision features: trick number, caller or defender, leading or
   following, led suit and whether the player can follow, tricks won and still needed,
@@ -73,7 +73,7 @@ PIMC versus PIMC (`pp`), PIMC non-dealer versus heuristic dealer (`ph`), the rev
   outstanding cards beat it.
 - **Calibration:** the log also stores the opponent's real trump count, to check the
   uniform-world odds against reality (they ignore what the bid says).
-- `scripts/play_study.py analyse RUN` prints the first tables: the prize, PIMC's lead
+- `scripts/two_handed/play_study.py analyse RUN` prints the first tables: the prize, PIMC's lead
   choices by role and boss trumps held, card source by class, near-ties between
   sources, following, and the calibration table.
 
@@ -102,7 +102,7 @@ tell them apart); phase 2 settles those cases by A/B playouts.
 
 ### Phase 2: judge rules in real play
 
-- **`RulePlayAgent`** in `games/euchre/agents.py`: an ordered list of readable rules
+- **`RulePlayAgent`** in `games/euchre/two_handed/agents.py`: an ordered list of readable rules
   (each a small function with a docstring that is the guide's wording), falling back to
   the heuristic's play. It bids like `HeuristicAgent` so the contract matches.
 - **Playouts:** rule agent against `HeuristicAgent` (cheap: thousands of deals per
@@ -165,7 +165,7 @@ tell them apart); phase 2 settles those cases by A/B playouts.
 
 ## Pilot results (`play_2k_w100`, 2,000 deals, 73,786 logged decisions)
 
-Reproduce: `uv run --with tabulate python scripts/play_study.py analyse play_2k_w100`.
+Reproduce: `uv run --with tabulate python scripts/two_handed/play_study.py analyse play_2k_w100`.
 First reads, not yet findings. PIMC EVs carry strategy fusion; playout gains do not.
 
 - **Card play is worth a lot.** PIMC's play beats the heuristic's by **+0.64 ± 0.02 net

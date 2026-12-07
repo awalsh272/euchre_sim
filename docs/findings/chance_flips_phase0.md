@@ -7,7 +7,7 @@ face-up card. The plan had two candidate changes:
 1. **Stratify over opponent hands**: go through all 495 opponent hands at the bid and
    sample only the face-down layouts, to cut sampling noise.
 2. **Treat turn-ups as chance**: an expectiminimax solver
-   ([chance.py](../../src/cardsim/games/euchre/chance.py), `ChanceSolver`) with both
+   ([chance.py](../../src/cardsim/games/euchre/two_handed/chance.py), `ChanceSolver`) with both
    hands known and each face-down card drawn at random when the rules reveal it.
 
 This page measures whether either is worth building, and (section 4) whether cheaper
@@ -31,7 +31,7 @@ versions of change 2 are a usable middle ground. Raw outputs are in
 
 ## 1. Where does the bid-value spread come from?
 
-`scripts/chance_variance.py`: 200 deals, the non-dealer's view, 40 opponent hands × 8
+`scripts/two_handed/chance_variance.py`: 200 deals, the non-dealer's view, 40 opponent hands × 8
 face-down layouts each, every world solved for the four calls and a pass (heuristic
 dealer). One-way variance split per option (means across deals, points²):
 
@@ -58,7 +58,7 @@ under the stacks, and that is exactly what double-dummy play pretends both playe
 
 ## 2. Does treating turn-ups as chance change the card played?
 
-`scripts/chance_endgames.py`: at each position the player to act is analysed from their
+`scripts/two_handed/chance_endgames.py`: at each position the player to act is analysed from their
 own view, over every opponent hand that fits it, by both methods.
 
 | Tricks left | n | Hidden cards (mean) | Opp. hands (mean) | Card changes | Regret per decision | Max regret | Bias of chosen card's value |
@@ -106,7 +106,7 @@ about 8 tricks left on.
 
 ## 4. Cheaper face-down models
 
-`scripts/chance_variants.py` compares cheaper versions of `ChanceSolver` with the exact one
+`scripts/two_handed/chance_variants.py` compares cheaper versions of `ChanceSolver` with the exact one
 on the same positions and opponent hands:
 
 - **k0, k1, k2** (`chance_depth=k`): the next k turn-ups are left to chance. After that,
@@ -170,22 +170,22 @@ The DD column enumerates up to 120 layouts per hand, so it is not one 2.5 ms sol
 ## Reproduce
 
 ```bash
-uv run python scripts/chance_variance.py --deals 200 --hands 40 --layouts 8 --jobs 10 \
+uv run python scripts/two_handed/chance_variance.py --deals 200 --hands 40 --layouts 8 --jobs 10 \
     --out results/phase0/variance_200.json
-uv run python scripts/chance_endgames.py --tricks 4 5 6 7 --positions 200 --jobs 10 \
+uv run python scripts/two_handed/chance_endgames.py --tricks 4 5 6 7 --positions 200 --jobs 10 \
     --out results/phase0/endgames_4to7.json
-uv run python scripts/chance_endgames.py --tricks 8 --positions 50 --jobs 10 \
+uv run python scripts/two_handed/chance_endgames.py --tricks 8 --positions 50 --jobs 10 \
     --out results/phase0/endgames_8.json
-uv run python scripts/chance_variants.py --tricks 6 7 --positions 200 --exact --jobs 10 \
+uv run python scripts/two_handed/chance_variants.py --tricks 6 7 --positions 200 --exact --jobs 10 \
     --out results/phase0/variants_67.json
-uv run python scripts/chance_variants.py --tricks 8 --positions 60 --exact --jobs 10 \
+uv run python scripts/two_handed/chance_variants.py --tricks 8 --positions 60 --exact --jobs 10 \
     --out results/phase0/variants_8.json
-uv run python scripts/chance_variants.py --tricks 9 --positions 40 --max-hands 4 --exact \
+uv run python scripts/two_handed/chance_variants.py --tricks 9 --positions 40 --max-hands 4 --exact \
     --jobs 10 --out results/phase0/variants_9.json
-uv run python scripts/chance_variants.py --tricks 10 --positions 20 --max-hands 2 \
+uv run python scripts/two_handed/chance_variants.py --tricks 10 --positions 20 --max-hands 2 \
     --methods dd k0 k1 k2 m3 --jobs 10 --out results/phase0/variants_10.json
 ```
 
 Seeds start at 0 for every run. The solver is checked
 against a brute-force expectiminimax built from the game rules in
-[tests/test_chance.py](../../tests/test_chance.py).
+[tests/two_handed/test_chance.py](../../tests/two_handed/test_chance.py).

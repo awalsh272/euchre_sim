@@ -7,7 +7,7 @@ import pytest
 from cardsim.analysis import dashboard, query
 from cardsim.analysis.study import StudySpec, run_study
 from cardsim.cli import main
-from cardsim.games.euchre.two_handed import TwoHandedEuchre
+from cardsim.games.euchre.two_handed.game import TwoHandedEuchre
 
 
 @pytest.fixture(scope="module")

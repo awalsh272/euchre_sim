@@ -8,7 +8,7 @@ right on your own machine. Hosted for friends it needs three more things, all he
   cookie. Removing or changing a friend's token revokes their link and their cookie.
   :class:`InviteFile` keeps them in a file the running server re-reads, so invites
   change without a restart.
-- :class:`SessionStore`: one :class:`~cardsim.web.server.WebGame` per browser, so friends
+- :class:`SessionStore`: one :class:`~cardsim.web.two_handed.WebGame` per browser, so friends
   do not share a hand, a coach conversation or a lock. Idle games expire and the number
   kept at once is capped, so memory stays bounded.
 - :class:`HostConfig`: the limits a public server applies (request size, hint samples,
@@ -39,7 +39,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from cardsim.web.server import WebGame
+    from cardsim.web.two_handed import WebGame
 
 __all__ = ["CoachGuard", "HostConfig", "InviteFile", "Invites", "SessionStore", "new_token"]
 
@@ -334,7 +334,7 @@ class SessionStore:
     Parameters
     ----------
     factory : callable
-        Builds a new :class:`~cardsim.web.server.WebGame`.
+        Builds a new :class:`~cardsim.web.two_handed.WebGame`.
     max_sessions : int, default 50
         Most games kept at once; a new session beyond this drops the least recently
         used one.

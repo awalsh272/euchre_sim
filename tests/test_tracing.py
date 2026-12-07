@@ -10,7 +10,6 @@ from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import Usage
 from cardsim.assistant.coaches import CoachConfig
 from cardsim.assistant.registry import CoachSource
-from cardsim.assistant.tools import TableSession
 from cardsim.assistant.tracing import (
     CombinedTracer,
     JsonlTracer,
@@ -22,8 +21,9 @@ from cardsim.assistant.tracing import (
     load_salt,
     make_tracer,
 )
-from cardsim.games.euchre.tracker import TableTracker
-from cardsim.web.server import WebGame
+from cardsim.assistant.two_handed.tools import TableSession
+from cardsim.games.euchre.two_handed.tracker import TableTracker
+from cardsim.web.two_handed import WebGame
 
 SETUP = {"seat": 0, "dealer": 1, "hand": "JH JD AH 9C", "up": "KH QS TD AC",
          "opp_up": "AS KS 9H JC"}  # fmt: skip

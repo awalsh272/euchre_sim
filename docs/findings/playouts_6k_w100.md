@@ -167,9 +167,9 @@ beating, so it is lower than the study's P(call best) everywhere:
 
 ```bash
 # about 14 s per deal on one core (100 worlds per card decision); resumes if interrupted
-uv run python scripts/playout_rules.py run --source pilot_2k_w200+ext_8k_w200 \
+uv run python scripts/two_handed/playout_rules.py run --source pilot_2k_w200+ext_8k_w200 \
     --n 6000 --worlds 100 --workers 10 --run-id playouts_6k_w100
-uv run --with tabulate python scripts/playout_rules.py analyse playouts_6k_w100
+uv run --with tabulate python scripts/two_handed/playout_rules.py analyse playouts_6k_w100
 ```
 
 `results/playouts_6k_w100/playouts.csv` has one row per deal: `seed`, `player`

@@ -6,12 +6,13 @@ import urllib.request
 import pytest
 
 from cardsim.assistant import ScriptedBackend
-from cardsim.assistant.tools import get_advice, review_bid
+from cardsim.assistant.two_handed.tools import get_advice, review_bid
 from cardsim.games.euchre import TwoHandedEuchre
-from cardsim.games.euchre.config import TwoHandedEuchreConfig
-from cardsim.games.euchre.tracker import parse_card
-from cardsim.games.euchre.two_handed import Phase
-from cardsim.web.server import WebGame, make_server
+from cardsim.games.euchre.two_handed.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.two_handed.game import Phase
+from cardsim.games.euchre.two_handed.tracker import parse_card
+from cardsim.web.server import make_server
+from cardsim.web.two_handed import WebGame
 
 
 @pytest.mark.parametrize("timing", ["after_trick", "immediate"])
@@ -289,7 +290,7 @@ def test_coach_effort_setting():
 
 
 def test_pimc_opponent_plays_a_hand():
-    from cardsim.games.euchre.agents import PIMCAgent
+    from cardsim.games.euchre.two_handed.agents import PIMCAgent
 
     g = WebGame(seed=6, bot="pimc")
     assert isinstance(g.bot, PIMCAgent) and g.view()["bot"] == "pimc"

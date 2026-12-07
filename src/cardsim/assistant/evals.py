@@ -32,8 +32,8 @@ from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import Backend, make_backend
 from cardsim.assistant.coaches import CoachConfig
 from cardsim.assistant.scorers import Score, ToolRecord, Turn, check_expect, score_turn
-from cardsim.assistant.tools import TableSession
-from cardsim.games.euchre.tracker import TableTracker
+from cardsim.assistant.two_handed.tools import TableSession
+from cardsim.games.euchre.two_handed.tracker import TableTracker
 
 __all__ = [
     "DEFAULT_CASES",

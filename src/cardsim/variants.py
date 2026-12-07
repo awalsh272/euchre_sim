@@ -1,0 +1,136 @@
+"""Registry of the playable euchre variants.
+
+Shared code (the web shell, CLI, study runner and dashboard) looks a variant up here by
+name instead of importing a variant package, so shared modules never import from a
+variant package directly. Each :class:`Variant` names its parts by dotted path
+(``"module:attribute"``) and :meth:`Variant.load` imports one on first use, which keeps
+this module free of import cycles.
+"""
+
+from __future__ import annotations
+
+import importlib
+from dataclasses import dataclass, field
+from typing import Any
+
+__all__ = ["DEFAULT_VARIANT", "VARIANTS", "Variant", "get_variant", "register_variant"]
+
+
+@dataclass(frozen=True)
+class Variant:
+    """One playable variant and where its parts live.
+
+    Parameters
+    ----------
+    name : str
+        Registry key, e.g. ``"two_handed"``.
+    label : str
+        Human-readable name for menus, e.g. ``"Two-handed euchre"``.
+    game : str
+        Name of the game in :mod:`cardsim.core.registry`.
+    parts : dict of str to str
+        Part name -> ``"module:attribute"``. Known parts: ``game_cls``, ``tracker``,
+        ``advise``, ``review``, ``web_game``, ``warm_up``.
+    coach_line : str
+        Folder of the variant's coach configs under ``assistant/coach_configs``.
+    coach_prompt : str
+        Name of the variant's Langfuse prompt (the coach registry).
+    roles : tuple of str
+        Decision roles in the variant's bid studies, in dashboard order.
+    """
+
+    name: str
+    label: str
+    game: str
+    parts: dict[str, str] = field(default_factory=dict)
+    coach_line: str = ""
+    coach_prompt: str = ""
+    roles: tuple[str, ...] = ()
+
+    def load(self, part: str) -> Any:
+        """Import and return one part of the variant.
+
+        Parameters
+        ----------
+        part : str
+            A key of :attr:`parts`.
+
+        Returns
+        -------
+        Any
+            The named attribute of its module.
+        """
+        try:
+            target = self.parts[part]
+        except KeyError:
+            raise KeyError(f"variant {self.name!r} has no part {part!r}") from None
+        module, _, attr = target.partition(":")
+        return getattr(importlib.import_module(module), attr)
+
+
+VARIANTS: dict[str, Variant] = {}
+"""dict: variant name -> :class:`Variant`, in menu order."""
+
+
+def register_variant(variant: Variant) -> Variant:
+    """Add a variant to :data:`VARIANTS` (replacing one of the same name).
+
+    Parameters
+    ----------
+    variant : Variant
+        The variant.
+
+    Returns
+    -------
+    Variant
+        The same variant.
+    """
+    VARIANTS[variant.name] = variant
+    return variant
+
+
+def get_variant(name: str) -> Variant:
+    """Return a registered variant by name.
+
+    Parameters
+    ----------
+    name : str
+        Variant name.
+
+    Returns
+    -------
+    Variant
+        The variant.
+
+    Raises
+    ------
+    KeyError
+        If no variant of that name is registered.
+    """
+    try:
+        return VARIANTS[name]
+    except KeyError:
+        raise KeyError(f"unknown variant {name!r}; known: {sorted(VARIANTS)}") from None
+
+
+register_variant(
+    Variant(
+        name="two_handed",
+        label="Two-handed euchre",
+        game="two_handed_euchre",
+        parts={
+            "game_cls": "cardsim.games.euchre.two_handed.game:TwoHandedEuchre",
+            "tracker": "cardsim.games.euchre.two_handed.tracker:TableTracker",
+            "advise": "cardsim.analysis.two_handed.advice:advise",
+            "review": "cardsim.analysis.two_handed.review:review_hand",
+            "web_game": "cardsim.web.two_handed:WebGame",
+            "warm_up": "cardsim.web.two_handed:warm_up",
+        },
+        coach_line="two_handed",
+        coach_prompt="coach",
+        roles=("non_dealer", "dealer_stuck"),
+    )
+)
+
+DEFAULT_VARIANT = "two_handed"
+"""str: the variant a new session starts with."""

@@ -2,10 +2,10 @@
 
 An LLM app has no trained weights; "the model" is the system prompt, the model id, its
 settings and the tools it can call. A :class:`CoachConfig` is that bundle, loaded by
-version from ``coach_configs/<version>.toml`` beside this module, so any version can be
+version from ``coach_configs/two_handed/<version>.toml`` beside this module, so any version can be
 run and compared with another (see :mod:`cardsim.assistant.evals`).
 
-Released configs are never edited: ``coach_configs/lock.json`` records each file's
+Released configs are never edited: ``coach_configs/two_handed/lock.json`` records each file's
 SHA-256 and a unit test fails when a file no longer matches, so a change needs a new
 version. Versions are semver: major when the tools change (``tools_fingerprint``), minor
 for new prompt sections or a new default model, patch for wording or effort.
@@ -24,7 +24,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from cardsim.assistant.tools import TOOL_SPECS
+from cardsim.assistant.two_handed.tools import TOOL_SPECS
 
 __all__ = [
     "CONFIG_DIR",
@@ -36,7 +36,7 @@ __all__ = [
     "tools_fingerprint",
 ]
 
-CONFIG_DIR = Path(__file__).with_name("coach_configs")
+CONFIG_DIR = Path(__file__).with_name("coach_configs") / "two_handed"
 """Path: folder of the versioned coach configs and their ``lock.json``."""
 
 DEFAULT_COACH_VERSION = "2.0.0"
@@ -103,13 +103,13 @@ class CoachConfig:
         :func:`tools_fingerprint` of the tools the prompt was written for.
     bid_guard : bool, default False
         ``record_bid`` accepts only a bid the player's current message names (added in
-        1.1.0; see :func:`cardsim.assistant.tools.record_bid`).
+        1.1.0; see :func:`cardsim.assistant.two_handed.tools.record_bid`).
     explain : bool, default False
         Bid analyses carry plain-words reasons, ``explain`` (added in 1.2.0; see
-        :func:`cardsim.assistant.explain.explain_bid`).
+        :func:`cardsim.assistant.two_handed.explain.explain_bid`).
     explain_play : bool, default False
         Play analyses carry plain-words reasons too (added in 1.3.0; see
-        :func:`cardsim.assistant.explain_play.explain_play`).
+        :func:`cardsim.assistant.two_handed.explain_play.explain_play`).
     """
 
     version: str

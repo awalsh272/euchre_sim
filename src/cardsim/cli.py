@@ -30,21 +30,26 @@ from typing import Any
 import numpy as np
 
 from cardsim.analysis import query
-from cardsim.analysis.advice import ADVICE_WORLDS, advise, options_table
-from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
+from cardsim.analysis.two_handed.advice import ADVICE_WORLDS, advise, options_table
+from cardsim.analysis.two_handed.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import BACKENDS, EFFORTS, make_backend
 from cardsim.assistant.coaches import DEFAULT_COACH_VERSION, CoachConfig, list_versions
-from cardsim.assistant.tools import TableSession
 from cardsim.assistant.tracing import TRACE_KINDS, Tracer, load_salt, make_tracer
+from cardsim.assistant.two_handed.tools import TableSession
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
-from cardsim.games.euchre.agents import SUIT_RULES, HeuristicAgent, PIMCAgent, RulePlayAgent
-from cardsim.games.euchre.tracker import TableTracker
-from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre
+from cardsim.games.euchre.two_handed.agents import (
+    SUIT_RULES,
+    HeuristicAgent,
+    PIMCAgent,
+    RulePlayAgent,
+)
+from cardsim.games.euchre.two_handed.game import PASS, TwoHandedEuchre
+from cardsim.games.euchre.two_handed.tracker import TableTracker
 
 __all__ = ["build_parser", "main"]
 
@@ -491,7 +496,8 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    from cardsim.web.server import WebGame, serve, warm_up
+    from cardsim.web.server import serve
+    from cardsim.web.two_handed import WebGame, warm_up
 
     public = args.public
     factory = None

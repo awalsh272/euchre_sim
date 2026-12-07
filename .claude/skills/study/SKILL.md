@@ -39,11 +39,11 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
 
 ## 3. Analysis
 
-- Pooled tables: `uv run --with tabulate python scripts/analyse_bid_study.py RUN_A+RUN_B`
+- Pooled tables: `uv run --with tabulate python scripts/two_handed/analyse_bid_study.py RUN_A+RUN_B`
   (runs joined with `+`; duplicate seeds dropped).
-- Pass-mode bracket on shared deals: `uv run python scripts/compare_pass_modes.py RUN ...`.
-- Suit-choice rules: `uv run --with tabulate python scripts/suit_choice.py RUNS`.
-- Call/pass rules: `uv run --with tabulate --with scikit-learn python scripts/call_rule.py
+- Pass-mode bracket on shared deals: `uv run python scripts/two_handed/compare_pass_modes.py RUN ...`.
+- Suit-choice rules: `uv run --with tabulate python scripts/two_handed/suit_choice.py RUNS`.
+- Call/pass rules: `uv run --with tabulate --with scikit-learn python scripts/two_handed/call_rule.py
   RUNS [--suit linear] [--pass-shift 0,0.052]`. Both score fitted rules out of fold
   (5-fold by seed, `study_common.folds`) and compare to the run's heuristic pairwise.
 - New one-off analysis: write it as a script under `scripts/` that takes run ids as
@@ -73,8 +73,8 @@ uv run cardsim study --n N --seed SEED --samples 200 --pass-mode heuristic --run
     sides' play and makes early-hand values optimistic. Measured against own-view PIMC
     play in `docs/findings/playouts_6k_w100.md`: the gain of calling is overstated by
     about 0.06 per deal, 0.15–0.3 on marginal hands (count 9–13). To check a rule in
-    own-view play, use `scripts/playout_rules.py` (call/pass) or
-    `scripts/suit_rule_playouts.py` (suit choice; no measurable bias found there).
+    own-view play, use `scripts/two_handed/playout_rules.py` (call/pass) or
+    `scripts/two_handed/suit_rule_playouts.py` (suit choice; no measurable bias found there).
   - PIMC ignores what bids signal about hidden cards (except `PIMCAgent(worlds="bid")`,
     off by default; see `docs/findings/pimc_bid_worlds.md`).
 
