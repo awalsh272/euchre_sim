@@ -188,7 +188,9 @@ replaying the same moves gives the same hand: try another line and compare.</p>
 <p>To practise a particular kind of hand. Pick a row (your hand, your face-up cards, the bot’s
 face-up cards, and optionally the bot’s hand), click cards into it, choose the dealer and
 press <b>Deal it</b>. Anything you leave empty, and every face-down card, is dealt at
-random. Practice deals are not scored; going back to the match resumes the hand you left.</p>
+random. Dealing can take a few seconds; the page shows
+“Dealing…” until it opens. Practice deals are not scored; going back to the match resumes
+the hand you left.</p>
 
 <h3 id="dashboard">What is the Dashboard?<a class="self" href="#dashboard">#</a></h3>
 <p>The results of the large studies behind the rules of thumb: thousands of deals, each
@@ -387,8 +389,11 @@ one legal card) has nothing to compare.</p>
 <p>At the bid you can’t see 12 cards: the bot’s 4-card hand and all 8 face-down cards,
 your own included. There are about 20 million ways they could lie. The analysis draws a few
 hundred at random (200 by default), each equally likely, keeping only those consistent with
-what has happened: a player who failed to follow a suit has none of it in hand. Late in a
-hand, when few layouts are left, it checks every one, so the figures are exact (± 0).</p>
+what has happened: a player who failed to follow a suit has none of it in hand. Once trump
+is set, the worlds for card play are weighted by the bot’s bid, so the bot holds about as
+many trumps as a player who bid that way really does (see the
+<a href="#limits">limits</a>). Late in a hand, when few layouts are left, it checks every
+one, so the figures are exact (± 0).</p>
 
 <h3 id="m-dd">Step 2: solve each world<a class="self" href="#m-dd">#</a></h3>
 <p>Within one world every card is known, so the hand is a puzzle with a single best answer.
