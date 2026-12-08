@@ -479,13 +479,15 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   tuned against the bot, not against itself
   ([docs/findings/four_handed_pilot.md](docs/findings/four_handed_pilot.md);
   `cardsim dashboard --variant four_handed`).
-- **Four-handed methods (pilot, 2,000 duplicate pairs per match).** Against two
-  heuristic bots, per deal: PIMC play +0.051 ± 0.011, the pilot's thresholds with PIMC
-  play +0.103, CFR bidding with PIMC play (M2) +0.151 ± 0.016 and with bid-weighted
-  worlds (M3) +0.178 ± 0.016 (about 65% of matches to 10). CFR bidding beats heuristic
-  bidding by +0.100 ± 0.015 on the same deals; no pair of methods does worse as
-  partners than apart. The pilot's thresholds lose points with the heuristic's own play
-  (−0.027 ± 0.012) and gain with PIMC play; the bot's defaults are unchanged
+- **Four-handed methods (20,000 duplicate pairs per match).** Against two heuristic
+  bots, per deal: PIMC play +0.088 ± 0.004, the pilot's thresholds with PIMC play
+  +0.118, CFR bidding with PIMC play (M2) +0.185 ± 0.005 and with bid-weighted worlds
+  (M3) +0.199 ± 0.005 (about 67% of matches to 10). CFR bidding beats heuristic bidding
+  by +0.097 ± 0.005 on the same deals, about as much as PIMC play beats the heuristic's
+  play; M3 beats M2 by +0.014 ± 0.004 (+0.024 ± 0.004 head to head); no pair of methods
+  does worse as partners than apart. The pilot's thresholds lose points with the
+  heuristic's own play (−0.028 ± 0.005) and gain about 0.03 with PIMC play; the bot's
+  defaults are unchanged
   ([docs/findings/four_handed_methods.md](docs/findings/four_handed_methods.md); the
   dashboard's Methods section).
 

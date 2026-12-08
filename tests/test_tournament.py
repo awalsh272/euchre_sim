@@ -109,3 +109,32 @@ def test_dd_deal_value_is_centred():
 def test_method_agents():
     assert set(method_agents()) == {"M0", "M1", "M1-pilot"}
     assert set(method_agents("x.npz", thresholds=False)) == {"M0", "M1", "M2", "M3"}
+
+
+def test_resume_skips_finished_tasks(tmp_path):
+    r = RandomAgent()
+    matches = [Match((H, H), (r, r), ("M0", "M0"), ("R", "R")),
+               Match((r, r), (H, H), ("R", "R"), ("M0", "M0"))]  # fmt: skip
+    kw = dict(out_dir=tmp_path, workers=1, chunk=10, progress=False)
+    full = run_tournament(G4, matches, 40, run_id="full", **kw)
+    assert not (full / "partial.jsonl").exists()
+    # simulate a crash: keep the first three finished tasks plus a line cut short
+    lines = []
+    run_dir = tmp_path / "part"
+    run_dir.mkdir()
+    df = pd.read_csv(full / "pairs.csv")
+    for mi, first in [(0, 0), (0, 10), (1, 20)]:
+        rows = df[(df["match"] == mi) & df["seed"].between(first, first + 9)]
+        lines.append(
+            json.dumps(
+                {"match": mi, "first_seed": first, "rows": rows.to_dict("records"), "elapsed": 1.0}
+            )
+        )
+    (run_dir / "partial.jsonl").write_text("\n".join(lines) + '\n{"match": 1, "fir')
+    resumed = run_tournament(G4, matches, 40, run_id="part", resume=True, **kw)
+    assert not (resumed / "partial.jsonl").exists()
+    a = pd.read_csv(full / "pairs.csv")
+    b = pd.read_csv(resumed / "pairs.csv")
+    pd.testing.assert_frame_equal(a, b)
+    with pytest.raises(FileExistsError):
+        run_tournament(G4, matches, 40, run_id="part", **kw)
