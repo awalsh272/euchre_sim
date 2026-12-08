@@ -18,7 +18,8 @@ Usage::
     # print a run's summary
     uv run python scripts/four_handed/methods.py show RUN
 
-Pilot sizes only: ask the owner before full CFR training or tens of thousands of pairs.
+Ask the owner before full CFR training or tens of thousands of pairs. A stopped tournament
+resumes from its ``partial.jsonl`` when rerun with the same arguments plus ``--resume``.
 """
 
 from __future__ import annotations
@@ -82,6 +83,7 @@ def cmd_tournament(a: argparse.Namespace) -> None:
         seed=a.seed,
         control=dd_deal_value,
         workers=a.workers,
+        resume=a.resume,
         notes=NOTES,
         extra={
             "strategy": a.strategy,
@@ -114,6 +116,7 @@ def cmd_thresholds(a: argparse.Namespace) -> None:
         seed=a.seed,
         control=dd_deal_value,
         workers=a.workers,
+        resume=a.resume,
         notes=NOTES[:2],
         extra={
             "n_worlds": a.worlds,
@@ -193,6 +196,9 @@ def main() -> None:
         p.add_argument("--worlds", type=int, default=50)
         p.add_argument("--candidates", type=int, default=8)
         p.add_argument("--strategy", default=None)
+        p.add_argument(
+            "--resume", action="store_true", help="continue a stopped run with the same arguments"
+        )
         p.set_defaults(func=func)
     pr = sub.add_parser("probe")
     pr.add_argument("run")

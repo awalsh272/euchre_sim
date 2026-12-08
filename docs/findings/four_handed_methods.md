@@ -1,22 +1,29 @@
-# Four-handed methods pilot: M0–M3 in duplicate tournaments
+# Four-handed methods: M0–M3 in duplicate tournaments
 
-PR5 of [the four-handed plan](../four_handed_plan.md). Pilot sizes only: a short CFR
-training (2M deals) and 2,000 duplicate deal pairs per match. Larger runs wait for the
-owner's go-ahead (see "Next steps").
+PR5 of [the four-handed plan](../four_handed_plan.md), then the full-scale tournament
+the owner approved afterwards. The CFR bidder is the pilot's short training (2M deals);
+the tournaments are full scale: **20,000 duplicate deal pairs per match**. The 2,000-pair
+pilot's numbers are kept in brackets where they moved.
 
 Runs (in `results/`):
 
-| run | what | command | wall time |
+| run | what | command | compute time |
 |---|---|---|---|
 | `4h_cfr_2m` | M2's bidder: MCCFR, Linear CFR, 2,000,000 deals (seeds 0+), probe sets of 20,000 deals | `uv run python scripts/four_handed/methods.py train --deals 2000000 --run-id 4h_cfr_2m --probe-deals 20000 --checkpoints 12` | 681 s, 10 workers |
 | `4h_cfr_2m/probe_100000.json` | the final strategy's probe on 100,000 + 100,000 fresh deals | `... probe 4h_cfr_2m --deals 100000` | 61 s |
-| `4h_methods_2k` | cross-play matrix of M0, M1, M1-pilot, M2, M3 against two M0 bots, plus M1 vs M1, M2 vs M1, M3 vs M2; 2,000 pairs each (seeds 100000+), 50 PIMC worlds | `... tournament --pairs 2000 --strategy results/4h_cfr_2m/strategy.npz --run-id 4h_methods_2k` | 1,409 s |
-| `4h_thresholds_3k` | the bidding pilot's thresholds as whole bots, with heuristic play and with PIMC play; 3,000 pairs | `... thresholds --pairs 3000 --run-id 4h_thresholds_3k` | 229 s |
+| **`4h_methods_20k`** | cross-play matrix of M0, M1, M1-pilot, M2, M3 against two M0 bots, plus M1 vs M1, M2 vs M1, M3 vs M2; 20,000 pairs each (seeds 100000+), 50 PIMC worlds | `... tournament --pairs 20000 --strategy results/4h_cfr_2m/strategy.npz --run-id 4h_methods_20k --resume` | 18,195 s (10 workers, then 7) |
+| **`4h_thresholds_20k`** | the bidding pilot's thresholds as whole bots, with heuristic play and with PIMC play; 20,000 pairs | `... thresholds --pairs 20000 --run-id 4h_thresholds_20k --resume` | 1,601 s, 7 workers |
+| `4h_methods_2k`, `4h_thresholds_3k` | the pilots (2,000 and 3,000 pairs) | as above with `--pairs 2000` / `3000` | 1,409 s / 229 s |
 
-About 40 minutes of compute in all on 10 cores. Code: commit `e8df0d4` plus the
-uncommitted PR5 work (manifests say `git_dirty`); the code that ran is the code in this
-PR. Print any run with `uv run python scripts/four_handed/methods.py show RUN`; the
-dashboard's four-handed page has a **Methods** section.
+The full-scale runs took about 5.5 hours of compute in all. The wall time was longer (a
+day) because the machine swapped and then slept on battery. The run was stopped once and
+resumed with 7 workers (`run_tournament(resume=True)` keeps each finished chunk in
+`partial.jsonl`). The first 2,000 pairs of every match reproduce the pilot's rows exactly,
+so neither the restart nor the worker count changed any result. Code: commit `e466c50`
+plus this PR's resume option (manifests say `git_dirty`). Print any run with
+`uv run python scripts/four_handed/methods.py show RUN`. The dashboard's four-handed page
+has a **Methods** section that reads the runs from `results/` (no file to regenerate),
+newest tournament first.
 
 "Points per deal" is team A's net points (its side's points minus the other side's)
 per hand, averaged over the two games of each duplicate pair; ± is the paired standard
@@ -25,8 +32,13 @@ matches are paired too.
 
 ## Caveats (read first)
 
-- **Pilot size.** 2,000 pairs give a standard error of 0.01–0.017 points per deal.
-  Gaps under about 0.03 are not settled.
+- **Size.** 20,000 pairs give a standard error of 0.003–0.005 points per deal per cell,
+  and 0.003–0.005 for paired differences between cells. Gaps under about 0.01 are not
+  settled.
+- **The pilot's level was low.** Its 2,000 deals were a low block for every method using
+  PIMC (M1 vs M0 there: +0.051; the nine later blocks of 2,000: +0.078 to +0.105). The
+  differences between methods moved much less than the levels, because all matches
+  share the deals.
 - **The CFR bidder is trained on double-dummy leaf payoffs** (every hand known after
   the bid). This flatters bidding for the same reason PIMC flatters play (strategy
   fusion); in two-handed euchre it overstated the value of calling by about 0.06 per
@@ -44,9 +56,9 @@ matches are paired too.
 
 ## a. Sanity checks
 
-- **A bot against itself**: M1 vs M1 gives **+0.001 ± 0.010** (the bots' randomness is
-  drawn from a separate stream in each game of a pair, so this is a real test, not an
-  identity). M0 vs M0 is exactly 0 (a deterministic bot).
+- **A bot against itself**: M1 vs M1 gives **−0.001 ± 0.003** (pilot +0.001 ± 0.010;
+  the bots' randomness is drawn from a separate stream in each game of a pair, so this
+  is a real test, not an identity). M0 vs M0 is exactly 0 (a deterministic bot).
 - **MCCFR on Kuhn poker** (`tests/test_cfr.py`): exact exploitability below 0.02 after
   33,000 iterations with each weighting (vanilla, linear, CFR+); a known equilibrium
   scores 0 and uniform play about 0.46.
@@ -70,32 +82,40 @@ matches are paired too.
   by deviating. The 20,000-deal probe used during training is dominated by fitting
   noise after about 100,000 deals: training could stop much earlier.
 - **Control variate.** The deal's double-dummy value under heuristic bids cuts the
-  standard error of a *single* game from 0.036 to 0.021–0.028 (the variance by roughly 40–65%),
-  but changes duplicate pairs by nothing measurable: the duplicate pair already cancels
-  the deal's value. Duplicate pairs (SE 0.009–0.017) beat both.
+  standard error of a *single* game from 0.011–0.012 to 0.006–0.009 (20,000 games), but
+  changes duplicate pairs by nothing measurable: the duplicate pair already cancels the
+  deal's value. Duplicate pairs (SE 0.003–0.005) beat both.
 
 ## b. Ranking: each method partnered with itself against two M0 bots
 
-| method | points per deal vs M0 | match win (to 10) | A makes trump | A alone |
-|---|---|---|---|---|
-| **M3** (CFR bids, PIMC with bid-weighted worlds) | **+0.178 ± 0.016** | 65.5% | 64.0% | 11.3% |
-| **M2** (CFR bids, PIMC play) | **+0.151 ± 0.016** | 63.2% | 64.0% | 11.3% |
-| M1-pilot (pilot thresholds, PIMC play) | +0.103 ± 0.016 | 59.6% | 67.6% | 7.2% |
-| M1 (heuristic bids, PIMC play) | +0.051 ± 0.011 | 54.9% | 50.0% | 6.5% |
-| M0 (heuristic) | 0 | 50% | 50.0% | 6.5% |
+| method | points per deal vs M0 | [pilot] | match win (to 10) | A makes trump | A alone |
+|---|---|---|---|---|---|
+| **M3** (CFR bids, PIMC with bid-weighted worlds) | **+0.199 ± 0.005** | [+0.178] | 67.0% | 64.1% | 11.9% |
+| **M2** (CFR bids, PIMC play) | **+0.185 ± 0.005** | [+0.151] | 65.8% | 64.1% | 11.9% |
+| M1-pilot (pilot thresholds, PIMC play) | +0.118 ± 0.005 | [+0.103] | 60.8% | 67.6% | 7.6% |
+| M1 (heuristic bids, PIMC play) | +0.088 ± 0.004 | [+0.051] | 58.2% | 50.0% | 6.2% |
+| M0 (heuristic) | 0 | | 50% | 50.0% | 6.2% |
 
 Paired differences on the same deals:
 
-- **CFR bidding over heuristic bidding (M2 − M1): +0.100 ± 0.015** per deal (the
-  direct match M2 vs M1: +0.098 ± 0.015). This is twice what PIMC card play gains over
-  the heuristic's play (M1 − M0: +0.051 ± 0.011).
-- **CFR over the pilot's thresholds (M2 − M1-pilot): +0.048 ± 0.014.**
-- **Bid-weighted worlds (M3 − M2): +0.027 ± 0.012** against M0 and **+0.026 ± 0.012**
-  head to head (about 2 SE each). In two-handed euchre, bid-weighted worlds gained
-  nothing measurable (+0.003 ± 0.007); four-handed play has three other bidders to read.
+- **CFR bidding over heuristic bidding (M2 − M1): +0.097 ± 0.005** per deal (the
+  direct match M2 vs M1: +0.092 ± 0.005; pilot +0.100 and +0.098). PIMC card play over
+  the heuristic's play (M1 − M0) is **+0.088 ± 0.004**. The two gains are about the
+  same size, not two to one as the pilot's low M1 cell suggested.
+- **CFR over the pilot's thresholds (M2 − M1-pilot): +0.067 ± 0.005** (pilot +0.048).
+- **Bid-weighted worlds (M3 − M2): +0.014 ± 0.004** against M0 and **+0.024 ± 0.004**
+  head to head (pilot +0.027 and +0.026 ± 0.012). **Settled: M3 beats M2**, by about
+  half the pilot's estimate against heuristic opponents. The gain is larger head to head
+  for a plausible reason: M3 weights its worlds as if every seat bid by the CFR
+  strategy, which is true of M2 opponents and false of M0 ones. In two-handed euchre,
+  bid-weighted worlds gained nothing measurable (+0.003 ± 0.007); four-handed play has
+  three other bidders to read.
+- Seat by seat, swapping one M2 for an M3 is worth +0.005 ± 0.003 beside an M0 partner,
+  +0.008 ± 0.003 beside M1, +0.012 ± 0.003 beside M2, and the second M3 (M2 + M3 →
+  M3 + M3) +0.002 ± 0.003. The gain does not simply add up over two seats.
 - "Match win" turns the hand results into the chance of winning a match to 10 if hands
-  were independent (`analysis/match_value.py`): M3's +0.18 per deal is about 65% of
-  matches against M0, M1's +0.05 about 55%.
+  were independent (`analysis/match_value.py`): M3's +0.20 per deal is about 67% of
+  matches against M0, M1's +0.09 about 58%.
 
 ## c. Cross-play: unfamiliar partners
 
@@ -103,37 +123,48 @@ Row method partnered with column method, against two M0 bots (points per deal):
 
 | | M0 | M1 | M1-pilot | M2 | M3 |
 |---|---|---|---|---|---|
-| **M0** | 0 | +0.028 | +0.054 | +0.088 | +0.095 |
-| **M1** | | +0.051 | +0.090 | +0.120 | +0.141 |
-| **M1-pilot** | | | +0.103 | +0.132 | +0.151 |
-| **M2** | | | | +0.151 | +0.184 |
-| **M3** | | | | | +0.178 |
+| **M0** | 0 | +0.043 | +0.070 | +0.098 | +0.103 |
+| **M1** | | +0.088 | +0.120 | +0.146 | +0.154 |
+| **M1-pilot** | | | +0.118 | +0.150 | +0.159 |
+| **M2** | | | | +0.185 | +0.197 |
+| **M3** | | | | | +0.199 |
 
-(± 0.009–0.017 each.) The partner effect, a cell minus the mean of its two diagonal
-cells, is between 0.00 and +0.03 everywhere (largest M1 + M3: +0.026 ± 0.012). **No
-pair of methods works worse together than apart**: a CFR bidder does not confuse a
-heuristic partner, and the gains roughly add up seat by seat (the M2 + M3 team,
-+0.184, is the best cell).
+(± 0.003–0.005 each.) The partner effect, a cell minus the mean of its two diagonal
+cells, is between −0.001 and +0.017 everywhere. The largest are M1 + M1-pilot
+(+0.017 ± 0.003) and M0 + M1-pilot (+0.012 ± 0.004); the rest are within 0.011.
+**No pair of methods works worse together than apart.** A CFR bidder does not confuse a
+heuristic partner, and the gains roughly add up seat by seat. M3 + M3 (+0.199) and
+M2 + M3 (+0.197) are the best cells.
 
 ## d. The bidding pilot's thresholds as whole bots
 
 `H-pilot` orders up at 10 (dealer 9), calls at 8 (dealer's partner 9) and the dealer
 goes alone at 15; `H-mid` is half-way (11 / dealer 10 / call 10). The bot's defaults
-(12 / 11 / 17) are unchanged; the variants are `HeuristicAgent`'s new optional per-seat
+(12 / 11 / 17) are unchanged; the variants are `HeuristicAgent`'s optional per-seat
 overrides.
 
-| match (3,000 pairs) | points per deal |
-|---|---|
-| H-pilot vs M0 (both with the heuristic's play) | **−0.027 ± 0.012** |
-| H-mid vs M0 (both with the heuristic's play) | +0.003 ± 0.009 |
-| M1 with H-pilot bids vs M1 | +0.024 ± 0.013 |
-| M1 with H-mid bids vs M1 | **+0.034 ± 0.011** |
+| match (20,000 pairs) | points per deal | [pilot, 3,000 pairs] |
+|---|---|---|
+| H-pilot vs M0 (both with the heuristic's play) | **−0.028 ± 0.005** | [−0.027 ± 0.012] |
+| H-mid vs M0 (both with the heuristic's play) | +0.003 ± 0.004 | [+0.003 ± 0.009] |
+| M1 with H-pilot bids vs M1 | **+0.026 ± 0.005** | [+0.024 ± 0.013] |
+| M1 with H-mid bids vs M1 | **+0.033 ± 0.004** | [+0.034 ± 0.011] |
 
-With the tournament's M1-pilot cell against M0 (+0.103 vs M1's +0.051 on the same
-deals: +0.052 ± 0.015) this says: **lighter bidding pays only with good card play.**
-With the heuristic's own play the pilot's thresholds lose points; with PIMC play both
-variants gain, and the half-way thresholds do at least as well as the pilot's (whose
-values were double-dummy, so too aggressive, as the pilot warned).
+Now settled:
+
+- **With the heuristic's own play, the pilot's thresholds lose** (−0.028 ± 0.005), and
+  the half-way thresholds are no different from the defaults (+0.003 ± 0.004; H-mid
+  over H-pilot +0.031 ± 0.004).
+- **With PIMC play, both lighter bidders gain** about 0.03 per deal over the default
+  thresholds. The tournament's M1-pilot cell agrees (M1-pilot − M1 against M0:
+  +0.030 ± 0.005).
+- **H-mid against H-pilot under PIMC play is still open:** +0.007 ± 0.004 (1.8 SE).
+  The half-way thresholds are at least as good as the pilot's, which were fitted to
+  double-dummy values and so are likely too aggressive.
+- Both are far behind CFR bidding (M2 − M1-pilot +0.067 ± 0.005).
+
+So **lighter bidding pays only with good card play**, and a heuristic-play bot should
+keep its default thresholds.
 
 ## e. What the CFR bidder does
 
@@ -162,13 +193,19 @@ pass (as in the bidding study):
 
 ## f. Next steps (need the owner's go-ahead)
 
-- **Full-scale tournament:** 20,000+ pairs per match (about 4 hours on 10 cores for the
-  same matrix) to settle M3 − M2 (+0.027 ± 0.012 now) and the threshold variants.
+- **Settled by the full-scale run:** M3 > M2 > M1-pilot > M1 > M0 against heuristic
+  opponents, every gap at 3.7 SE or more; M3 > M2 head to head; the threshold variants
+  as above. Still open: H-mid against H-pilot under PIMC play (+0.007 ± 0.004).
 - **Longer or finer CFR training:** the probe stops resolving after ~100,000 deals at
   this abstraction, so more deals buy little; a finer abstraction (off-suit kings,
   second-best suit in round 2, a learned discard) is the next lever, with a larger probe
   set (100,000+ deals).
-- **Head-to-head against a stronger field** (M2/M3 against M1-pilot, everyone with PIMC
-  play) before deciding which bidder the web app's bots use.
+- **Head-to-head against a stronger field** (M2/M3 against M1-pilot or M1/H-mid,
+  everyone with PIMC play) before deciding which bidder the web app's bots use. The
+  M3 vs M2 result suggests bid-weighted worlds help more against CFR bidders than
+  against heuristic ones.
 - Not done here: own-view leaf payoffs for CFR, score-aware (match-to-10) bidding with
   `match_win_table`, DMC self-play.
+- Running long tournaments on a laptop: keep it on power with the lid open, and use
+  fewer than 10 workers if other sessions are using memory. M3 seats are about 4× an M1
+  seat, and swapping slowed this run to a third of its speed before the restart.

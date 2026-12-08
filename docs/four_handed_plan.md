@@ -81,4 +81,7 @@ run without asking.
   M1-pilot, M2, M3 against M0 plus head-to-heads, 2,000 pairs) and `4h_thresholds_3k`,
   written up in [findings/four_handed_methods.md](findings/four_handed_methods.md):
   M3 +0.178, M2 +0.151, M1 +0.051 points per deal against M0; CFR bidding +0.100 over
-  heuristic bidding. Full-scale runs (20k+ pairs, a finer abstraction) await the owner.
+  heuristic bidding. **Full-scale tournament done** (`4h_methods_20k`,
+  `4h_thresholds_20k`, 20,000 pairs per match): M3 +0.199, M2 +0.185, M1-pilot +0.118,
+  M1 +0.088 against M0; M3 − M2 +0.014 ± 0.004 (+0.024 head to head). A finer
+  abstraction or longer training awaits the owner.

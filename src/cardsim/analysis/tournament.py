@@ -183,6 +183,13 @@ def duplicate_pair(
     return row
 
 
+def _jsonable(x: Any) -> Any:
+    """Convert numpy scalars for :func:`json.dumps`."""
+    if isinstance(x, np.generic):
+        return x.item()
+    raise TypeError(f"{type(x).__name__} is not JSON serializable")
+
+
 def _chunk(args: tuple[Any, list[tuple[int, Match]], list[int], Control | None]):
     game, matches, seeds, control = args
     rows = []
@@ -318,8 +325,14 @@ def run_tournament(
     notes: Sequence[str] = (),
     extra: dict[str, Any] | None = None,
     progress: bool = True,
+    resume: bool = False,
 ) -> Path:
     """Play every match over the same ``n_pairs`` duplicate deals and write the run.
+
+    Each finished task (``chunk`` pairs of one match) is appended to
+    ``partial.jsonl`` in the run folder as it completes, so a long run that stops can
+    be restarted with ``resume=True`` and the same arguments; the file is removed once
+    the run is written.
 
     Parameters
     ----------
@@ -347,6 +360,10 @@ def run_tournament(
         More manifest fields.
     progress : bool, default True
         Print progress to stderr.
+    resume : bool, default False
+        Continue a run folder that already exists: tasks found in its
+        ``partial.jsonl`` are not played again. The caller must pass the same
+        matches, ``n_pairs``, ``seed`` and ``chunk`` as the first attempt.
 
     Returns
     -------
@@ -359,24 +376,47 @@ def run_tournament(
 
     workers = workers or os.cpu_count() or 1
     run_dir = Path(out_dir) / run_id
-    run_dir.mkdir(parents=True, exist_ok=False)
+    run_dir.mkdir(parents=True, exist_ok=resume)
+    partial = run_dir / "partial.jsonl"
     indexed = list(enumerate(matches))
     tasks = [(game, [m], list(range(seed + i, min(seed + i + chunk, seed + n_pairs))), control)
              for m in indexed for i in range(0, n_pairs, chunk)]  # fmt: skip
-    start = time.perf_counter()
     rows: list[dict[str, Any]] = []
+    done_keys: set[tuple[int, int]] = set()
+    elapsed_before = 0.0
+    if resume and partial.exists():
+        for line in partial.read_text().splitlines():
+            try:
+                rec = json.loads(line)
+            except json.JSONDecodeError:  # a line cut short by the crash
+                continue
+            key = (rec["match"], rec["first_seed"])
+            if key not in done_keys:
+                done_keys.add(key)
+                rows.extend(rec["rows"])
+                elapsed_before = max(elapsed_before, rec.get("elapsed", 0.0))
+    todo = [t for t in tasks if (t[1][0][0], t[2][0]) not in done_keys]
+    if progress and done_keys:
+        print(f"  resuming: {len(tasks) - len(todo)}/{len(tasks)} tasks already done",
+              file=sys.stderr)  # fmt: skip
+    start = time.perf_counter() - elapsed_before
     if workers <= 1:
-        results = map(_chunk, tasks)
+        results = map(_chunk, todo)
         pool = None
     else:
         pool = ProcessPoolExecutor(workers)
-        results = pool.map(_chunk, tasks)
+        results = pool.map(_chunk, todo)
     try:
-        for done, r in enumerate(results, start=1):
-            rows.extend(r)
-            if progress and (done % max(1, len(tasks) // 20) == 0 or done == len(tasks)):
-                print(f"  {done}/{len(tasks)} tasks, {time.perf_counter() - start:.0f}s",
-                      file=sys.stderr)  # fmt: skip
+        with partial.open("a") as fh:
+            for done, (task, r) in enumerate(zip(todo, results, strict=True), start=1):
+                rows.extend(r)
+                rec = {"match": task[1][0][0], "first_seed": task[2][0], "rows": r,
+                       "elapsed": round(time.perf_counter() - start, 2)}  # fmt: skip
+                fh.write(json.dumps(rec, default=_jsonable) + "\n")
+                fh.flush()
+                if progress and (done % max(1, len(todo) // 20) == 0 or done == len(todo)):
+                    print(f"  {done}/{len(todo)} tasks, {time.perf_counter() - start:.0f}s",
+                          file=sys.stderr)  # fmt: skip
     finally:
         if pool is not None:
             pool.shutdown()
@@ -416,4 +456,5 @@ def run_tournament(
         **(extra or {}),
     }
     (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+    partial.unlink(missing_ok=True)
     return run_dir

@@ -32,7 +32,7 @@ that changes it. For commands, the architecture map and conventions see
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-06)
+## Current state (2026-12-08)
 
 Released and deployed **0.8.1** (tag `v0.8.1`): FAQ wording for the bid-weighted play worlds
 and the Dealing… wait (under "In 0.8.1" below), on top of **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
@@ -311,9 +311,22 @@ On `develop`, not released (since 0.8.1):
   no partner pair does worse together than apart; M1 vs M1 +0.001 ± 0.010. The bidding
   pilot's thresholds lose with the heuristic's play (−0.027 ± 0.012) and gain with PIMC
   play (+0.024 to +0.034); not adopted. CFR probe on 100k fresh deals: 0.006 (fit) /
-  −0.004 (held out), from 0.36 for uniform bids. **Awaiting the owner's go-ahead:** a
-  full tournament (20k+ pairs per match, ~4 h on 10 cores), a finer CFR abstraction or
-  longer training, and choosing which bidder the web app's four-handed bots use.
+  −0.004 (held out), from 0.36 for uniform bids.
+- `feature/four-handed-full-tournament`: **the full-scale four-handed tournament**
+  (`4h_methods_20k`, `4h_thresholds_20k`: 20,000 duplicate pairs per match, the same
+  matrix as the pilot; about 5.5 h of compute). Against two heuristic bots: M3
+  **+0.199 ± 0.005**, M2 **+0.185 ± 0.005**, M1-pilot +0.118, M1 +0.088 ± 0.004 (the
+  pilot's 2,000 deals were a low block for every PIMC method; the differences moved
+  less). CFR bidding over heuristic bidding +0.097 ± 0.005, about the same as PIMC play
+  over the heuristic's play. **Settled:** M3 − M2 +0.014 ± 0.004 against M0 and
+  +0.024 ± 0.004 head to head; the pilot's thresholds lose with heuristic play
+  (−0.028 ± 0.005), H-mid equals the defaults there (+0.003 ± 0.004), and both gain
+  about 0.03 with PIMC play. **Open:** H-mid vs H-pilot under PIMC play (+0.007 ± 0.004).
+  `run_tournament(resume=True)` / `methods.py ... --resume` keeps finished chunks in
+  `partial.jsonl` so a stopped run continues; the first 2,000 pairs reproduce the
+  pilot's rows exactly. **Awaiting the owner's go-ahead:** a finer CFR abstraction or
+  longer training, a stronger field, and which bidder the web app's four-handed bots
+  use.
 
 In 0.8.1 (since 0.8.0):
 
@@ -824,8 +837,8 @@ config, deploy guide, study data on the volume. Left:
   from the opponent's plays (beyond showing out) is not done.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
 - More games: four-handed euchre ([docs/four_handed_plan.md](four_handed_plan.md):
-  PR0–PR5 done; follow-ups, each needing the owner's go-ahead: a full-scale tournament
-  (20k+ pairs per match) to settle M3 − M2 and the threshold variants, a finer CFR
+  PR0–PR5 and the full-scale tournament done; follow-ups, each needing the owner's
+  go-ahead: a finer CFR
   bidding abstraction (off-suit kings, second suit in round 2, learned discard) with a
   larger probe, M2/M3 against a stronger field, whether the web app's four-handed bots
   should bid by CFR, score-aware bidding with `match_win_table`, and DMC self-play);
@@ -846,4 +859,7 @@ config, deploy guide, study data on the volume. Left:
 - Four-handed (PR5): a CFR bidding deal record (16 numba DD solves) ~1.1 ms on one core;
   MCCFR traversal ~12 µs per deal; 2M training deals ≈ 11 min on 10 cores. Duplicate
   pairs: the 18-match pilot (2,000 pairs each, M3 seats ~4× an M1 seat for 8 candidate
-  worlds) took 23.5 min on 10 cores; heuristic-only matches are nearly free.
+  worlds) took 23.5 min on 10 cores; heuristic-only matches are nearly free. The full
+  18-match run at 20,000 pairs: 5.1 h of compute (each M3 cell ~17–21 min on 10 workers);
+  the threshold run 27 min on 7 workers. Ten workers plus other sessions swapped a 16 GB
+  laptop: use 7, keep it on power with the lid open.
