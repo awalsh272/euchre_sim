@@ -327,6 +327,16 @@ On `develop`, not released (since 0.8.1):
   pilot's rows exactly. **Awaiting the owner's go-ahead:** a finer CFR abstraction or
   longer training, a stronger field, and which bidder the web app's four-handed bots
   use.
+- `feature/readme-cfr-methodology`: **the README's Methodology covers every method**
+  (owner's request: methods belong there, not only in findings pages and docstrings).
+  New or expanded sections: four-handed worlds and bid-weighted worlds (two-handed
+  trump weights, four-handed CFR likelihood with resampling), the four-handed DD
+  solver, PIMC (steps, paired worlds, where it is used, strategy fusion), the
+  face-down chance solver, four-handed bid values, the rule-based bots, bidding studies
+  and fitted rules (out-of-fold scoring, play-rule trees), own-view playouts, advice /
+  review grades / win chance, CFR bidding (regret matching, external-sampling MCCFR,
+  the abstraction, leaf payoffs, training, probe, use in play, biases) and the
+  match-value recursion. Docs only.
 
 In 0.8.1 (since 0.8.0):
 
