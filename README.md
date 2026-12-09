@@ -278,12 +278,35 @@ hand is drawn first from the allowed cards, then the rest are shuffled into the
 face-down slots. The number of shuffles doesn't depend on which hand was drawn, so this
 is uniform over consistent worlds.
 
-The advice the Hint panel and the coach give for card play (`advise`) instead weights
-each world by how the opponent bid: each unseen trump is `w` times as likely to be in
-their hand (`TRUMP_WEIGHTS`: 2.8 after a call, 2.6 stuck, 1.3 after a pass, 0.84 if they
-never bid), so the quoted odds rest on hands that hold as many trumps as a caller
-really does ([pimc_bid_worlds.md](docs/findings/pimc_bid_worlds.md)). The bots and the
-studies keep uniform worlds; bids are always analyzed with uniform worlds.
+Four-handed, a seat sees its own hand, the upcard, every bid and every played card (the
+dealer also knows its discard). `FourHandedEuchre.determinize` draws the unseen cards
+into the other three hands and the kitty exactly uniformly: first how many cards of each
+effective suit go to each place, from their exact joint distribution given hand sizes,
+the dealer holding a picked-up upcard and each seat's shown-out suits, then the cards
+themselves. A chi-square test checks it against full enumeration (`enumerate_worlds`).
+
+**Worlds weighted by the bidding.** Uniform worlds ignore what a bid says about a hand.
+Two methods weight them:
+
+- *Two-handed, trumps by bid* (`determinize_trump_weighted`). Each unseen trump is `w`
+  times as likely to be in the opponent's hand as another unseen card, with `w` by how
+  they bid (`TRUMP_WEIGHTS`: 2.83 after a call, 2.63 stuck, 1.28 after a pass, 0.84 if
+  they never bid; maximum-likelihood fits on 20,000 self-play deals). The opponent's
+  hand then follows Fisher's noncentral hypergeometric distribution, and the draw is
+  exact: the trump count first, then the cards. The Hint panel and the coach use it for
+  card play (`advise`, `worlds="bid"`), so the odds they quote rest on hands that hold as
+  many trumps as a caller really does; `PIMCAgent(worlds="bid")` has it but is off by
+  default ([pimc_bid_worlds.md](docs/findings/pimc_bid_worlds.md)).
+- *Four-handed, every bid under the CFR policy* (method M3; `bid_likelihood`). A world's
+  weight is the product, over the other seats' bids (passes included), of the
+  probability the trained CFR bidding policy gives that bid with the hand the world
+  gives that seat; each factor is floored at 0.01, so a bid the policy never makes does
+  not rule a world out. Worlds are drawn by sampling-importance resampling: 8 uniform
+  candidates, one kept with probability proportional to its weight (exact as the number
+  of candidates grows).
+
+Bids themselves are always analyzed with uniform worlds, and the studies use uniform
+worlds throughout.
 
 ### Double-dummy solver
 
@@ -312,18 +335,60 @@ under perfect play by both sides.
   [dd_numba.py](src/cardsim/games/euchre/two_handed/dd_numba.py) is the compiled version used by
   default, about 2.5 ms. Tests check both against a generic alpha-beta solver
   ([minimax.py](src/cardsim/solvers/minimax.py)) on random endgames.
+- **Four-handed** ([four_handed/dd.py](src/cardsim/games/euchre/four_handed/dd.py)): the
+  same threshold search with the makers' two seats as OR nodes and the defenders' as AND
+  nodes, card by card within a trick (3 cards when the maker is alone, else 4), and the
+  bound cache at trick boundaries. A follower whose partner is winning the trick tries
+  its lowest card first. It is checked against `Minimax`, which takes a game's `side()`
+  for partnerships; the numba port takes about 0.1 ms per solve at the first trick.
 
-### PIMC: sampling vs exhaustive enumeration
+### PIMC (Perfect Information Monte Carlo)
 
-**Perfect Information Monte Carlo** ([pimc.py](src/cardsim/solvers/pimc.py)) values each
-action by averaging its DD outcome over worlds. `mode="auto"` enumerates every world
-when there are at most `max_exhaustive` of them (default 2000) and samples uniformly
-otherwise.
+A hidden-information decision cannot be solved directly: the best card depends on cards
+the player cannot see. **PIMC** ([pimc.py](src/cardsim/solvers/pimc.py)) turns it into
+many perfect-information problems:
 
-- Late in a hand, enumeration is common, and the mean is exact for the uniform-world
-  model.
-- At bidding time, the 20M worlds would take about 55 CPU-hours per deal even compiled,
-  so bids are always sampled (default 200 worlds).
+1. Draw a world: a full deal consistent with what the player has seen.
+2. In that world, value every legal action double-dummy (perfect play by everyone
+   afterwards, every card known).
+3. Average each action's values over the worlds and pick the action with the best mean.
+
+Every action is valued on the *same* worlds, so the comparison between actions is paired
+and its noise is much smaller than either action's own standard error. Each action
+reports the mean, std and standard error of several metrics (`ev`, `p_make`, `p_march`,
+`p_euchred`, caller tricks).
+
+- **Sampling vs enumeration.** `mode="auto"` enumerates every world when there are at
+  most `max_exhaustive` of them (2,000 by default; 500 for the play bots and hints) and
+  samples otherwise. Late in a hand enumeration is common, and the mean is then exact for
+  the world model. At bidding time two-handed has 20M worlds (about 55 CPU-hours per
+  deal even compiled), so bids are always sampled, 200 worlds by default.
+- **Weighted worlds.** `pimc` takes an optional `sample_world` (draw from a non-uniform
+  distribution) and `world_weight` (weight enumerated worlds); see "Worlds weighted by
+  the bidding" above.
+- **Where it is used.** Bid values (`evaluate_bid`), card-play advice (`recommend_play`),
+  the PIMC bots (two-handed `PIMCAgent`; four-handed M1–M3, 50 worlds per card), the
+  win-chance timeline and the studies. A bot only ever sees its own sampled worlds,
+  never the true hidden cards. Ties on EV go to the card that wins more tricks on
+  average, then the lowest card.
+- **Its flaw: strategy fusion.** Inside each world every player acts as if they could
+  see every card from then on, so PIMC overrates actions whose value depends on guessing
+  right later, and it never plans to hide or reveal information. Its play values are
+  optimistic, most of all early in a hand. Own-view playouts (below) measure how much
+  this matters.
+
+### Face-down cards left to chance (two-handed)
+
+In two-handed euchre each world also fixes what lies under every face-up card, which
+nobody at a real table knows. `ChanceSolver`
+([chance.py](src/cardsim/games/euchre/two_handed/chance.py)) is an expectiminimax solver
+that keeps both hands known but draws each face-down card uniformly from the unseen
+cards at the moment the rules turn it up, maximizing expected points rather than tricks.
+`chance_depth` (the next k turn-ups by chance, then double-dummy) and `chance_samples`
+(m cards tried per turn-up) trade exactness for speed. It is a measuring tool: it showed
+the double-dummy shortcut changes the card in 4–14% of late decisions at a cost of about
+0.002–0.006 points each, so PIMC keeps the shortcut
+([chance_flips_phase0.md](docs/findings/chance_flips_phase0.md)).
 
 ### Bid evaluation and `pass_mode`
 
@@ -344,7 +409,163 @@ otherwise.
 For `pass`, `make`/`march`/`euchred`/`caller_tricks` describe the **dealer** as caller.
 Each result carries `notes` naming the biases of the mode used.
 
-### Comparing methods (four-handed): duplicate tournaments and CFR bidding
+**Four-handed** ([four_handed/bidding.py](src/cardsim/analysis/four_handed/bidding.py)):
+ordering up or naming a suit (alone or not) is valued by double-dummy play of that
+contract, with the dealer discarding by the heuristic's `choose_discard`. A pass is
+valued by letting `HeuristicAgent` make the rest of the bidding (every seat, including
+the bidder's later turns), then playing that contract (`pass_mode="heuristic"`). The
+dealer's discard is valued the same way, one contract per legal discard. All metrics are
+for the bidder's side.
+
+### Rule-based bots
+
+The baselines, also used as fast rollout and pass models:
+
+- **Two-handed `HeuristicAgent`.** Picks a suit by the *linear suit rule*: a
+  least-squares fit, per role, of each suit's study EV on its visible features (trumps,
+  bowers, trump ace and king, low trumps, off aces, voids, the opponent's face-up trumps
+  and bowers; `SUIT_RULE_WEIGHTS`). The non-dealer calls it when its *point count* is 11
+  or more: 3 per visible trump, +2 for the right bower, +2 per void, −2 per trump on the
+  opponent's face-up cards (`COUNT_WEIGHTS`, fitted on 10,000 study deals). The stuck
+  dealer always calls its pick. Play: lead the top trump while holding the highest one
+  left, else an off ace, else the lowest card; follow by winning as cheaply as possible
+  or throwing the lowest card. The older `suit_strength` rules remain as options.
+- **Two-handed `RulePlayAgent`.** Bids like a given bidder and plays by a short ordered
+  list of readable rules fitted to PIMC's play (`PLAY_RULES`: lead trump with two boss
+  trumps; as caller lead trump with the top trump and one more; otherwise lead off-suit,
+  not into a higher face-up card of the opponent's, from a covered stack first), falling
+  back to the heuristic's play.
+- **Four-handed `HeuristicAgent` (M0).** A hand-set point count in the suit that would
+  be trump: 3 per trump, +2 for the right bower, +1 for the left, +2 per off ace, +1 per
+  void with 2+ trumps, and in round 1 ±2 for the upcard going to your side or theirs (2
+  more if it is the right bower); the dealer counts its hand after picking up and
+  discarding. It orders up at 12, calls at 11 and goes alone at 17 (per-seat overrides
+  exist for testing other thresholds). Play is partner-aware: the makers lead trump;
+  otherwise an off ace, else the lowest off-suit card; a follower whose partner is
+  winning plays low, otherwise wins as cheaply as it can. The discard keeps trumps and
+  aces and makes a void when it can. These weights are not fitted.
+
+### Bidding studies and fitted rules
+
+A **study** ([study.py](src/cardsim/analysis/study.py)) deals many hands (deal `i` from
+seed `seed + i`) and values every bid option of chosen decisions with `evaluate_bid`,
+writing one row per decision with the solver's EV for each option.
+
+- **Roles on random hands.** Two-handed values both the non-dealer's call-or-pass and
+  the stuck dealer's forced call on every deal, whatever the non-dealer would have done.
+  Four-handed has eight roles (each seat in each round, through the stuck dealer), each
+  reached by *forcing* the earlier seats to pass, so every role sees an unbiased sample
+  of hands. A `reached` column marks the rows a table of heuristic bots would reach
+  (their earlier seats really pass), so the hands a real table produces can be read
+  separately.
+- **Fitting rules.** [guides.py](src/cardsim/analysis/two_handed/guides.py) turns the
+  per-deal EVs into rules a person can use: a linear model of each suit's EV on its
+  features (pick the highest), and an integer point count for calling over passing with
+  its threshold. Scripts in `scripts/two_handed/` add tree and logistic models. Every
+  fitted rule is scored **out of fold**: K folds by a hash of the seed, so a rule's
+  reported gain is never measured on the deals it was fitted to. Each rule is scored on
+  the same deals as the others, so the comparisons are paired.
+- **Play rules** ([play_rules.md](docs/findings/play_rules.md)): a play study logs every
+  PIMC decision with its visible-card features; shallow trees (depth 2–3, one per
+  decision type) are fitted to predict the kind of card PIMC played, scored out of fold
+  on agreement and on *PIMC regret* (the EV PIMC gives up by playing the rule's card),
+  and the survivors are judged in playouts.
+
+### Own-view playouts
+
+Study EVs assume double-dummy play after the bid. To check a bidding or suit rule
+without that, the *true* deal is played to the end by `PIMCAgent` on both seats, each
+choosing every card from its own view only, once per contract being compared (for
+example call vs pass), on the same deal and random streams. The difference is a paired
+estimate free of strategy fusion in the evaluation (though PIMC play itself is not
+equilibrium play). Comparing it with the double-dummy value of the same contracts
+measures the double-dummy bias directly (for two-handed calling: 0.064 ± 0.017 points
+per deal, [playouts_6k_w100.md](docs/findings/playouts_6k_w100.md)).
+
+### Advice, reviews and win chance
+
+- **Trackers** (`TableTracker`, `FourHandedTracker`) follow a real hand from one seat.
+  Unseen cards are placeholders, re-dealt whenever an event contradicts them, so the
+  state is always legal; the analysis only uses the seat's observation.
+- **`advise`** values the current bid, discard or card by PIMC from the seat's view.
+  Its worlds come from `position_seed`, a hash of the rules, the seat's initial view and
+  every event so far, so the hint, the coach and a later review of the same decision
+  give the same numbers.
+- **`review_hand`** replays a hand and judges each of the player's decisions on what was
+  visible at the time. `ev_lost` is the best option's EV minus the chosen one's; the
+  grade is *best* (0), *good* (less than 0.15 and within 2 standard errors of the best),
+  *inaccuracy* (less than 0.15), *mistake* (0.15 or more) or *blunder* (0.5 or more);
+  a decision with one legal option is *forced*.
+- **Win chance** after every move: the share of worlds (from the player's view) in which
+  the player's side scores the hand, each solved double-dummy.
+
+### CFR bidding (four-handed)
+
+**Counterfactual regret minimization** (CFR) learns a strategy for a hidden-information
+game by repeated self-play. At every *information set* (everything a player knows at a
+decision) it keeps, for each action, the **regret**: how much better the player would
+have done, summed over iterations, had they always taken that action there instead of
+following their strategy. The next iteration plays each action in proportion to its
+positive regret (*regret matching*); actions that would have done better get played more.
+The **average** of the strategies over all iterations is the output: in a two-player
+zero-sum game it converges to a Nash equilibrium. Unlike PIMC it reasons over
+information sets, not over known deals, so it has no strategy fusion and can learn
+mixed strategies.
+
+**The solver** ([solvers/cfr.py](src/cardsim/solvers/cfr.py)) is generic
+*external-sampling* Monte Carlo CFR (MCCFR; Lanctot et al. 2009). Each iteration draws
+one root (a deal), then traverses the tree once per player: at that player's own
+decisions every action is expanded and its regret updated; at everyone else's, one action
+is sampled from their current strategy and the average strategy is accumulated there.
+Three weightings: vanilla, **Linear CFR** (iteration `t` weighted by `t`; the default)
+and CFR+ (regrets floored at 0). It is tested on Kuhn poker, where exact exploitability
+falls below 0.02.
+
+**Euchre bidding as a CFR game**
+([cfr_bidding.py](src/cardsim/games/euchre/four_handed/cfr_bidding.py)). Only bidding is
+learned; cards are played by PIMC.
+
+- *Steps and actions.* Bidding stops at the first bid that is not a pass, so the history
+  before a decision is always "everyone before me passed", and the step (round × position
+  from the dealer, 8 in all) *is* the history. Round 1: pass, order up, order up alone.
+  Round 2: pass, call, call alone, always in the hand's best suit by the point count
+  (ties to next). The stuck dealer has only call and alone. The discard is the
+  heuristic's.
+- *Abstraction.* There are about 10^5 distinct hands per step even after relabelling
+  suits, too many to train. An information set (`bid_key`) is the step plus a bucket of
+  the hand in the suit that would become trump: right bower, left bower, ace of trump,
+  number of trumps, off aces (capped at 2), voids (capped at 2), and in round 1 the
+  upcard's rank, in round 2 whether the suit is next and whether the turned-down card was
+  a jack. The dealer's round-1 bucket is of the hand after picking up and discarding.
+  Training reached 4,757 buckets.
+- *Leaf payoffs.* When a bid ends the bidding, the payoff is the makers' net points from
+  the double-dummy solve of the true deal with that contract, to the makers' team and its
+  negative to the other team. Each deal needs 16 solves (8 steps × partnered or alone);
+  worker processes compute them with the numba solver while the main process runs MCCFR.
+- *Training.* One deal per iteration, Linear CFR, 2,000,000 deals (`4h_cfr_2m`, about
+  11 minutes on 10 cores). The result is `strategy.npz` (keys, regrets, strategy sums
+  and visit counts, so training can resume).
+- *More than two players.* Four seats in two teams is not a two-player zero-sum game,
+  so MCCFR has no equilibrium guarantee here; each seat is updated with its team's payoff
+  (as in Pecht's euchre bidding work) and convergence is measured empirically.
+- *Exploitability probe* (`probe`). With the other three seats fixed to the average
+  strategy, fit one seat's best response over the abstraction on one set of deals and
+  report its gain in points per deal: on the fitting deals (biased up, since it picks
+  noise as well as signal) and on held-out deals (unbiased for that response, so a lower
+  bound on the true best-response gain). It falls from 0.36 for uniform bids to about
+  0.006 (fit) and −0.004 (held out) after training: within the abstraction no single
+  seat can gain more than about 0.006 points per deal by deviating.
+- *In play* (`CFRBidderAgent`, M2). Each bid is sampled from the average strategy of its
+  bucket (`greedy=True` takes the most likely bid instead); a bucket visited fewer than
+  20 times in training falls back to `HeuristicAgent`. M3 also weights its card-play
+  worlds by the same policy (see "Worlds weighted by the bidding").
+- *Biases.* Double-dummy leaf payoffs flatter bidding for the same reason PIMC flatters
+  play (in two-handed they overstated calling by about 0.06 per deal); the tournaments
+  below play the bids out from each seat's own view, so their numbers include that cost.
+  The buckets are coarse, round 2 can only call the best suit, and the strategy was
+  trained against itself, not against a stronger field.
+
+### Comparing methods (four-handed): duplicate tournaments
 
 Four methods are compared ([docs/four_handed_plan.md](docs/four_handed_plan.md)):
 **M0** `HeuristicAgent` (point count, rule play), **M1** `PIMCAgent` (heuristic bids,
@@ -363,16 +584,9 @@ worlds weighted by the CFR bidding policy).
   bots. The diagonal ranks the methods; off the diagonal, a cell well below the mean of
   its two diagonal cells means the partners' conventions do not mix.
 - **Match value** (`analysis/match_value.py`): the chance to win a match to 10 implied by
-  the hand results, assuming independent hands.
-- **CFR bidding** (`solvers/cfr.py`, `four_handed/cfr_bidding.py`): external-sampling
-  MCCFR with Linear CFR weighting over a bidding abstraction. The bid history is implied
-  by the step (bidding stops at the first bid), so an infoset is the step and a bucket of
-  the own hand for the suit that would become trump; round 2 calls only the hand's best
-  suit; the discard is the heuristic's. Leaf payoffs are double-dummy with every hand
-  known (16 numba solves per deal, computed in parallel). The solver is checked on Kuhn
-  poker (exact exploitability below 0.02). An **exploitability probe** fits a single-seat
-  best response over the abstraction (the other three seats fixed) and reports its gain
-  on the deals it was fitted to (biased up) and on held-out deals (a lower bound).
+  the hand results, assuming independent hands: `W(a, b) = Σ p(x, y) W(a + x, b + y)`
+  over the distribution of hand results, with `W = 1` once we reach 10 and `W = 0` once
+  they do. It ignores that the deal alternates and that players adapt to the score.
 
 ### Standard errors and confidence intervals
 
