@@ -352,9 +352,9 @@ On `develop`, not released (since 0.8.1):
   as much in EV), so `setup-then-advise` now expects "pass". Checked in the preview:
   bots bid, the hint shows the CFR line, the coach (4h-1.1.0, Haiku) answered "should I
   order it up?" from the CFR block (it once named the wrong suit for the count: a model
-  slip worth an eval case), and the review grades bids. Not done: the live eval of
-  4h-1.1.0 (`CARDSIM_LIVE_COACH=4h-1.1.0 uv run pytest -m live`), pushing `coach-4h` to
-  Langfuse, a release.
+  slip worth an eval case), and the review grades bids. Live run
+  `CARDSIM_LIVE_COACH=4h-1.1.0 uv run pytest -m live`: **10/10** on the first run. Not
+  done: pushing `coach-4h` to Langfuse, a release.
 
 In 0.8.1 (since 0.8.0):
 
