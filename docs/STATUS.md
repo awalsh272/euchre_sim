@@ -269,7 +269,7 @@ On `develop`, not released (since 0.8.1):
 - `feature/four-handed-coach` (PR3): **the four-handed coach.** Coach configs are now
   per line (`coach_configs/two_handed/`, `coach_configs/four_handed/`), each with its
   own lock, default version and tools fingerprint; four-handed versions are
-  `4h-X.Y.Z`, default `4h-1.0.0`, and the Langfuse prompt is `coach-4h`
+  `4h-X.Y.Z`, default `4h-1.0.0` (now `4h-1.1.0`, see below), and the Langfuse prompt is `coach-4h`
   (`coach_registry.py --line`). Sessions own tool dispatch (`TableSession` /
   `FourHandedSession` `tool_specs` and `run_tool`, the variant part `coach_tools`), so
   the agent is variant-free. `assistant/four_handed/` has the tools (set up the hand,
@@ -325,8 +325,36 @@ On `develop`, not released (since 0.8.1):
   `run_tournament(resume=True)` / `methods.py ... --resume` keeps finished chunks in
   `partial.jsonl` so a stopped run continues; the first 2,000 pairs reproduce the
   pilot's rows exactly. **Awaiting the owner's go-ahead:** a finer CFR abstraction or
-  longer training, a stronger field, and which bidder the web app's four-handed bots
-  use.
+  longer training, and a stronger field.
+- `feature/four-handed-cfr-default`: **four-handed bots, hints and coach bid with the
+  trained CFR policy (owner's decision 2026-12-08).** `4h_cfr_2m`'s `strategy.npz`
+  (218 KB) ships in the package as
+  `games/euchre/four_handed/strategies/4h_cfr_2m.npz` with its provenance (run id, 2M
+  deals, training commit `e8df0d4`, sha256, probe) in `4h_cfr_2m.json`; it is in the
+  wheel and the Docker image (`src/` is copied). `cfr_bidding.default_policy()` loads it
+  once, `bid_distribution()` gives the probabilities over the legal bids (heuristic
+  fallback under 20 training visits), `CFRBidderAgent()` uses it by default. The PIMC
+  web bots are M2 (CFR bids sampled with the game's seeded generator, PIMC play
+  unchanged; M3's worlds not switched on); the heuristic bots stay M0.
+  `evaluate_bid(pass_mode="cfr")` (now the default) values a pass with CFR bidding
+  after it, averaged exactly over the mixed choices (about 0.1 s for 200 worlds);
+  `advise(bidder="cfr")` recommends CFR's most likely bid (`best`), adds a `cfr` block
+  (probabilities, `call_probability`, `mixed`, `fallback`) and keeps `best_ev`; the
+  review grades a bid CFR makes at least 20% of the time as `good`; the Hint panel shows
+  "Recommended bid ... (it bids order up 70% · pass 30%)" and the expected points'
+  choice when it differs. Coach **4h-1.1.0** (default; locked; tools fingerprint
+  `48a541084b48` unchanged, so a minor version) teaches the CFR bid with the point count
+  and carries the round-2 caveat (CFR calls 76–89% in round 2, partly a double-dummy
+  artifact); `explain.cfr` and `review_bid`'s `your_bid_cfr_probability` back it.
+  `play-web --bidder heuristic` / `assistant --bidder heuristic` restore point-count
+  bidding. FAQ: "How do the four-handed bots bid?". `cases_4h.toml`: CFR slow-plays
+  JH JD AH KH 9C left of the dealer (pass, then diamonds in round 2; passing is worth
+  as much in EV), so `setup-then-advise` now expects "pass". Checked in the preview:
+  bots bid, the hint shows the CFR line, the coach (4h-1.1.0, Haiku) answered "should I
+  order it up?" from the CFR block (it once named the wrong suit for the count: a model
+  slip worth an eval case), and the review grades bids. Live run
+  `CARDSIM_LIVE_COACH=4h-1.1.0 uv run pytest -m live`: **10/10** on the first run. Not
+  done: pushing `coach-4h` to Langfuse, a release.
 
 In 0.8.1 (since 0.8.0):
 
@@ -840,8 +868,8 @@ config, deploy guide, study data on the volume. Left:
   PR0–PR5 and the full-scale tournament done; follow-ups, each needing the owner's
   go-ahead: a finer CFR
   bidding abstraction (off-suit kings, second suit in round 2, learned discard) with a
-  larger probe, M2/M3 against a stronger field, whether the web app's four-handed bots
-  should bid by CFR, score-aware bidding with `match_win_table`, and DMC self-play);
+  larger probe, M2/M3 against a stronger field (the web bots now bid by CFR, M2),
+  M3's bid-weighted worlds for the web bots, score-aware bidding with `match_win_table`, and DMC self-play);
   3-handed euchre and other decks via `DeckSpec` are not planned.
 
 ## Key numbers

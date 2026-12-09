@@ -6,6 +6,11 @@ replayed event by event, each of the player's bids, discards and cards is judged
 and after every move the chance that the player's side wins the hand is estimated
 (double-dummy over worlds from the player's view). "Winning the hand" means scoring
 its points: making it as makers, or euchring the makers as defenders.
+
+With ``bidder="cfr"`` (the default) a bid is judged against the trained CFR bidder: its
+most likely bid is ``best``, a bid it makes at least :data:`CFR_OK` of the time is
+``good`` (it mixes its bids), and the cost of any other bid is the expected points it
+gave up against the CFR bid in the sampled worlds.
 """
 
 from __future__ import annotations
@@ -21,12 +26,14 @@ from cardsim.games.euchre.four_handed.dd import make_solver
 from cardsim.games.euchre.four_handed.game import Phase
 from cardsim.games.euchre.four_handed.tracker import FourHandedTracker
 
-__all__ = ["BLUNDER", "MISTAKE", "replay", "review_hand", "win_chance"]
+__all__ = ["BLUNDER", "CFR_OK", "MISTAKE", "replay", "review_hand", "win_chance"]
 
 BLUNDER = 0.5
 """float: expected points given up from which a decision counts as a blunder."""
 MISTAKE = 0.15
 """float: expected points given up from which a decision counts as a mistake."""
+CFR_OK = 0.2
+"""float: a bid the CFR bidder makes at least this often is graded ``good``."""
 
 WHO = {"you": "You", "partner": "Partner", "left": "Left", "right": "Right"}
 
@@ -95,9 +102,15 @@ def win_chance(
     return p if ours else 1.0 - p
 
 
-def _grade(ev_lost: float, close: bool, forced: bool) -> str:
+def _grade(ev_lost: float, close: bool, forced: bool, cfr: dict[str, Any] | None = None,
+           move: str = "") -> str:  # fmt: skip
     if forced:
         return "forced"
+    if cfr is not None:
+        if move == cfr["pick"]:
+            return "best"
+        if cfr["probs"].get(move, 0.0) >= CFR_OK or ev_lost <= 1e-9:
+            return "good"
     if ev_lost <= 1e-9:
         return "best"
     if ev_lost >= BLUNDER:
@@ -127,6 +140,8 @@ def review_hand(
     *,
     n_samples: int = 200,
     win_samples: int = 100,
+    bidder: str = "cfr",
+    pass_mode: str | None = None,
     on_decision: Callable[[dict[str, Any], FourHandedTracker, dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     """Review every decision the player made this hand, and their side's win chance.
@@ -139,6 +154,11 @@ def review_hand(
         Worlds per decision analysis (as for a hint, so the figures match).
     win_samples : int, default 100
         Worlds per win-chance estimate.
+    bidder : {"cfr", "heuristic"}, default "cfr"
+        Who judges bids (see :func:`~cardsim.analysis.four_handed.advice.advise` and
+        the module docstring).
+    pass_mode : str, optional
+        How bidding goes on after a pass; default ``bidder``.
     on_decision : callable, optional
         Called as ``on_decision(decision, before, analysis)`` for each decision, with
         the tracker just before it and its :func:`advise` output (the coach adds
@@ -166,7 +186,7 @@ def review_hand(
         before = snaps[k]
         if before.state.to_act != seat:
             continue
-        a = advise(before, n_samples=n_samples)
+        a = advise(before, n_samples=n_samples, bidder=bidder, pass_mode=pass_mode)
         opts = a["options"]
         move = _move(e)
         s = before.state
@@ -174,6 +194,7 @@ def review_hand(
         best = opts[a["best"]]
         ev_lost = max(0.0, round(best["ev"] - opts[move]["ev"], 3))
         close = (best["ev"] - opts[move]["ev"]) < 2 * best["ev_se"]
+        cfr = a.get("cfr")
         d = {
             "index": len(decisions),
             "kind": a["decision"],
@@ -186,11 +207,13 @@ def review_hand(
             "ev_lost": ev_lost,
             "close_call": bool(close),
             "forced": forced,
-            "grade": _grade(ev_lost, close, forced),
+            "grade": _grade(ev_lost, close, forced, cfr, move),
             "win_if_best": round(best["p_win"], 3),
             "win_after": round(opts[move]["p_win"], 3),
             "options": {n: opts[n]["ev"] for n in a["ranked"][:3]},
         }
+        if cfr is not None:
+            d["cfr_probs"] = cfr["probs"]
         by_event[k] = len(decisions)
         decisions.append(d)
         if on_decision is not None:
@@ -256,6 +279,15 @@ def review_hand(
             "each decision is judged only on what was visible when it was made",
             "ev is your side's expected net points for the hand; ev_lost is what the move "
             "gave up against the best option (0 = best)",
+            *(
+                [
+                    "bids are judged against the trained CFR bidder (best is its most likely "
+                    "bid; a bid it makes at least 20% of the time is good); it calls very "
+                    "freely in round 2, partly an artifact of training with every hand known"
+                ]
+                if bidder == "cfr"
+                else []
+            ),
             "win is the chance your side scores the hand's points, with every seat playing "
             "perfectly from that point (double-dummy over worlds drawn from your view)",
         ],

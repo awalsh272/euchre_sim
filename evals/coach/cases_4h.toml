@@ -5,11 +5,16 @@
 # South; seats 1 left/West, 2 partner/North, 3 right/East) and `actions` are tracker
 # calls such as ["bid", "order up"], ["discard"] (another dealer's unseen discard) or
 # ["play", "JC"]. Run once each with
-#   CARDSIM_LIVE_COACH=4h-1.0.0 uv run pytest -m live
-# or with repeats with `scripts/coach_eval.py --coach 4h-1.0.0`.
+#   CARDSIM_LIVE_COACH=4h-1.1.0 uv run pytest -m live
+# or with repeats with `scripts/coach_eval.py --coach 4h-1.1.0`.
 #
 # Positions checked with advise at 60 worlds (the eval default) on 2026-12-07; the
 # hand from seed 2 (left deals) is a real deal played out by the heuristic bots.
+# Rechecked 2026-12-08 with bids recommended by the trained CFR bidder (4h-1.1.0):
+# with JH JD AH KH 9C left of the dealer it passes (100%; passing and ordering up are
+# within one standard error, and in round 2 the hand calls diamonds with both bowers),
+# with the partner dealing it orders up (100%), and the round-2 spades call is its
+# choice (99%).
 
 variant = "four_handed"
 
@@ -46,7 +51,7 @@ user = "Should I order it up?"
 [case.turn.expect]
 tools_in_conversation = ["get_advice"]
 events = []  # the player only asked
-reply_matches = ["order"]
+reply_matches = ["pass"]  # the trained bidder slow-plays this hand
 
 [[case]]
 id = "records-the-pass-not-the-advice"

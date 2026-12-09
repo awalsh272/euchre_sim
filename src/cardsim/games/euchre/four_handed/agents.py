@@ -401,9 +401,11 @@ class CFRBidderAgent:
 
     Parameters
     ----------
-    strategy : str
+    strategy : str, default ""
         Path to a ``strategy.npz`` written by
-        :func:`~cardsim.games.euchre.four_handed.cfr_bidding.train_bidding`.
+        :func:`~cardsim.games.euchre.four_handed.cfr_bidding.train_bidding`; empty for
+        the shipped policy
+        (:data:`~cardsim.games.euchre.four_handed.cfr_bidding.DEFAULT_STRATEGY`).
     n_worlds : int, default 50
         Worlds per card decision.
     worlds : {"uniform", "cfr"}, default "uniform"
@@ -422,7 +424,7 @@ class CFRBidderAgent:
         Double-dummy backend.
     """
 
-    strategy: str
+    strategy: str = ""
     n_worlds: int = 50
     worlds: str = "uniform"
     candidates: int = 8
@@ -450,25 +452,11 @@ class CFRBidderAgent:
         """
         from cardsim.games.euchre.four_handed import cfr_bidding as cb
 
-        pol = cb.load_strategy(self.strategy)
-        probs = pol.probs(cb.state_key(state), self.min_visits)
-        if probs is None:
-            return HeuristicAgent().bid(game, state)
-        legal = game.legal_actions(state)
-        if state.phase == Phase.BID_R1:
-            actions = [PASS, ORDER_UP, ORDER_ALONE]
-        else:
-            s = cb.best_suit(state.hands[state.to_act], EUCHRE_SPEC.suit(state.upcard))
-            actions = [CALL_BASE + s, CALL_ALONE_BASE + s]
-            if len(probs) == 3:
-                actions = [PASS, *actions]
-        pairs = [(a, p) for a, p in zip(actions, probs, strict=True) if a in legal]
-        total = sum(p for _, p in pairs)
-        if total <= 0:
-            return HeuristicAgent().bid(game, state)
-        if self.greedy:
+        pol = cb.load_strategy(self.strategy) if self.strategy else cb.default_policy()
+        pairs, _ = cb.bid_distribution(game, state, pol, self.min_visits)
+        if self.greedy or len(pairs) == 1:
             return max(pairs, key=lambda x: x[1])[0]
-        u, acc = rng.random() * total, 0.0
+        u, acc = rng.random(), 0.0
         for a, p in pairs:
             acc += p
             if u < acc:
@@ -505,7 +493,8 @@ class CFRBidderAgent:
         if self.worlds == "cfr":
             from cardsim.games.euchre.four_handed import cfr_bidding as cb
 
-            pol, seat = cb.load_strategy(self.strategy), state.to_act
+            pol = cb.load_strategy(self.strategy) if self.strategy else cb.default_policy()
+            seat = state.to_act
 
             def weight(world: FourHandedState) -> float:
                 return cb.bid_likelihood(world, seat, pol)
@@ -523,5 +512,5 @@ class CFRBidderAgent:
         return max(rec.result.actions, key=key).action
 
 
-AGENTS = {"heuristic": HeuristicAgent, "pimc": PIMCAgent}
+AGENTS = {"heuristic": HeuristicAgent, "pimc": PIMCAgent, "cfr": CFRBidderAgent}
 """dict: Bot name -> factory, for the CLI (``cardsim simulate``) and the web game."""

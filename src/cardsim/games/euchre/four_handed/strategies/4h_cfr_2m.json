@@ -1,0 +1,22 @@
+{
+  "file": "4h_cfr_2m.npz",
+  "sha256": "08992804e019d228376c9774155f492271a2ad20d8578087edf8b9ff15a9dbaa",
+  "run_id": "4h_cfr_2m",
+  "copied_from": "results/4h_cfr_2m/strategy.npz (byte-identical)",
+  "what": "Four-handed euchre bidding policy: MCCFR (external sampling), Linear CFR, abstraction buckets-1, double-dummy leaf payoffs",
+  "n_deals": 2000000,
+  "seed": 0,
+  "infosets": 4757,
+  "trained": "2026-12-07T23:02:41+00:00, 681 s on 10 workers",
+  "command": "uv run python scripts/four_handed/methods.py train --deals 2000000 --run-id 4h_cfr_2m --probe-deals 20000 --checkpoints 12",
+  "git_sha": "e8df0d42e9c31d8cb678f9c0e565fa5d90149617",
+  "git_dirty": true,
+  "cardsim_version": "0.8.1",
+  "probe_100000": {
+    "gain_fit": 0.0062,
+    "gain_held_out": -0.0041,
+    "uniform_bids_gain_fit": 0.3646
+  },
+  "tournament": "results/4h_methods_20k: CFR bids + PIMC play (M2) +0.185 +/- 0.005 points per deal against two heuristic bots; CFR bidding over heuristic bidding +0.097 +/- 0.005 (docs/findings/four_handed_methods.md)",
+  "caveat": "Round 2 calls very freely (76-89% of decisions), partly an artifact of the double-dummy leaf payoffs; it still wins in own-view play against heuristic bots."
+}

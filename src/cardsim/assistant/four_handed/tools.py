@@ -66,9 +66,13 @@ class FourHandedSession:
     fixed_samples : bool
         Ignore the model's ``samples`` (the web game: the coach's figures match the
         Hint panel's).
-    pass_mode : str
+    bidder : {"cfr", "heuristic"}
+        Who recommends bids (see :func:`~cardsim.analysis.four_handed.advice.advise`):
+        the trained CFR bidder (default) or the expected points.
+    pass_mode : str or None
         How the bidding goes on after a pass (see
-        :func:`~cardsim.analysis.four_handed.bidding.evaluate_bid`).
+        :func:`~cardsim.analysis.four_handed.bidding.evaluate_bid`); ``None`` follows
+        ``bidder``.
     results_dir : str
         Study results (unused by these tools; kept for the web game's interface).
     read_only : bool
@@ -88,7 +92,8 @@ class FourHandedSession:
     samples: int = 200
     max_samples: int = 2000
     fixed_samples: bool = False
-    pass_mode: str = "heuristic"
+    bidder: str = "cfr"
+    pass_mode: str | None = None
     results_dir: str = "results"
     read_only: bool = False
     player_message: str | None = None
@@ -240,10 +245,15 @@ def _n_samples(session: FourHandedSession, samples: int | None) -> int:
 
 
 def _analyze(session: FourHandedSession, tracker: FourHandedTracker, n: int) -> dict[str, Any]:
-    """Run :func:`advise` and add ``close_call``."""
-    a = advise(tracker, n_samples=n, pass_mode=session.pass_mode)
+    """Run :func:`advise` and add ``close_call``.
+
+    For a bid the CFR bidder recommends, ``close_call`` means it mixes its bids here.
+    """
+    a = advise(tracker, n_samples=n, bidder=session.bidder, pass_mode=session.pass_mode)
     margin = a["margin_in_se"]
     a["close_call"] = margin is not None and margin < 2
+    if "cfr" in a:
+        a["close_call"] = a["cfr"]["mixed"]
     return a
 
 
@@ -313,6 +323,8 @@ def review_bid(
     a["round"] = rnd
     a["your_bid"] = your_bid
     a["your_bid_was_best"] = your_bid == a["best"]
+    if "cfr" in a:
+        a["your_bid_cfr_probability"] = a["cfr"]["probs"].get(your_bid, 0.0)
     a["seen_at_bid"] = before.summary()
     return a
 
@@ -396,7 +408,7 @@ def _cached_review(
 ) -> tuple[dict[str, Any], dict[int, tuple[FourHandedTracker, dict[str, Any]]]]:
     t = session.need_tracker()
     n = _n_samples(session, None)
-    key = (position_seed(t), n, session.pass_mode)
+    key = (position_seed(t), n, session.bidder, session.pass_mode)
     if session._review is not None and session._review[0] == key:
         return session._review[1]
     kept: dict[int, tuple[FourHandedTracker, dict[str, Any]]] = {}
@@ -404,7 +416,8 @@ def _cached_review(
     def keep(d: dict[str, Any], before: FourHandedTracker, a: dict[str, Any]) -> None:
         kept[d["index"]] = (before, a)
 
-    r = _review_hand(t, n_samples=n, on_decision=keep)
+    r = _review_hand(t, n_samples=n, bidder=session.bidder, pass_mode=session.pass_mode,
+                     on_decision=keep)  # fmt: skip
     session._review = (key, (r, kept))
     return r, kept
 
@@ -471,15 +484,24 @@ RULES_TEXT = {
         "ev = your side's expected net points for the hand; ev_se its standard error; "
         "p_win = the chance your side scores the hand; p_make/p_march/p_euchred describe "
         "whichever side makes trump; margin_in_se = the gap between the best two options "
-        "in standard errors (under 2 is a close call)."
+        "in standard errors (under 2 is a close call). For a bid, best is the trained "
+        "bidder's choice: a CFR strategy (counterfactual regret minimisation) learned from "
+        "2 million deals, which the bots bid with; cfr.probs says how often it makes each "
+        "bid (it mixes its bids), best_ev is the option with the most expected points in "
+        "the sampled deals. Against point-count bidding it won about 0.1 points per hand "
+        "in a 20,000-deal tournament with the same card play."
     ),
     "biases": (
         "Known biases: (1) the solver assumes every seat plays as if it saw all the cards "
         "(strategy fusion), so values are optimistic, most early in the hand; (2) after a "
-        "pass, the rest of the bidding is made by the bots' point count; (3) the unseen "
+        "pass, the rest of the bidding is made the way the bots bid (the trained CFR bidder, "
+        "averaged over its mixed choices); (3) the unseen "
         "hands are dealt evenly: no inference from the other players' passes or calls, "
         "only from suits a player has shown out of; (4) values are per hand, ignoring "
-        "the match score."
+        "the match score; (5) the trained bidder learned from deals played with every "
+        "hand known, which favours whoever names trump: it calls very freely in round 2 "
+        "(76-89% of the time the bidding reaches a seat), though it still beat point-count "
+        "bidders in real play."
     ),
 }
 

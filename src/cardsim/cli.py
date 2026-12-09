@@ -465,7 +465,8 @@ def cmd_assistant(args: argparse.Namespace) -> None:
 
         kw = {"game": load_game(args.config)} if args.config else {}
         session: Any = FourHandedSession.from_file(args.table, samples=args.samples,
-                                                   results_dir=args.results_dir, **kw)  # fmt: skip
+                                                   results_dir=args.results_dir,
+                                                   bidder=args.bidder, **kw)  # fmt: skip
     else:
         session = TableSession.from_file(args.table, game=_game(args.config),
                                          samples=args.samples, pass_mode=args.pass_mode,
@@ -585,7 +586,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
                        coach_source=source, tracer=tracer)  # fmt: skip
 
     def four_handed() -> Any:
-        return four(seed=args.seed, samples=args.samples, bot=args.bot,
+        return four(seed=args.seed, samples=args.samples, bot=args.bot, bidder=args.bidder,
                     results_dir=args.results_dir, backend_factory=factory,
                     coach_effort=args.effort, coach_max_steps=6 if public else 8,
                     lock_effort=public, coach_source=source4, tracer=tracer)  # fmt: skip
@@ -596,7 +597,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
 
     def warm_up_all() -> None:
         get_variant("two_handed").load("warm_up")(WebGame(rules, seed=0, bot=args.bot))
-        get_variant("four_handed").load("warm_up")(four(seed=0, bot=args.bot))
+        get_variant("four_handed").load("warm_up")(four(seed=0, bot=args.bot, bidder=args.bidder))
 
     if not args.public:
         try:
@@ -843,6 +844,9 @@ def build_parser() -> argparse.ArgumentParser:
     coach_options(sp, DEFAULT_COACH_VERSION)
     sp.add_argument("--samples", type=int, default=200, help="worlds per advice call")
     sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
+    sp.add_argument("--bidder", choices=("cfr", "heuristic"), default="cfr",
+                    help="four-handed: who recommends bids: the trained CFR bidder "
+                         "(default) or the expected points")  # fmt: skip
     sp.add_argument("--results-dir", default="results", help="study results for stats")
     sp.add_argument("--ask", action="append", help="ask one question and exit (repeatable)")
     sp.add_argument("--quiet", action="store_true", help="hide tool-call progress")
@@ -863,6 +867,10 @@ def build_parser() -> argparse.ArgumentParser:
                     help="opponent: pimc (strongest), rules (the play guide's rules, "
                          "instant; two-handed only, four-handed uses pimc) or heuristic "
                          "(simplest)")  # fmt: skip
+    sp.add_argument("--bidder", choices=("cfr", "heuristic"), default="cfr",
+                    help="four-handed: bidding of the PIMC bots, the hint, the review "
+                         "and the coach: the trained CFR bidder (default) or the point "
+                         "count")  # fmt: skip
     sp.add_argument("--seed", type=int, help="deal seed (default random)")
     sp.add_argument("--samples", type=int, default=200, help="default worlds per hint")
     sp.add_argument("--backend", choices=(*BACKENDS, "none"), default="anthropic",

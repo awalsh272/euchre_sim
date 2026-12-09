@@ -69,14 +69,16 @@ def _play_out(s):
 # ------------------------------------------------------------------ coach line
 def test_coach_line_has_its_own_versions_lock_and_tools():
     assert line_of("4h-1.0.0") == "four_handed" and line_of("2.0.0") == "two_handed"
-    assert list_versions("four_handed") == ["4h-1.0.0"] and "4h-1.0.0" in all_versions()
+    assert list_versions("four_handed") == ["4h-1.0.0", "4h-1.1.0"]
+    assert "4h-1.0.0" in all_versions() and "4h-1.1.0" in all_versions()
     c = CoachConfig.load(line="four_handed")
-    assert c.version == default_version("four_handed") == "4h-1.0.0"
+    assert c.version == default_version("four_handed") == "4h-1.1.0"
     assert c.line == "four_handed" and c.tools_match() and c.bid_guard and c.explain
     assert check_locks("four_handed") == [] and check_locks() == []
     assert tools_fingerprint() == "672dc18f8ca8"  # the two-handed tools are unchanged
     assert tools_fingerprint("four_handed") == c.tools_fingerprint
-    assert CoachConfig.load("4h-1.0.0") == c
+    assert CoachConfig.load("4h-1.1.0") == c
+    assert CoachConfig.load("4h-1.0.0").tools_fingerprint == c.tools_fingerprint
     with pytest.raises(ValueError, match="line"):
         CoachConfig.load("2.0.0", line="four_handed")
     # the two-handed configs keep their fingerprints (line is a later field)
@@ -154,7 +156,9 @@ def test_get_advice_explains_a_bid_with_the_count():
                           "alone": ALONE_THRESHOLD, "alone_needs": "the right bower"}  # fmt: skip
     assert e["count_says"] == "order up" and e["agree"] == (a["best"] == "order up")
     assert "alone" in e and e["alone"]["with_partner"] == "order up"
-    assert set(e["odds"]) == set(a["ranked"][:2])
+    assert a["best"] in e["odds"] and len(e["odds"]) == 2
+    assert e["cfr"]["pick"] == a["best"] == a["cfr"]["pick"]  # the trained bidder decides
+    assert sum(e["cfr"]["percent"].values()) in (99, 100, 101)
     json.dumps(a)
 
 
@@ -184,8 +188,10 @@ def test_look_backs_and_hand_review():
     _play_out(s)
     rb = run_tool(s, "review_bid", {})
     assert rb["your_bid"] == rb["best"] or rb["ev_lost"] >= 0
-    assert rb["round"] == 1 and "cost_in_words" in rb["explain"]
-    assert "not round 2" in run_tool(s, "review_bid", {"round": 2})["error"]
+    # the trained bidder slow-plays JH JD AH KH in round 1 and calls in round 2
+    assert rb["round"] == 2 and "cost_in_words" in rb["explain"]
+    assert rb["your_bid_was_best"] and rb["your_bid_cfr_probability"] > 0.5
+    assert run_tool(s, "review_bid", {"round": 1})["your_bid"] == "pass"
     rp = run_tool(s, "review_play", {"trick": 1})
     assert rp["trick"] == 1 and rp["your_card"] in rp["options"]
     assert "your_card_was_rule" in rp["explain"]
@@ -271,4 +277,4 @@ def test_web_game_coach_source_picks_the_four_handed_version():
     g = FourHandedWebGame(seed=1, samples=10, backend_factory=factory,
                           coach_source=CoachSource(line="four_handed"))  # fmt: skip
     assert g.chat("hi")["reply"] == "ok"
-    assert seen == [CoachConfig.load("4h-1.0.0")]
+    assert seen == [CoachConfig.load("4h-1.1.0")]

@@ -29,7 +29,13 @@ from typing import Any
 
 import numpy as np
 
-from cardsim.analysis.four_handed.bidding import BID_NOTES, PASS_MODES, evaluate_bid
+from cardsim.analysis.four_handed.bidding import (
+    _PLAY_NOTE,
+    _WORLDS_NOTE,
+    PASS_MODES,
+    PASS_NOTES,
+    evaluate_bid,
+)
 from cardsim.core.cards import iter_bits
 from cardsim.games.euchre.four_handed.agents import HeuristicAgent, bid_count, hand_count
 from cardsim.games.euchre.four_handed.config import FourHandedEuchreConfig
@@ -277,7 +283,9 @@ def manifest_extras(spec: Any) -> dict[str, Any]:
         "worlds": WORLDS,
         "roles": list(ROLES),
         "notes": [
-            *BID_NOTES,
+            _PLAY_NOTE,
+            PASS_NOTES[spec.pass_mode],
+            _WORLDS_NOTE,
             "positions: every earlier seat passes, whatever it holds, so each role sees "
             "random hands; the 'reached' column marks rows a table of heuristic bots "
             "would reach",

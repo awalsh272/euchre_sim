@@ -23,7 +23,7 @@ Examples::
     uv run python scripts/coach_eval.py --versions
 
     # the four-handed coach: its own cases (picked when --coach is a 4h version)
-    uv run python scripts/coach_eval.py --coach 4h-1.0.0
+    uv run python scripts/coach_eval.py --coach 4h-1.1.0
 
     # also record the run in Langfuse: the cases sync to the dataset `coach-cases` and
     # each coach becomes an experiment with the scorers' results as scores (needs
