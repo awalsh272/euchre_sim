@@ -120,11 +120,13 @@ One local app with four pages:
   the Play page between two-handed and four-handed euchre, or start on it with
   `--variant four_handed`. Each variant keeps its own match, so switching back resumes
   the hand you left. Four-handed, you sit South with a bot partner (North) against bots
-  West and East (**Bots** menu: PIMC or heuristic card play, both bid by point count).
+  West and East (**Bots** menu: PIMC bots, which bid with the trained CFR bidder, or
+  heuristic bots, which bid by point count; `--bidder heuristic` gives the PIMC bots,
+  the hint and the coach point-count bidding again).
   You bid **Order up** (or **Pick it up** as dealer), **Order up alone**, a suit, a suit
   alone, or **Pass**; as dealer you click the card to discard. **Hint**, **Undo**,
   **Review game** and practice deals work as in two-handed, from your seat, valued for
-  your side. The coach (`4h-1.0.0`) answers in the chat box as in two-handed.
+  your side. The coach (`4h-1.1.0`) answers in the chat box as in two-handed.
 - **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
   cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
   face-down card, is dealt at random. The practice hand is played on the Play page with
@@ -487,7 +489,10 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   play; M3 beats M2 by +0.014 ± 0.004 (+0.024 ± 0.004 head to head); no pair of methods
   does worse as partners than apart. The pilot's thresholds lose points with the
   heuristic's own play (−0.028 ± 0.005) and gain about 0.03 with PIMC play; the bot's
-  defaults are unchanged
+  defaults are unchanged. **The four-handed web bots, hint, review and coach now bid
+  with the trained CFR policy (M2)**, shipped in the package as
+  `games/euchre/four_handed/strategies/4h_cfr_2m.npz` (card play unchanged: PIMC over
+  uniform worlds)
   ([docs/findings/four_handed_methods.md](docs/findings/four_handed_methods.md); the
   dashboard's Methods section).
 

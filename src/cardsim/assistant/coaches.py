@@ -63,7 +63,7 @@ CONFIG_DIR = CONFIG_ROOT / DEFAULT_LINE
 DEFAULT_COACH_VERSION = "2.0.0"
 """str: the two-handed coach version used when none is chosen."""
 
-DEFAULT_VERSIONS: dict[str, str] = {"four_handed": "4h-1.0.0"}
+DEFAULT_VERSIONS: dict[str, str] = {"four_handed": "4h-1.1.0"}
 """dict: line -> default version, for lines other than :data:`DEFAULT_LINE` (whose
 default is :data:`DEFAULT_COACH_VERSION`)."""
 

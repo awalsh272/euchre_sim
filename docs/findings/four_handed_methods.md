@@ -191,7 +191,35 @@ pass (as in the bidding study):
 - The dashboard's Methods section plots CFR's call probability against the count for
   every role, beside the heuristic's step.
 
-## f. Next steps (need the owner's go-ahead)
+## f. Adopted: CFR bidding in the web app (2026-12-08)
+
+The owner approved CFR bidding for the four-handed web app after the full-scale run.
+`feature/four-handed-cfr-default` ships `4h_cfr_2m`'s strategy in the package
+(`src/cardsim/games/euchre/four_handed/strategies/4h_cfr_2m.npz`, byte-identical to
+`results/4h_cfr_2m/strategy.npz`, with its provenance in the `.json` beside it) and
+makes it the default bidding:
+
+- **Bots:** the PIMC bots are M2 (`CFRBidderAgent()`: CFR bids sampled from the mixed
+  strategy with the game's seeded generator, PIMC card play over uniform worlds, 50
+  worlds). M3's bid-weighted worlds (+0.014 ± 0.004 over M2) are not switched on: card
+  play is unchanged. The heuristic bots stay M0.
+- **Hint, review and coach:** a bid's recommendation is CFR's most likely bid, with its
+  probabilities; the expected points of every option are still shown, and a pass is
+  valued with CFR bidding after it (averaged exactly over its mixed choices, branches
+  under 0.1% dropped; about 0.1 s for 200 worlds). The review grades a bid CFR makes at
+  least 20% of the time as `good`. Coach `4h-1.1.0` (same tools fingerprint, new prompt)
+  teaches the CFR bid with the point count.
+- **Heuristic still selectable:** `play-web --bidder heuristic` (and
+  `assistant --variant four_handed --bidder heuristic`, `advise(bidder="heuristic")`)
+  restores point-count bots and expected-points advice.
+- **Caveat carried into the hint, the coach and the FAQ:** CFR calls very freely in
+  round 2 (76–89%), partly a double-dummy artifact; it still won in own-view play.
+- **A surprise worth knowing:** CFR slow-plays some monsters. With JH JD AH KH 9C left
+  of a dealer who turned up 9H it passes (100%), planning to call diamonds (both bowers
+  again) in round 2; on 400 worlds passing is worth 1.45 against 1.41 for ordering up
+  (± 0.03), so the trap costs nothing. The coach's eval case now expects "pass" there.
+
+## g. Next steps (need the owner's go-ahead)
 
 - **Settled by the full-scale run:** M3 > M2 > M1-pilot > M1 > M0 against heuristic
   opponents, every gap at 3.7 SE or more; M3 > M2 head to head; the threshold variants
@@ -201,7 +229,7 @@ pass (as in the bidding study):
   second-best suit in round 2, a learned discard) is the next lever, with a larger probe
   set (100,000+ deals).
 - **Head-to-head against a stronger field** (M2/M3 against M1-pilot or M1/H-mid,
-  everyone with PIMC play) before deciding which bidder the web app's bots use. The
+  everyone with PIMC play). The web app's bots now bid by CFR (section f). The
   M3 vs M2 result suggests bid-weighted worlds help more against CFR bidders than
   against heuristic ones.
 - Not done here: own-view leaf payoffs for CFR, score-aware (match-to-10) bidding with

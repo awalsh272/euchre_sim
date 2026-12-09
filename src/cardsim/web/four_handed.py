@@ -25,7 +25,7 @@ from cardsim.analysis.four_handed.advice import advise
 from cardsim.assistant.backends import Backend
 from cardsim.assistant.four_handed.tools import FourHandedSession, hand_review
 from cardsim.core.cards import iter_bits
-from cardsim.games.euchre.four_handed.agents import HeuristicAgent, PIMCAgent
+from cardsim.games.euchre.four_handed.agents import CFRBidderAgent, HeuristicAgent, PIMCAgent
 from cardsim.games.euchre.four_handed.game import (
     CALL_ALONE_BASE,
     CALL_BASE,
@@ -44,17 +44,28 @@ from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.two_handed.tracker import parse_card
 from cardsim.web.coach import CoachChat
 
-__all__ = ["BOTS", "BOT_LABELS", "FourHandedWebGame", "warm_up"]
+__all__ = ["BIDDERS", "BOTS", "BOT_LABELS", "FourHandedWebGame", "warm_up"]
 
-BOTS: dict[str, Callable[[], Any]] = {
-    "pimc": lambda: PIMCAgent(n_worlds=50),
-    "heuristic": HeuristicAgent,
+BIDDERS = ("cfr", "heuristic")
+"""tuple of str: bidding for the PIMC bots, the hint, the review and the coach."""
+
+
+def _pimc_bot(bidder: str) -> Any:
+    return CFRBidderAgent(n_worlds=50) if bidder == "cfr" else PIMCAgent(n_worlds=50)
+
+
+BOTS: dict[str, Callable[[str], Any]] = {
+    "pimc": _pimc_bot,
+    "heuristic": lambda bidder: HeuristicAgent(),
 }
-"""dict: bot name -> factory, used for all three bot seats. Both bid by point count
-(:class:`HeuristicAgent`); ``pimc`` plays each card by sampling the cards it cannot see,
-``heuristic`` by simple partner-aware rules."""
+"""dict: bot name -> factory taking the bidder, used for all three bot seats. ``pimc``
+plays each card by sampling the cards it cannot see and bids by the trained CFR bidder
+(method M2, :class:`CFRBidderAgent`, sampling its mixed strategy from the game's seeded
+random generator), or by point count with ``bidder="heuristic"``; ``heuristic`` bids by
+point count and plays by simple partner-aware rules (method M0) whatever the bidder."""
 
 BOT_LABELS = {"pimc": "PIMC bots", "heuristic": "Heuristic bots"}
+"""dict: bot name -> menu label (``pimc`` gets its bidding added, see :meth:`view`)."""
 
 SETUP_KEYS = {"hand": 5, "upcard": 1, "left": 5, "partner": 5, "right": 5}
 """dict: practice-setup group -> most cards (``left`` is West, ``right`` East)."""
@@ -74,6 +85,10 @@ class FourHandedWebGame(CoachChat):
     bot : str, default "pimc"
         The bots (all three seats), a key of :data:`BOTS`; an unknown name falls back
         to ``"pimc"`` (the two-handed ``rules`` bot has no four-handed version).
+    bidder : {"cfr", "heuristic"}, default "cfr"
+        Bidding of the PIMC bots and of the advice: ``"cfr"`` is the trained CFR
+        bidder (the hint, the review and the coach recommend its bids),
+        ``"heuristic"`` the point count with bids judged by expected points.
     results_dir : str, default "results"
         Study results (for the dashboard).
     backend_factory : callable, optional
@@ -102,6 +117,7 @@ class FourHandedWebGame(CoachChat):
         seed: int | None = None,
         samples: int = 200,
         bot: str = "pimc",
+        bidder: str = "cfr",
         results_dir: str = "results",
         backend_factory: Callable[..., Backend] | None = None,
         coach_effort: str | None = None,
@@ -112,10 +128,14 @@ class FourHandedWebGame(CoachChat):
     ) -> None:
         self.game = game or FourHandedEuchre()
         self.rng = np.random.default_rng(seed)
-        self.set_bot(bot if bot in BOTS else "pimc")
+        if bidder not in BIDDERS:
+            raise ValueError(f"bidder must be one of {BIDDERS}")
+        self.bidder = bidder
         self.samples = samples
         self.session = FourHandedSession(game=self.game, samples=samples, fixed_samples=True,
-                                         read_only=True, results_dir=results_dir)  # fmt: skip
+                                         read_only=True, results_dir=results_dir,
+                                         bidder=bidder)  # fmt: skip
+        self.set_bot(bot if bot in BOTS else "pimc")
         self.lock = threading.Lock()
         self.results_dir = results_dir
         self._init_coach(line="four_handed", backend_factory=backend_factory,
@@ -205,7 +225,10 @@ class FourHandedWebGame(CoachChat):
         """
         if name not in BOTS:
             raise ValueError(f"unknown bot {name!r}; choose from {', '.join(BOTS)}")
-        self.bot_name, self.bot = name, BOTS[name]()
+        self.bot_name, self.bot = name, BOTS[name](self.bidder)
+        # a pass is valued with the bidding the bots at the table actually use
+        self.session.pass_mode = "heuristic" if name == "heuristic" else self.bidder
+        self.session._review = None
 
     def _snapshot(self) -> dict[str, Any]:
         return {"state": self.state, "tracker": self.tracker, "log": self.log,
@@ -429,19 +452,29 @@ class FourHandedWebGame(CoachChat):
             match_over=self.match_over,
             **self._coach_view(),
             bot=self.bot_name,
-            bots=BOT_LABELS,
+            bots=self._bot_labels(),
+            bidder=self.bidder,
             practice=self.practice,
             setup=self.setup,
             undo_points=[{"to": i, "log_index": len(p["log"])} for i, p in enumerate(self.history)],
         )
         return v
 
+    def _bot_labels(self) -> dict[str, str]:
+        bids = "CFR bids" if self.bidder == "cfr" else "point-count bids"
+        return {**BOT_LABELS, "pimc": f"{BOT_LABELS['pimc']} ({bids})"}
+
     def _clamp_samples(self, samples: int | None) -> int:
         return max(10, min(int(samples or self.session.samples), self.session.max_samples))
 
     def hint(self, samples: int | None = None) -> dict[str, Any]:
-        """Analyze the human's current decision (see :func:`advise`)."""
-        return advise(self.tracker, n_samples=self._clamp_samples(samples))
+        """Analyze the human's current decision (see :func:`advise`).
+
+        Bids are recommended by the game's ``bidder``, and a pass is valued with the
+        bidding of the bots at the table, as the coach does.
+        """
+        return advise(self.tracker, n_samples=self._clamp_samples(samples),
+                      bidder=self.session.bidder, pass_mode=self.session.pass_mode)  # fmt: skip
 
     def review(self, samples: int | None = None) -> dict[str, Any]:
         """Review the human's decisions this hand (see :func:`hand_review`).

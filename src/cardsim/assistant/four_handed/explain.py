@@ -5,8 +5,9 @@ make the call alone next time:
 
 * bids: the point count (:data:`~cardsim.games.euchre.four_handed.agents.COUNT_WEIGHTS`,
   :func:`~cardsim.games.euchre.four_handed.agents.bid_count`) part by part, against the
-  lines the heuristic bot uses (order up at 12, name a suit at 11, alone at 17 with the
-  right bower), what the bot would bid and whether the analysis agrees
+  lines of the point-count rule (order up at 12, name a suit at 11, alone at 17 with the
+  right bower), what the rule would bid and whether the recommended bid agrees; when
+  the trained CFR bidder recommends the bid, also how often it makes each bid
   (:func:`explain_bid`);
 * the dealer's discard: the bot's rule
   (:func:`~cardsim.games.euchre.four_handed.agents.choose_discard`) and why it
@@ -184,10 +185,16 @@ def explain_bid(tracker: FourHandedTracker, analysis: dict[str, Any]) -> dict[st
         ``round`` (1 or 2), ``role`` (dealer, dealer's partner, opponent of the dealer),
         ``upcard``, ``counts`` (the point count of each suit the player may name, part by
         part, highest first; in round 1 only the upcard's suit), ``lines`` (the count's
-        thresholds), ``count_says`` (what the heuristic bot would bid), ``analysis_says``,
-        ``agree``, ``stuck`` (the dealer must name a suit), ``odds`` (per the best
-        option and the runner-up, in words), ``alone`` (when going alone is an option:
-        its value against the same bid with a partner), ``rule`` and ``scoring``.
+        thresholds), ``count_says`` (what the point-count rule would bid),
+        ``analysis_says`` (the recommended bid, ``analysis["best"]``), ``agree``,
+        ``stuck`` (the dealer must name a suit), ``odds`` (per the recommended bid and
+        the runner-up, in words), ``alone`` (when going alone is an option: its value
+        against the same bid with a partner), ``rule``, ``scoring`` and, when the CFR
+        bidder recommends the bid, ``cfr``: ``pick``, ``percent`` (how often it makes
+        each bid), ``call_percent``, ``mixed``, ``from_count`` (a rare hand type: the
+        point count decided), ``figures_prefer`` (the option with the most expected
+        points in the sampled worlds) and ``round2_caveat`` (a round-2 bid before the
+        stuck dealer, where it calls very freely).
     """
     s = tracker.state
     seat = tracker.seat
@@ -203,7 +210,7 @@ def explain_bid(tracker: FourHandedTracker, analysis: dict[str, Any]) -> dict[st
     opts = analysis["options"]
     ranked = analysis["ranked"]
     odds = {}
-    for name in ranked[:2]:
+    for name in [best, *(n for n in ranked if n != best)][:2]:
         odds[name] = _odds(opts[name], name != "pass")
     out: dict[str, Any] = {
         "round": 1 if s.phase == Phase.BID_R1 else 2,
@@ -224,6 +231,17 @@ def explain_bid(tracker: FourHandedTracker, analysis: dict[str, Any]) -> dict[st
         "rule": COUNT_RULE,
         "scoring": _SCORING,
     }
+    cfr = analysis.get("cfr")
+    if cfr is not None:
+        out["cfr"] = {
+            "pick": cfr["pick"],
+            "percent": {n: round(100 * p) for n, p in cfr["probs"].items()},
+            "call_percent": round(100 * cfr["call_probability"]),
+            "mixed": cfr["mixed"],
+            "from_count": cfr["fallback"],
+            "figures_prefer": analysis["best_ev"],
+            "round2_caveat": out["round"] == 2 and not out["stuck"],
+        }
     lone = [n for n in opts if n.endswith(" alone")]
     if lone:
         top = max(lone, key=lambda n: opts[n]["ev"])

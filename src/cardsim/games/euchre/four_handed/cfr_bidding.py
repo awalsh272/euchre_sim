@@ -49,6 +49,14 @@ Files
 -----
 :func:`save_strategy` / :func:`load_strategy` write and read ``strategy.npz``
 (infoset keys, regrets, strategy sums and visit counts, so training can resume).
+
+The shipped policy
+------------------
+:data:`DEFAULT_STRATEGY` is the trained strategy the four-handed bots, the Hint panel,
+the review and the coach bid by: run ``4h_cfr_2m`` (2,000,000 deals), copied into the
+package with its provenance in ``strategies/4h_cfr_2m.json``. :func:`default_policy`
+loads it once; :func:`bid_distribution` turns it into probabilities over the legal bids
+of a state.
 """
 
 from __future__ import annotations
@@ -94,16 +102,20 @@ from cardsim.solvers.cfr import MCCFR, InfosetNode
 __all__ = [
     "ABSTRACTION",
     "ACTIONS",
+    "DEFAULT_STRATEGY",
+    "MIN_VISITS",
     "ROLES",
     "BiddingGame",
     "BiddingPolicy",
     "DealRecord",
     "best_suit",
+    "bid_distribution",
     "bid_key",
     "bid_likelihood",
     "call_curves",
     "deal_record",
     "deal_records",
+    "default_policy",
     "load_strategy",
     "position",
     "probe",
@@ -126,6 +138,13 @@ ACTIONS = {
     "stuck": ("call", "alone"),
 }
 """dict: Action names per round (the stuck dealer separately)."""
+
+DEFAULT_STRATEGY = Path(__file__).with_name("strategies") / "4h_cfr_2m.npz"
+"""Path: the shipped bidding strategy (run ``4h_cfr_2m``; provenance in the ``.json``
+beside it)."""
+
+MIN_VISITS = 20
+"""int: infosets reached fewer times than this in training fall back to the point count."""
 
 _DEALER = 3  # deals for training put the dealer in seat 3, so seat = position - 1
 
@@ -575,6 +594,59 @@ def load_strategy(path: str | Path) -> BiddingPolicy:
         table[k] = [float(x) / total for x in s] if total > 0 else [1.0 / n_act[i]] * n_act[i]
         vis[k] = int(visits[i])
     return BiddingPolicy(table, vis, meta)
+
+
+def default_policy() -> BiddingPolicy:
+    """Return the shipped policy (:data:`DEFAULT_STRATEGY`), loaded once."""
+    return load_strategy(DEFAULT_STRATEGY)
+
+
+def bid_distribution(
+    game: FourHandedEuchre,
+    state: FourHandedState,
+    policy: BiddingPolicy | None = None,
+    min_visits: int = MIN_VISITS,
+) -> tuple[list[tuple[int, float]], bool]:
+    """Return the CFR bidder's probabilities over the legal bids of the seat to act.
+
+    Parameters
+    ----------
+    game : FourHandedEuchre
+        The game.
+    state : FourHandedState
+        A bidding-phase state.
+    policy : BiddingPolicy, optional
+        The strategy; default :func:`default_policy`.
+    min_visits : int, default :data:`MIN_VISITS`
+        Infosets visited fewer times in training fall back to the heuristic bot's bid
+        (probability 1).
+
+    Returns
+    -------
+    pairs : list of (int, float)
+        ``(action, probability)`` for the actions the strategy may take, summing to 1:
+        in round 1 pass, order up and order up alone; in round 2 pass (not for the stuck
+        dealer) and naming :func:`best_suit`, with or without a partner. Actions the
+        strategy never takes (other suits) are left out.
+    fallback : bool
+        True when the infoset was too rarely trained and the point count decided.
+    """
+    pol = policy if policy is not None else default_policy()
+    probs = pol.probs(state_key(state), min_visits)
+    legal = game.legal_actions(state)
+    if probs is not None:
+        if state.phase == Phase.BID_R1:
+            actions = [PASS, ORDER_UP, ORDER_ALONE]
+        else:
+            s = best_suit(state.hands[state.to_act], EUCHRE_SPEC.suit(state.upcard))
+            actions = [CALL_BASE + s, CALL_ALONE_BASE + s]
+            if len(probs) == 3:
+                actions = [PASS, *actions]
+        pairs = [(a, p) for a, p in zip(actions, probs, strict=True) if a in legal]
+        total = sum(p for _, p in pairs)
+        if total > 0:
+            return [(a, p / total) for a, p in pairs], False
+    return [(HeuristicAgent().bid(game, state), 1.0)], True
 
 
 # ----------------------------------------------------------------- inference (M3)

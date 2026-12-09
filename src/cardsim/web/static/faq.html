@@ -155,20 +155,39 @@ two-handed and four-handed keeps both matches: going back resumes your hand.</p>
 </table>
 <p>The first side to 10 wins the match.</p>
 
+<h3 id="four-cfr">How do the four-handed bots bid?<a class="self" href="#four-cfr">#</a></h3>
+<p>The PIMC bots (the default) bid with a <b>trained bidder</b>: a strategy learned by
+counterfactual regret minimisation (CFR) from two million practice deals, which groups
+hands by their bowers, trumps, aces and voids. In a 20,000-deal tournament it beat
+point-count bidding by about 0.1 points per hand with the same card play. It
+<b>mixes</b> its bids: with some hands it orders up, say, 70% of the time and passes the
+rest, and the bots draw from those odds. Two caveats: it learned from deals played out
+with every hand known, which favours whoever names trump, and it calls very freely in
+round 2 (three hands in four or more when the bidding reaches a player). It still won in
+real play against point-count bots, where nobody sees the others' cards. The heuristic
+bots still bid by the point count, and <code>cardsim play-web --bidder heuristic</code>
+switches the PIMC bots, the hint and the coach back to it.</p>
+
 <h3 id="four-hint">Do the hint and review work the same way?<a class="self" href="#four-hint">#</a></h3>
 <p>Yes, from your seat only: every option is valued over many deals of the cards you cannot
-see, each played out double-dummy, for <b>your side's</b> expected points. A pass is valued
-with the rest of the bidding made by the heuristic bot (point count), and the deals do not
-yet use what the other players' passes tell you.</p>
+see, each played out double-dummy, for <b>your side's</b> expected points. For a bid, the
+<b>recommended bid is the trained bidder's most likely choice</b>, and the panel says how
+often it makes each bid; when the expected points favour another bid in those deals, it
+says so. A pass is valued with the rest of the bidding made the way the bots at the table
+bid (the trained bidder, averaged over its mixed choices). The review marks a bid the
+trained bidder makes at least one time in five as close to best. The deals do not yet use
+what the other players' passes tell you.</p>
 
 <h3 id="four-coach">Does the coach play four-handed too?<a class="self" href="#four-coach">#</a></h3>
 <p>Yes: switching the game menu to Four-handed euchre gives you the four-handed coach (its
-own versions, named 4h-1.0.0 and so on). It answers from your seat, for your side, with
-the same figures as the Hint panel, and explains bids with the bots’ point count: 3 per
+own versions, named 4h-1.1.0 and so on). It answers from your seat, for your side, with
+the same figures as the Hint panel. It recommends the trained bidder’s bid (see
+<a href="#four-cfr">how the bots bid</a>) and teaches it with the point count: 3 per
 trump, 2 more for the right bower and 1 more for the left, 2 per off-suit ace, 1 per
 off-suit void when you hold 2 or more trumps, and in round 1 plus or minus 2 for who gets
-the upcard (2 more when it is the right bower). The bots order up at 12, name a suit in
-round 2 at 11 and go alone at 17 with the right bower. For a card it quotes the bots’
+the upcard (2 more when it is the right bower). The count orders up at 12, names a suit in
+round 2 at 11 and goes alone at 17 with the right bower; the trained bidder is a point or
+so lighter in round 1 and much lighter in round 2. For a card it quotes the bots’
 partner-aware rule (lead your best trump when your side made it, an off-suit ace
 otherwise; play low when your partner is winning, else win as cheaply as you can) and
 says when the analysis disagrees. It also reviews your bids, discards, cards and whole

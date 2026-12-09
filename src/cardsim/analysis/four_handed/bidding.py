@@ -5,9 +5,13 @@ each bid is valued by double-dummy play of the contract it leads to:
 
 * ordering up or naming a suit (alone or not): the contract as named, the dealer
   discarding by :func:`~cardsim.games.euchre.four_handed.agents.choose_discard`;
-* passing: the rest of the bidding as :class:`HeuristicAgent` would bid it, every seat
-  including the bidder's later turns (``pass_mode="heuristic"``), then that contract
-  (no score if everyone passes without stick-the-dealer).
+* passing: the rest of the bidding, every seat including the bidder's later turns, then
+  the contract it reaches (no score if everyone passes without stick-the-dealer). With
+  ``pass_mode="cfr"`` (the default) the other seats bid by the shipped CFR policy
+  (:func:`~cardsim.games.euchre.four_handed.cfr_bidding.bid_distribution`), and a pass
+  is worth the probability-weighted average over every way the bidding can go on
+  (branches under 0.1% are dropped); with ``"heuristic"`` they bid as
+  :class:`HeuristicAgent` would.
 
 A dealer's discard is valued the same way, one contract per legal discard.
 """
@@ -20,7 +24,8 @@ from typing import Any
 
 import numpy as np
 
-from cardsim.games.euchre.four_handed.agents import HeuristicAgent
+from cardsim.games.euchre.four_handed.agents import HeuristicAgent, choose_discard
+from cardsim.games.euchre.four_handed.cfr_bidding import bid_distribution
 from cardsim.games.euchre.four_handed.dd import make_solver, play_metrics, with_call
 from cardsim.games.euchre.four_handed.game import (
     CALL_ALONE_BASE,
@@ -36,17 +41,34 @@ from cardsim.games.euchre.four_handed.tracker import bid_name
 from cardsim.games.euchre.rules import EUCHRE_SPEC
 from cardsim.solvers.pimc import ActionStats, PIMCResult, pimc
 
-__all__ = ["BID_NOTES", "PASS_MODES", "BidEvaluation", "evaluate_bid", "evaluate_discard"]
+__all__ = [
+    "BID_NOTES",
+    "PASS_MODES",
+    "PASS_NOTES",
+    "BidEvaluation",
+    "evaluate_bid",
+    "evaluate_discard",
+]
 
-PASS_MODES = ("heuristic",)
+PASS_MODES = ("cfr", "heuristic")
+"""tuple of str: how the bidding goes on after a pass (see the module docstring)."""
 
-BID_NOTES = (
-    "double-dummy play: every seat plays as if it saw all the cards, which flatters "
-    "both sides alike but most of all hands that need finesses (strategy fusion)",
-    "a pass is valued with the remaining bids made by the heuristic bot (point count), "
-    "your own later bids included",
-    "worlds are uniform: they use no inference from the other seats' passes",
-)
+_PLAY_NOTE = ("double-dummy play: every seat plays as if it saw all the cards, which "
+              "flatters both sides alike but most of all hands that need finesses "
+              "(strategy fusion)")  # fmt: skip
+_WORLDS_NOTE = "worlds are uniform: they use no inference from the other seats' passes"
+PASS_NOTES = {
+    "cfr": "a pass is valued with the remaining bids made by the trained CFR bidder (the "
+    "bots' bidding), your own later bids included, averaged over its mixed choices",
+    "heuristic": "a pass is valued with the remaining bids made by the heuristic bot (point "
+    "count), your own later bids included",
+}
+"""dict: pass mode -> the note on how a pass is valued."""
+
+BID_NOTES = (_PLAY_NOTE, PASS_NOTES["heuristic"], _WORLDS_NOTE)
+"""tuple of str: the notes of a heuristic-pass bid evaluation (kept for callers)."""
+
+_FLOOR = 1e-3
 
 _ZERO = {"ev": 0.0, "make": 0.0, "march": 0.0, "euchred": 0.0, "maker_tricks": 0.0, "win": 0.0}
 
@@ -68,13 +90,44 @@ def _finish_bidding(game: FourHandedEuchre, state: FourHandedState) -> FourHande
     return state
 
 
+def _cfr_branches(game: FourHandedEuchre, state: FourHandedState, prob: float,
+                  out: list[tuple[float, FourHandedState]]) -> None:  # fmt: skip
+    """Append ``(probability, state after bidding)`` for every way the CFR bids go on."""
+    if state.phase in (Phase.BID_R1, Phase.BID_R2):
+        for a, p in bid_distribution(game, state)[0]:
+            if prob * p >= _FLOOR:
+                _cfr_branches(game, game.apply(state, a), prob * p, out)
+        return
+    while state.phase == Phase.DISCARD:
+        d = choose_discard(state.hands[state.dealer], state.trump, state.upcard)
+        state = game.apply(state, d)
+    out.append((prob, state))
+
+
+def _pass_metrics(game: FourHandedEuchre, state: FourHandedState, player: int,
+                  backend: str, pass_mode: str) -> dict[str, float]:  # fmt: skip
+    """Metrics of a pass: the contract the rest of the bidding reaches."""
+    if pass_mode == "heuristic":
+        return _contract_metrics(game, _finish_bidding(game, state), player, backend)
+    branches: list[tuple[float, FourHandedState]] = []
+    _cfr_branches(game, state, 1.0, branches)
+    total = sum(p for p, _ in branches)
+    out = dict.fromkeys(_ZERO, 0.0)
+    for p, after in branches:
+        for k, v in _contract_metrics(game, after, player, backend).items():
+            out[k] += p / total * v
+    return out
+
+
 def _bid_values(game: FourHandedEuchre, world: FourHandedState, player: int,
-                backend: str) -> dict[int, dict[str, float]]:  # fmt: skip
+                backend: str,
+                pass_mode: str = "heuristic") -> dict[int, dict[str, float]]:  # fmt: skip
     out = {}
     up_suit = EUCHRE_SPEC.suit(world.upcard)
     for a in game.legal_actions(world):
         if a == PASS:
-            after = _finish_bidding(game, game.apply(world, PASS))
+            out[a] = _pass_metrics(game, game.apply(world, PASS), player, backend, pass_mode)
+            continue
         elif a in (ORDER_UP, ORDER_ALONE):
             after = with_call(game, world, up_suit, player, alone=a == ORDER_ALONE)
         else:
@@ -152,7 +205,7 @@ def evaluate_bid(
     game: FourHandedEuchre,
     state: FourHandedState,
     *,
-    pass_mode: str = "heuristic",
+    pass_mode: str = "cfr",
     n_samples: int = 200,
     seed: int | None = None,
     rng: np.random.Generator | None = None,
@@ -166,8 +219,9 @@ def evaluate_bid(
         Game.
     state : FourHandedState
         A round-1 or round-2 bidding state.
-    pass_mode : {"heuristic"}, default "heuristic"
-        How the bidding goes on after a pass (see the module docstring).
+    pass_mode : {"cfr", "heuristic"}, default "cfr"
+        How the bidding goes on after a pass (see the module docstring): the trained
+        CFR bidder (the four-handed bots' default) or the point count.
     n_samples : int, default 200
         Worlds to sample.
     seed : int, optional
@@ -192,11 +246,11 @@ def evaluate_bid(
     if pass_mode not in PASS_MODES:
         raise ValueError(f"pass_mode must be one of {PASS_MODES}")
     p = state.to_act
-    evaluate = partial(_bid_values, game, player=p, backend=backend)
+    evaluate = partial(_bid_values, game, player=p, backend=backend, pass_mode=pass_mode)
     result = pimc(game, state, p, evaluate, mode="sample", n_samples=n_samples, rng=rng,
                   seed=seed)  # fmt: skip
     names = {a: bid_name(a) for a in game.legal_actions(state)}
-    return BidEvaluation(p, result, names, BID_NOTES)
+    return BidEvaluation(p, result, names, (_PLAY_NOTE, PASS_NOTES[pass_mode], _WORLDS_NOTE))
 
 
 def evaluate_discard(
@@ -242,4 +296,4 @@ def evaluate_discard(
     result = pimc(game, state, p, evaluate, mode="sample", n_samples=n_samples, rng=rng,
                   seed=seed)  # fmt: skip
     names = {a: EUCHRE_SPEC.name(a) for a in game.legal_actions(state)}
-    return BidEvaluation(p, result, names, BID_NOTES[:1] + BID_NOTES[2:])
+    return BidEvaluation(p, result, names, (_PLAY_NOTE, _WORLDS_NOTE))

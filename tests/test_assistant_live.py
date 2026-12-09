@@ -10,7 +10,7 @@ rates over repeats and comparisons between versions use ``scripts/coach_eval.py`
 ``CARDSIM_LIVE_COACH``, ``CARDSIM_LIVE_MODEL`` and ``CARDSIM_LIVE_EFFORT`` choose
 another version, model or effort (the default version runs at ``low`` effort, the web
 app's default and where the model slips most). A four-handed version
-(``CARDSIM_LIVE_COACH=4h-1.0.0``) runs the four-handed cases, ``evals/coach/cases_4h.toml``.
+(``CARDSIM_LIVE_COACH=4h-1.1.0``) runs the four-handed cases, ``evals/coach/cases_4h.toml``.
 """
 
 import os

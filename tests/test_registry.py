@@ -154,7 +154,7 @@ def test_coach_source_backs_off_when_langfuse_is_down():
 
 def test_four_handed_line_uses_its_own_prompt():
     assert prompt_name() == "coach" and prompt_name("four_handed") == "coach-4h"
-    assert CoachSource(line="four_handed").current().coach.version == "4h-1.0.0"
+    assert CoachSource(line="four_handed").current().coach.version == "4h-1.1.0"
     assert CoachSource(version="4h-1.0.0", line="four_handed").current().coach.line == (
         "four_handed"
     )
