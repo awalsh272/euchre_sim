@@ -155,9 +155,9 @@ traces). Practice deals are not logged; a hand left unfinished is logged as
 ```python
 from cardsim.analysis.hand_logs import lines, load_hands, rebuild, review_record
 
-hands = load_hands("hand_logs/")          # the last record of each hand
-replay = rebuild(hands[0])                # the tracker and the true game, checked
-review = review_record(hands[0])          # the same grades as the Review game button
+hands = load_hands("hand_logs/")  # the last record of each hand
+replay = rebuild(hands[0])  # the tracker and the true game, checked
+review = review_record(hands[0])  # the same grades as the Review game button
 first = review_record(hands[0], events=lines(hands[0])[0]["events"])  # a line undone
 ```
 
