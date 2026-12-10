@@ -36,7 +36,12 @@ ENV PATH="/app/.venv/bin:$PATH" \
     CARDSIM_INVITES_FILE=/data/access/invites.txt \
     NUMBA_CACHE_DIR=/tmp/numba-cache
 
+# The commit the image was built from, for the hand log's records (the image has no .git;
+# the Deploy Action passes --build-arg GIT_SHA=<commit>). Last, so it busts no cache.
+ARG GIT_SHA=""
+ENV CARDSIM_GIT_SHA=$GIT_SHA
+
 EXPOSE 8080
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["cardsim", "play-web", "--public", "--host", "0.0.0.0", "--port", "8080", \
-     "--results-dir", "/data/results", "--trace", "both"]
+     "--results-dir", "/data/results", "--trace", "both", "--hand-log"]

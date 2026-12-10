@@ -530,6 +530,21 @@ def _assistant_loop(args: argparse.Namespace, session: TableSession, backend: An
             print(f"(model call failed: {type(exc).__name__}: {exc})", file=sys.stderr)
 
 
+def _hand_log(args: argparse.Namespace) -> Any:
+    """Build the ``--hand-log`` writer (files under ``<state-dir>/hand_logs``).
+
+    Player ids follow the coach traces: the invite name with ``CARDSIM_TRACE_NAMES=1``,
+    else a hash salted with the traces' salt.
+    """
+    from pathlib import Path
+
+    from cardsim.web.hand_log import HandLog
+
+    folder = Path(args.hand_log_dir) if args.hand_log_dir else Path(args.state_dir) / "hand_logs"
+    names = os.environ.get("CARDSIM_TRACE_NAMES", "").strip().lower() in ("1", "true", "yes")
+    return HandLog(folder, salt=load_salt(args.state_dir), names=names)
+
+
 def cmd_play_web(args: argparse.Namespace) -> None:
     """Run ``play-web``: serve the local browser game.
 
@@ -577,19 +592,24 @@ def cmd_play_web(args: argparse.Namespace) -> None:
 
     rules = _game(args.config)
     four = get_variant("four_handed").load("web_game")
+    hand_log = _hand_log(args) if args.hand_log else None
+    if hand_log is not None:
+        print(f"hand log: {hand_log.folder} (player ids: "
+              f"{'invite names' if hand_log.names else 'salted hashes'})", flush=True)  # fmt: skip
 
     def two_handed() -> WebGame:
         return WebGame(rules, human=args.seat, seed=args.seed, samples=args.samples,
                        backend_factory=factory, results_dir=args.results_dir,
                        coach_effort=args.effort, bot=args.bot,
                        coach_max_steps=6 if public else 8, lock_effort=public,
-                       coach_source=source, tracer=tracer)  # fmt: skip
+                       coach_source=source, tracer=tracer, hand_log=hand_log)  # fmt: skip
 
     def four_handed() -> Any:
         return four(seed=args.seed, samples=args.samples, bot=args.bot, bidder=args.bidder,
                     results_dir=args.results_dir, backend_factory=factory,
                     coach_effort=args.effort, coach_max_steps=6 if public else 8,
-                    lock_effort=public, coach_source=source4, tracer=tracer)  # fmt: skip
+                    lock_effort=public, coach_source=source4, tracer=tracer,
+                    hand_log=hand_log)  # fmt: skip
 
     def new_game() -> VariantGames:
         return VariantGames({"two_handed": two_handed, "four_handed": four_handed},
@@ -600,9 +620,11 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         get_variant("four_handed").load("warm_up")(four(seed=0, bot=args.bot, bidder=args.bidder))
 
     if not args.public:
+        games = new_game()
         try:
-            serve(new_game(), args.host, args.port, open_browser=not args.no_browser)
+            serve(games, args.host, args.port, open_browser=not args.no_browser)
         finally:
+            games.close_hand_log()
             tracer.close()
         return
     from pathlib import Path
@@ -626,7 +648,8 @@ def cmd_play_web(args: argparse.Namespace) -> None:
                          "CARDSIM_INVITES_FILE) and add friends with "
                          "`cardsim invite NAME --file FILE`, or set CARDSIM_INVITES")  # fmt: skip
     store = SessionStore(new_game, max_sessions=args.max_sessions,
-                         idle_seconds=60 * args.idle_minutes)  # fmt: skip
+                         idle_seconds=60 * args.idle_minutes,
+                         on_drop=lambda g: g.close_hand_log())  # fmt: skip
     coach_on = os.environ.get("COACH_ENABLED", "true").strip().lower() not in (
         "0", "false", "no", "off")  # fmt: skip
     state_dir = Path(args.state_dir)
@@ -651,6 +674,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         serve(store, args.host, args.port, open_browser=False, hosting=hosting,
               results_dir=args.results_dir)  # fmt: skip
     finally:
+        store.close()
         tracer.close()
 
 
@@ -881,6 +905,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="anthropic: coach reasoning effort (default: the coach version's; "
                          "changeable in the page)")  # fmt: skip
     coach_options(sp, "auto")
+    sp.add_argument(
+        "--hand-log",
+        action="store_true",
+        help="log every match hand played (one JSON line per hand, for offline grading "
+        "and player stats; off by default, on in the hosted image)",
+    )
+    sp.add_argument("--hand-log-dir",
+                    help="hand log folder (default <state-dir>/hand_logs)")  # fmt: skip
     sp.add_argument("--results-dir", default="results")
     sp.add_argument("--no-browser", action="store_true", help="do not open a browser")
     sp.add_argument(

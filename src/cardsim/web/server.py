@@ -437,6 +437,9 @@ def make_server(
             try:
                 g = self._game()
                 with g.lock:
+                    set_player = getattr(g, "set_player", None)
+                    if set_player is not None:  # the hand log names who played
+                        set_player(self._who())
                     if path == "/api/chat":
                         # The coach analyzes with the hint's world count and cap, so the
                         # two give the same figures for the same decision.

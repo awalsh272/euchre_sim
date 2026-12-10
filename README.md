@@ -140,6 +140,27 @@ One local app with four pages:
 
 The server runs locally, and any model key stays in the server process.
 
+#### Hand log
+
+`play-web --hand-log` (on in the hosted image, off by default locally) appends one JSON
+line per match hand to `<state-dir>/hand_logs/YYYY-MM-DD.jsonl` (`--hand-log-dir` to
+change it): the human's tracked view (what the review grades), the true deal and every
+action, each move the player chose with its time (including moves later undone, and
+the line each undo discarded), when they opened a hint, the review or the coach, the
+bots and bidder, scores before and after, the cardsim version and git commit, and the
+player (the invite name with `CARDSIM_TRACE_NAMES=1`, else a salted hash, as for coach
+traces). Practice deals are not logged; a hand left unfinished is logged as
+`abandoned`. Nothing is graded while people play. Offline:
+
+```python
+from cardsim.analysis.hand_logs import lines, load_hands, rebuild, review_record
+
+hands = load_hands("hand_logs/")  # the last record of each hand
+replay = rebuild(hands[0])  # the tracker and the true game, checked
+review = review_record(hands[0])  # the same grades as the Review game button
+first = review_record(hands[0], events=lines(hands[0])[0]["events"])  # a line undone
+```
+
 #### Sharing it with friends
 
 Plain `play-web` is for your own machine: anyone who can reach the port shares one game.

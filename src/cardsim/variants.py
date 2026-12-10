@@ -38,7 +38,8 @@ class Variant:
     parts : dict of str to str
         Part name -> ``"module:attribute"``. Known parts: ``game_cls``, ``agents`` (bot
         name -> factory), ``tracker``, ``advise``, ``review``, ``web_game``,
-        ``warm_up``, ``coach_tools`` (the coach line's tool specs) and
+        ``warm_up``, ``deal_from_record`` (a hand log's true deal back to a state, see
+        :mod:`cardsim.web.hand_log`), ``coach_tools`` (the coach line's tool specs) and
         ``coach_session`` (the coach's session class); for bid studies other than
         two-handed, ``study_records`` (the per-deal worker), ``study_manifest`` (extra
         manifest fields) and ``dashboard_data`` (the variant's dashboard summary).
@@ -137,6 +138,7 @@ register_variant(
             "review": "cardsim.analysis.two_handed.review:review_hand",
             "web_game": "cardsim.web.two_handed:WebGame",
             "warm_up": "cardsim.web.two_handed:warm_up",
+            "deal_from_record": "cardsim.web.two_handed:deal_from_record",
             "coach_tools": "cardsim.assistant.two_handed.tools:TOOL_SPECS",
             "coach_session": "cardsim.assistant.two_handed.tools:TableSession",
         },
@@ -159,6 +161,7 @@ register_variant(
             "review": "cardsim.analysis.four_handed.review:review_hand",
             "web_game": "cardsim.web.four_handed:FourHandedWebGame",
             "warm_up": "cardsim.web.four_handed:warm_up",
+            "deal_from_record": "cardsim.web.four_handed:deal_from_record",
             "study_records": "cardsim.analysis.four_handed.study:deal_records",
             "study_manifest": "cardsim.analysis.four_handed.study:manifest_extras",
             "dashboard_data": "cardsim.analysis.four_handed.dashboard:dashboard_data",

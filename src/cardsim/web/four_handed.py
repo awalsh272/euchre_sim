@@ -43,8 +43,17 @@ from cardsim.games.euchre.four_handed.tracker import FourHandedTracker, bid_name
 from cardsim.games.euchre.rules import EUCHRE_SPEC, SUIT_NAMES
 from cardsim.games.euchre.two_handed.tracker import parse_card
 from cardsim.web.coach import CoachChat
+from cardsim.web.hand_log import HandLog, HandRecorder
 
-__all__ = ["BIDDERS", "BOTS", "BOT_LABELS", "FourHandedWebGame", "warm_up"]
+__all__ = [
+    "BIDDERS",
+    "BOTS",
+    "BOT_LABELS",
+    "FourHandedWebGame",
+    "deal_from_record",
+    "deal_record",
+    "warm_up",
+]
 
 BIDDERS = ("cfr", "heuristic")
 """tuple of str: bidding for the PIMC bots, the hint, the review and the coach."""
@@ -71,7 +80,7 @@ SETUP_KEYS = {"hand": 5, "upcard": 1, "left": 5, "partner": 5, "right": 5}
 """dict: practice-setup group -> most cards (``left`` is West, ``right`` East)."""
 
 
-class FourHandedWebGame(CoachChat):
+class FourHandedWebGame(HandRecorder, CoachChat):
     """The human at South with a bot partner (North) against bots West and East.
 
     Parameters
@@ -106,6 +115,8 @@ class FourHandedWebGame(CoachChat):
         :class:`~cardsim.assistant.registry.CoachSource` with ``line="four_handed"``).
     tracer : Tracer, optional
         Traces every coach question.
+    hand_log : HandLog, optional
+        Logs every match hand when it ends (see :mod:`cardsim.web.hand_log`).
     """
 
     human = 0
@@ -125,6 +136,7 @@ class FourHandedWebGame(CoachChat):
         lock_effort: bool = False,
         coach_source: Any = None,
         tracer: Any = None,
+        hand_log: HandLog | None = None,
     ) -> None:
         self.game = game or FourHandedEuchre()
         self.rng = np.random.default_rng(seed)
@@ -148,6 +160,7 @@ class FourHandedWebGame(CoachChat):
         self.practice = False
         self.setup: dict[str, Any] | None = None
         self._paused: dict[str, Any] | None = None
+        self._init_hand_log(hand_log, "four_handed")
         self.new_hand()
 
     # ------------------------------------------------------------------ hands
@@ -189,6 +202,7 @@ class FourHandedWebGame(CoachChat):
             if was_practice and paused and not reset and paused["state"].phase != Phase.DONE:
                 self._restore(paused)
                 return
+            self._log_leave_hand(was_practice, paused)
             if reset or self.match_over:
                 self.scores = [0.0, 0.0]
                 self.hand_no = 0
@@ -208,6 +222,7 @@ class FourHandedWebGame(CoachChat):
         self.last_trick: dict[str, Any] | None = None
         self.result: dict[str, Any] | None = None
         self.history: list[dict[str, Any]] = []
+        self._log_hand_start()
         self._advance()
 
     def set_bot(self, name: str) -> None:
@@ -233,13 +248,14 @@ class FourHandedWebGame(CoachChat):
     def _snapshot(self) -> dict[str, Any]:
         return {"state": self.state, "tracker": self.tracker, "log": self.log,
                 "last_trick": self.last_trick, "result": self.result,
-                "history": self.history}  # fmt: skip
+                "history": self.history, "hand_rec": self._rec}  # fmt: skip
 
     def _restore(self, snap: dict[str, Any]) -> None:
         self.state, self.tracker = snap["state"], snap["tracker"]
         self.log = [*snap["log"], "Back to the match."]
         self.last_trick, self.result = snap["last_trick"], snap["result"]
         self.history = snap["history"]
+        self._rec = snap.get("hand_rec")
         self.session.tracker = self.tracker
         self._reset_coach()
 
@@ -269,6 +285,7 @@ class FourHandedWebGame(CoachChat):
         if not 0 <= i < len(self.history):
             raise ValueError(f"undo point {i} out of range 0..{len(self.history) - 1}")
         snap = self.history[i]
+        self._log_undo(i, snap)
         del self.history[i:]
         self.state, self.tracker = snap["state"], snap["tracker"]
         self.log, self.last_trick = snap["log"], snap["last_trick"]
@@ -369,6 +386,7 @@ class FourHandedWebGame(CoachChat):
                 self.log.append(f"{self._who(winner)} won the trick.")
         if self.state.phase == Phase.DONE:
             self._finish()
+            self._log_hand_end()
 
     def _finish(self) -> None:
         s = self.state
@@ -422,8 +440,26 @@ class FourHandedWebGame(CoachChat):
         bidding = self.state.phase in (Phase.BID_R1, Phase.BID_R2)
         action = parse_bid(move) if bidding else parse_card(move)
         self.history.append(self._undo_point())
+        self._log_move(move)
         self._apply(action)
         self._advance()
+
+    # -------------------------------------------------------------- hand log
+    def _deal_record(self, state: FourHandedState) -> dict[str, Any]:
+        """Return the true deal as card names (see :func:`deal_from_record`)."""
+        return deal_record(state)
+
+    def _score_view(self, scores: list[float]) -> dict[str, float]:
+        us = self.human & 1
+        return {"us": scores[us], "them": scores[1 - us]}
+
+    def _log_settings(self) -> dict[str, Any]:
+        return {"bot": self.bot_name, "bidder": self.session.bidder,
+                "pass_mode": self.session.pass_mode,
+                "samples": self.session.samples}  # fmt: skip
+
+    def _is_done(self, state: FourHandedState) -> bool:
+        return state.phase == Phase.DONE
 
     # ------------------------------------------------------------------ views
     def view(self) -> dict[str, Any]:
@@ -473,6 +509,7 @@ class FourHandedWebGame(CoachChat):
         Bids are recommended by the game's ``bidder``, and a pass is valued with the
         bidding of the bots at the table, as the coach does.
         """
+        self._log_help("hint")
         return advise(self.tracker, n_samples=self._clamp_samples(samples),
                       bidder=self.session.bidder, pass_mode=self.session.pass_mode)  # fmt: skip
 
@@ -499,7 +536,48 @@ class FourHandedWebGame(CoachChat):
         """
         if samples:
             self.session.samples = self._clamp_samples(samples)
+        self._log_help("review")
         return hand_review(self.session)
+
+
+def deal_record(state: FourHandedState) -> dict[str, Any]:
+    """Return a dealt state's cards as names, for a hand record.
+
+    Parameters
+    ----------
+    state : FourHandedState
+        A state at the start of bidding.
+
+    Returns
+    -------
+    dict
+        ``dealer``, ``hands`` (per seat), ``upcard`` and ``kitty`` (the other three).
+    """
+    name = EUCHRE_SPEC.name
+    return {"dealer": int(state.dealer),
+            "hands": [[name(c) for c in iter_bits(h)] for h in state.hands],
+            "upcard": name(state.upcard),
+            "kitty": [name(c) for c in iter_bits(state.kitty)]}  # fmt: skip
+
+
+def deal_from_record(game: FourHandedEuchre, deal: dict[str, Any]) -> FourHandedState:
+    """Rebuild the dealt state from :func:`deal_record`.
+
+    Parameters
+    ----------
+    game : FourHandedEuchre
+        The rules.
+    deal : dict
+        The record's ``deal``.
+
+    Returns
+    -------
+    FourHandedState
+        The state at the start of bidding.
+    """
+    hands = tuple([parse_card(c) for c in h] for h in deal["hands"])
+    return game.state_from_cards(int(deal["dealer"]), hands, parse_card(deal["upcard"]),  # type: ignore[arg-type]
+                                 [parse_card(c) for c in deal["kitty"]])  # fmt: skip
 
 
 def warm_up(game: FourHandedWebGame) -> None:
