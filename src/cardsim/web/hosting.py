@@ -36,7 +36,7 @@ from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from cardsim.web.two_handed import WebGame
@@ -342,6 +342,9 @@ class SessionStore:
         A game unused this long is dropped.
     clock : callable, default time.monotonic
         Time source (tests replace it).
+    on_drop : callable, optional
+        Called with each game dropped (idle, evicted or at :meth:`close`), outside the
+        store's lock; the hand log uses it to record unfinished hands. Errors are logged.
     """
 
     def __init__(
@@ -351,6 +354,7 @@ class SessionStore:
         max_sessions: int = 50,
         idle_seconds: float = 7200.0,
         clock: Callable[[], float] = time.monotonic,
+        on_drop: Callable[[Any], None] | None = None,
     ) -> None:
         if max_sessions < 1:
             raise ValueError("max_sessions must be at least 1")
@@ -358,6 +362,7 @@ class SessionStore:
         self.max_sessions = max_sessions
         self.idle_seconds = idle_seconds
         self.clock = clock
+        self.on_drop = on_drop
         self._games: OrderedDict[str, tuple[WebGame, float]] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -365,12 +370,32 @@ class SessionStore:
         with self._lock:
             return len(self._games)
 
-    def _expire(self, now: float) -> None:
+    def _expire(self, now: float) -> list[Any]:
+        gone = []
         while self._games:
-            sid, (_, used) = next(iter(self._games.items()))
+            sid, (game, used) = next(iter(self._games.items()))
             if now - used < self.idle_seconds:
                 break
             del self._games[sid]
+            gone.append(game)
+        return gone
+
+    def _dropped(self, games: list[Any]) -> None:
+        if self.on_drop is None:
+            return
+        for g in games:
+            try:
+                with g.lock:
+                    self.on_drop(g)
+            except Exception as exc:  # a dropped session must not break the next one
+                log.warning("session drop hook failed: %s", exc)
+
+    def close(self) -> None:
+        """Drop every session (at shutdown), calling ``on_drop`` on each game."""
+        with self._lock:
+            games = [g for g, _ in self._games.values()]
+            self._games.clear()
+        self._dropped(games)
 
     def get(self, sid: str | None) -> tuple[str, WebGame]:
         """Return this session's game, starting a new session if it has none.
@@ -387,17 +412,24 @@ class SessionStore:
         """
         now = self.clock()
         with self._lock:
-            self._expire(now)
+            gone = self._expire(now)
             if sid and sid in self._games:
                 game = self._games.pop(sid)[0]
                 self._games[sid] = (game, now)
-                return sid, game
+                found = True
+            else:
+                found = False
+        self._dropped(gone)
+        if found:
+            return sid, game  # type: ignore[return-value]
         game = self.factory()  # outside the lock: dealing a hand runs the bot
         sid = secrets.token_urlsafe(24)
+        evicted = []
         with self._lock:
             self._games[sid] = (game, now)
             while len(self._games) > self.max_sessions:
-                self._games.popitem(last=False)
+                evicted.append(self._games.popitem(last=False)[1][0])
+        self._dropped(evicted)
         return sid, game
 
 

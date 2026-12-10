@@ -142,6 +142,9 @@ class CoachChat:
             If no coach is configured or its backend cannot be built.
         """
         self.last_chat_cost = 0.0
+        note = getattr(self, "_log_help", None)
+        if note is not None:  # the hand log notes when the coach was asked
+            note("coach")
         if samples:
             self.session.samples = self._clamp_samples(samples)
         if effort and not self.lock_effort:

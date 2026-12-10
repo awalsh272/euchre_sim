@@ -56,6 +56,9 @@ class VariantGames:
         g = self.games.get(self.variant)
         if g is None:
             g = self.games[self.variant] = self.factories[self.variant]()
+            player = self.__dict__.get("player")
+            if player is not None and hasattr(g, "set_player"):
+                g.set_player(player)
         return g
 
     def set_variant(self, name: str) -> None:
@@ -89,7 +92,24 @@ class VariantGames:
         v["variants"] = {n: get_variant(n).label for n in self.factories}
         return v
 
+    def set_player(self, name: str) -> None:
+        """Set who is playing on every game built so far and every later one.
+
+        Parameters
+        ----------
+        name : str
+            The invite name (for the hand log).
+        """
+        self.player = name
+        for g in self.games.values():
+            g.set_player(name)
+
+    def close_hand_log(self) -> None:
+        """Log each variant's unfinished match hand as abandoned (the session ends)."""
+        for g in self.games.values():
+            g.close_hand_log()
+
     def __getattr__(self, name: str) -> Any:
-        if name in ("games", "variant", "factories"):  # not set yet: avoid recursion
+        if name in ("games", "variant", "factories", "player"):  # not set yet: avoid recursion
             raise AttributeError(name)
         return getattr(self.current, name)

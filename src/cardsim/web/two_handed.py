@@ -29,8 +29,9 @@ from cardsim.games.euchre.two_handed.game import (
 )
 from cardsim.games.euchre.two_handed.tracker import TableTracker, parse_bid, parse_card
 from cardsim.web.coach import CoachChat
+from cardsim.web.hand_log import HandLog, HandRecorder
 
-__all__ = ["BOTS", "BOT_LABELS", "WebGame", "warm_up"]
+__all__ = ["BOTS", "BOT_LABELS", "WebGame", "deal_from_record", "deal_record", "warm_up"]
 
 
 def _name(action: int) -> str:
@@ -56,7 +57,7 @@ rules (:class:`RulePlayAgent`, instant); ``heuristic`` is the simple rule-based
 BOT_LABELS = {"pimc": "PIMC bot", "rules": "Guide-rules bot", "heuristic": "Heuristic bot"}
 
 
-class WebGame(CoachChat):
+class WebGame(HandRecorder, CoachChat):
     """One human against a bot (see :data:`BOTS`), hand after hand, to the target score.
 
     Parameters
@@ -91,6 +92,8 @@ class WebGame(CoachChat):
         conversation keeps it. Default: the bundled default version.
     tracer : Tracer, optional
         Traces every coach question (see :mod:`cardsim.assistant.tracing`).
+    hand_log : HandLog, optional
+        Logs every match hand when it ends (see :mod:`cardsim.web.hand_log`).
     """
 
     def __init__(
@@ -108,6 +111,7 @@ class WebGame(CoachChat):
         lock_effort: bool = False,
         coach_source: Any = None,
         tracer: Any = None,
+        hand_log: HandLog | None = None,
     ) -> None:
         self.game = game or TwoHandedEuchre()
         self.human = human
@@ -129,6 +133,7 @@ class WebGame(CoachChat):
         self.practice = False
         self.setup: dict[str, Any] | None = None
         self._paused: dict[str, Any] | None = None
+        self._init_hand_log(hand_log, "two_handed")
         self.new_hand()
 
     # ------------------------------------------------------------------ hands
@@ -170,6 +175,7 @@ class WebGame(CoachChat):
             if was_practice and paused and not reset and paused["state"].phase != Phase.DONE:
                 self._restore(paused)
                 return
+            self._log_leave_hand(was_practice, paused)
             if reset or self.match_over:
                 self.scores = [0.0, 0.0]
                 self.hand_no = 0
@@ -193,6 +199,7 @@ class WebGame(CoachChat):
         self.last_trick: dict[str, Any] | None = None
         self.result: dict[str, Any] | None = None
         self.history: list[dict[str, Any]] = []
+        self._log_hand_start()
         self._advance()
 
     def set_bot(self, name: str) -> None:
@@ -215,13 +222,14 @@ class WebGame(CoachChat):
     def _snapshot(self) -> dict[str, Any]:
         return {"state": self.state, "tracker": self.tracker, "log": self.log,
                 "last_trick": self.last_trick, "result": self.result,
-                "history": self.history}  # fmt: skip
+                "history": self.history, "hand_rec": self._rec}  # fmt: skip
 
     def _restore(self, snap: dict[str, Any]) -> None:
         self.state, self.tracker = snap["state"], snap["tracker"]
         self.log = [*snap["log"], "Back to the match."]
         self.last_trick, self.result = snap["last_trick"], snap["result"]
         self.history = snap["history"]
+        self._rec = snap.get("hand_rec")
         self.session.tracker = self.tracker
         self._reset_coach()
 
@@ -254,6 +262,7 @@ class WebGame(CoachChat):
         if not 0 <= i < len(self.history):
             raise ValueError(f"undo point {i} out of range 0..{len(self.history) - 1}")
         snap = self.history[i]
+        self._log_undo(i, snap)
         del self.history[i:]
         self.state, self.tracker = snap["state"], snap["tracker"]
         self.log, self.last_trick = snap["log"], snap["last_trick"]
@@ -344,6 +353,7 @@ class WebGame(CoachChat):
                 winner = "You win" if self.scores[self.human] > self.scores[self.bot_seat] else (
                     "The bot wins")  # fmt: skip
                 self.log.append(f"{winner} the match.")
+            self._log_hand_end()
 
     def _advance(self) -> None:
         while self.state.phase != Phase.DONE and self.state.to_act == self.bot_seat:
@@ -369,8 +379,24 @@ class WebGame(CoachChat):
             raise ValueError(f"{move!r} is not legal now; legal: {' '.join(legal)}")
         action = parse_bid(move) if self.state.phase != Phase.PLAY else parse_card(move)
         self.history.append(self._undo_point())
+        self._log_move(move)
         self._apply(action)
         self._advance()
+
+    # -------------------------------------------------------------- hand log
+    def _deal_record(self, state: TwoHandedState) -> dict[str, Any]:
+        """Return the true deal as card names (see :func:`deal_from_record`)."""
+        return deal_record(state)
+
+    def _score_view(self, scores: list[float]) -> dict[str, float]:
+        return {"you": scores[self.human], "bot": scores[self.bot_seat]}
+
+    def _log_settings(self) -> dict[str, Any]:
+        return {"bot": self.bot_name, "pass_mode": self.session.pass_mode,
+                "samples": self.session.samples}  # fmt: skip
+
+    def _is_done(self, state: TwoHandedState) -> bool:
+        return state.phase == Phase.DONE
 
     # ------------------------------------------------------------------ views
     def view(self) -> dict[str, Any]:
@@ -410,6 +436,7 @@ class WebGame(CoachChat):
 
     def hint(self, samples: int | None = None) -> dict[str, Any]:
         """Analyze the human's current decision (see :func:`advise`)."""
+        self._log_help("hint")
         return advise(self.tracker, n_samples=self._clamp_samples(samples))
 
     def _clamp_samples(self, samples: int | None) -> int:
@@ -439,7 +466,53 @@ class WebGame(CoachChat):
         """
         if samples:
             self.session.samples = self._clamp_samples(samples)
+        self._log_help("review")
         return hand_review(self.session)
+
+
+def deal_record(state: TwoHandedState) -> dict[str, Any]:
+    """Return a dealt state's cards as names, for a hand record.
+
+    Parameters
+    ----------
+    state : TwoHandedState
+        A state at the start of bidding.
+
+    Returns
+    -------
+    dict
+        ``dealer``, ``hands`` (per seat), ``up`` and ``down`` (per seat, stack order).
+    """
+    name = EUCHRE_SPEC.name
+    return {
+        "dealer": int(state.dealer),
+        "hands": [[name(c) for c in range(EUCHRE_SPEC.size) if h >> c & 1] for h in state.hands],
+        "up": [[name(c) for c in stack] for stack in state.up],
+        "down": [[name(c) for c in stack] for stack in state.down],
+    }
+
+
+def deal_from_record(game: TwoHandedEuchre, deal: dict[str, Any]) -> TwoHandedState:
+    """Rebuild the dealt state from :func:`deal_record`.
+
+    Parameters
+    ----------
+    game : TwoHandedEuchre
+        The rules.
+    deal : dict
+        The record's ``deal``.
+
+    Returns
+    -------
+    TwoHandedState
+        The state at the start of bidding.
+    """
+
+    def cards(groups: list[list[str]]) -> tuple[list[int], list[int]]:
+        return ([parse_card(c) for c in groups[0]], [parse_card(c) for c in groups[1]])
+
+    return game.state_from_cards(int(deal["dealer"]), cards(deal["hands"]), cards(deal["up"]),
+                                 cards(deal["down"]))  # fmt: skip
 
 
 def warm_up(game: WebGame) -> None:

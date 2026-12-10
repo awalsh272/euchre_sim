@@ -355,6 +355,32 @@ On `develop`, not released (since 0.8.1):
   slip worth an eval case), and the review grades bids. Live run
   `CARDSIM_LIVE_COACH=4h-1.1.0 uv run pytest -m live`: **10/10** on the first run. Not
   done: pushing `coach-4h` to Langfuse, a release.
+- `feature/hand-log`: **the web app logs every match hand** (owner's goal: find where
+  the family loses points and rate each player; too little data to train bots).
+  Evaluated first: the per-hand game log the page shows is **not** enough (display
+  strings: two-handed it never names your hand or the face-up cards; four-handed the
+  bots' discards are hidden; no face-down cards, settings or undone moves), but the
+  human's tracker record (`tracker.to_dict()`, which the web game already keeps) **is**
+  enough to re-grade: `review_hand` reads only the tracker plus the world count,
+  `pass_mode` and (four-handed) the bidder, and its worlds come from `position_seed`, so
+  a replayed tracker gives the Review game button's exact grades. So the log persists
+  that record plus small additions: the true deal and every action (luck vs skill,
+  double-dummy), every move chosen with its time including undone ones and the line
+  each undo discarded (first choices), hints / reviews / coach questions by event index,
+  bots, bidder, `pass_mode`, samples, scores before and after, match and hand ids,
+  version and git sha, player. `web/hand_log.py` (`HandLog`, `HandRecorder` mixin),
+  `analysis/hand_logs.py` (`load_hands`, `rebuild`, `review_record`, `lines`),
+  `play-web --hand-log [--hand-log-dir]` (off locally; on in the `Dockerfile` `CMD`),
+  `/data/hand_logs/YYYY-MM-DD.jsonl` on the volume, kept indefinitely, not sent to
+  Langfuse; player id as for coach traces (`CARDSIM_TRACE_NAMES=1`: invite names).
+  Practice deals are not logged; unfinished hands are logged `abandoned` (new hand dealt
+  over one, session expired via `SessionStore(on_drop=)`, server stopped). A finished
+  hand re-written after a later review or undo gets a higher `seq`. The Deploy Action
+  passes `--build-arg GIT_SHA`. Fetching: [docs/deploy.md](deploy.md), "Hand log".
+  Tests round-trip a scripted hand of each variant (with a hint and an undo) and match
+  the live review's grades. Takes effect at the next release deploy (owner's call).
+  **The logging notice** (needed before inviting anyone beyond family) must now cover
+  the hand log as well as coach traces.
 
 In 0.8.1 (since 0.8.0):
 
@@ -591,7 +617,8 @@ installed in the Docker image. Details in the plan's "PR 2 as built".
 Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
 its calibration, trace-to-case). Hosted tracing is already on (`--trace both` in the
 `Dockerfile` `CMD`, turned on by the owner before the notice since the invites are
-family); the notice is needed before inviting anyone else. For the hosted app
+family); the notice is needed before inviting anyone else, and must also cover the
+hand log (every match hand played, `--hand-log`, on in the hosted image). For the hosted app
 the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
 `LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
 `LANGFUSE_HOST` for the URL. Grow the cases toward 25.
