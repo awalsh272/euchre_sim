@@ -177,6 +177,7 @@ def review_record(
     n_samples: int | None = None,
     win_samples: int = 100,
     on_decision: Any = None,
+    timeline: bool = True,
 ) -> dict[str, Any]:
     """Review the human's decisions in a logged hand, as the Review game button does.
 
@@ -194,6 +195,8 @@ def review_record(
     on_decision : callable, optional
         Passed to ``review_hand`` (called with each decision, the tracker before it and
         the analysis).
+    timeline : bool, default True
+        Also estimate the win chance after every move (off for batch grading).
 
     Returns
     -------
@@ -212,6 +215,7 @@ def review_record(
         "n_samples": int(n_samples or settings.get("samples") or 200),
         "win_samples": win_samples,
         "on_decision": on_decision,
+        "timeline": timeline,
     }
     if settings.get("pass_mode"):
         kwargs["pass_mode"] = settings["pass_mode"]

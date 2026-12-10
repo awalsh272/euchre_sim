@@ -161,6 +161,28 @@ review = review_record(hands[0])  # the same grades as the Review game button
 first = review_record(hands[0], events=lines(hands[0])[0]["events"])  # a line undone
 ```
 
+#### Player stats
+
+`cardsim players LOGS...` reads hand logs (files or folders, for example a copy of the
+hosted `/data/hand_logs`, see [docs/deploy.md](docs/deploy.md)), grades every decision
+offline with the same review as the Review game button (first choices before an undo
+and final moves; `--samples` worlds per decision, default 200; `--workers N` processes)
+and writes `players.json` and `players.html` to `--out` (default `results/players`).
+Graded hands are cached in `<out>/graded/`, so a rerun only grades new hands;
+`--no-grade` gives the base stats in seconds. Per player and variant: hands, matches
+won, points for and against per hand, call / order-up / alone rates, made as maker,
+euchres suffered and inflicted, marches; then points given up per decision (bids,
+discards and card play apart), agreement with the analysis' best move, the grade mix,
+the biggest leaks by decision type (bid by round, seat and point count; lead, follow,
+trump in, throw off), calls by point count against the analysis and (four-handed) the
+CFR bidder's call probability, luck after the deal against points given up, and the
+trend by month. Every figure carries its standard error and n; figures on fewer than
+30 decisions or 20 hands are faded. `play-web` shows the page at **Players** in the nav
+(from `<results-dir>/players`, or `--players-dir`); a `--public` server shows it only
+with `--players-public`, since it names players.
+`scripts/synthetic_hand_logs.py OUT` writes test logs: bots standing in for players
+through the web game code path.
+
 #### Sharing it with friends
 
 Plain `play-web` is for your own machine: anyone who can reach the port shares one game.

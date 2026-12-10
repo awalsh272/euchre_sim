@@ -13,6 +13,7 @@ advise        Analyze your current decision in a tracked hand.
 assistant     Chat with the LLM coach about a tracked hand (needs ``--extra agent``).
 play-web      Play against the bot in the browser, with hints and the coach.
 invite        Add, list or revoke invites for ``play-web --public``.
+players       Player stats from web hand logs: grade every decision (cached), write a page.
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -545,6 +546,36 @@ def _hand_log(args: argparse.Namespace) -> Any:
     return HandLog(folder, salt=load_salt(args.state_dir), names=names)
 
 
+def cmd_players(args: argparse.Namespace) -> None:
+    """Run ``players``: grade logged hands (cached) and write the Player stats page.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.analysis.players import build_players
+
+    def progress(done: int, total: int) -> None:
+        if not args.json:
+            print(f"\rgraded {done}/{total} new hands", end="" if done < total else "\n",
+                  flush=True)  # fmt: skip
+
+    data = build_players(args.logs, args.out, n_samples=args.samples, workers=args.workers,
+                         grade=not args.no_grade, progress=progress)  # fmt: skip
+    if args.json:
+        print(json.dumps(data, indent=1))
+        return
+    for p in data["players"]:
+        line = f"{p['player']:>12} {p['variant']:<12} {p['hands']:>4} hands"
+        net = p["base"]["net"]["value"]
+        line += f"  net {net:+.2f}/hand" if net is not None else ""
+        lost = p.get("first", {}).get("all", {}).get("ev_lost", {}).get("value")
+        line += f"  gives up {lost:.3f}/decision" if lost is not None else ""
+        print(line)
+    print(f"wrote {Path(args.out) / 'players.html'} and players.json")
+
+
 def cmd_play_web(args: argparse.Namespace) -> None:
     """Run ``play-web``: serve the local browser game.
 
@@ -619,16 +650,16 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         get_variant("two_handed").load("warm_up")(WebGame(rules, seed=0, bot=args.bot))
         get_variant("four_handed").load("warm_up")(four(seed=0, bot=args.bot, bidder=args.bidder))
 
+    players_dir = args.players_dir or str(Path(args.results_dir) / "players")
     if not args.public:
         games = new_game()
         try:
-            serve(games, args.host, args.port, open_browser=not args.no_browser)
+            serve(games, args.host, args.port, open_browser=not args.no_browser,
+                  players_dir=players_dir)  # fmt: skip
         finally:
             games.close_hand_log()
             tracer.close()
         return
-    from pathlib import Path
-
     from cardsim.web.hosting import CoachGuard, HostConfig, InviteFile, Invites, SessionStore
 
     invite_file = args.invites or os.environ.get("CARDSIM_INVITES_FILE")
@@ -672,7 +703,8 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     )
     try:
         serve(store, args.host, args.port, open_browser=False, hosting=hosting,
-              results_dir=args.results_dir)  # fmt: skip
+              results_dir=args.results_dir,
+              players_dir=players_dir if args.players_public else None)  # fmt: skip
     finally:
         store.close()
         tracer.close()
@@ -911,6 +943,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="log every match hand played (one JSON line per hand, for offline grading "
         "and player stats; off by default, on in the hosted image)",
     )
+    sp.add_argument("--players-dir",
+                    help="folder of `cardsim players` output for the Player stats page "
+                         "(default <results-dir>/players)")  # fmt: skip
+    sp.add_argument("--players-public", action="store_true",
+                    help="--public: also show the Player stats page (it names players; "
+                         "off by default)")  # fmt: skip
     sp.add_argument("--hand-log-dir",
                     help="hand log folder (default <state-dir>/hand_logs)")  # fmt: skip
     sp.add_argument("--results-dir", default="results")
@@ -976,6 +1014,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--list", action="store_true", help="list who is invited")
     sp.add_argument("--revoke", metavar="NAME", help="remove NAME's invite")
     sp.set_defaults(func=cmd_invite)
+
+    sp = sub.add_parser("players", help="player stats from web hand logs (play-web --hand-log)")
+    sp.add_argument("logs", nargs="+", help="hand-log .jsonl files or folders of them")
+    sp.add_argument("--out", default="results/players",
+                    help="output folder: players.json, players.html and the graded-hand "
+                         "cache graded/ (default results/players, shown by play-web)")  # fmt: skip
+    sp.add_argument("--samples", type=int, default=200, help="worlds per graded decision")
+    sp.add_argument("--workers", type=int, default=1, help="processes grading at once")
+    sp.add_argument("--no-grade", action="store_true", help="base stats only (fast)")
+    sp.add_argument("--json", action="store_true", help="print the stats as JSON")
+    sp.set_defaults(func=cmd_players)
     return p
 
 

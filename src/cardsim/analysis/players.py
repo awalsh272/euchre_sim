@@ -1,0 +1,586 @@
+"""Player stats from the web app's hand logs: how each player does, and where they lose points.
+
+Two layers, both offline (``cardsim players``):
+
+* **Base stats** (:func:`hand_facts`, no analysis): hands, matches and match wins,
+  points for and against per hand, how often the player calls, orders up or goes alone,
+  how often they make it as the maker, euchres suffered and inflicted, marches.
+* **Graded decisions** (:func:`grade_hand`): every decision the human made, graded with
+  the variant's ``review_hand`` exactly as the Review game button grades it, on what
+  they could see then. Every line of play is graded, including lines later undone, and
+  each position counts once: its **first choice** (the move made before any undo,
+  where the real mistakes are) and its **final** move. Graded hands are cached, one
+  JSON file per hand and setting, so reruns only grade new hands
+  (:func:`grade_all`).
+
+:func:`player_stats` combines them per player and variant: points given up per decision
+(bidding, discards and card play apart), the grade mix, agreement with the analysis'
+best move, the biggest leaks by decision type, call rate against the point count (and
+the CFR bidder's call probability, four-handed), luck against skill, and the trend by
+month. Every mean and rate carries its standard error and sample size, and is flagged
+``few`` when the sample is too small to read (:data:`MIN_DECISIONS`, :data:`MIN_HANDS`).
+
+Units: ``ev`` and ``ev_lost`` are the player's (four-handed: their side's) expected net
+points for the hand, as in the review.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+from collections import defaultdict
+from collections.abc import Callable, Iterable
+from concurrent.futures import ProcessPoolExecutor
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from cardsim.analysis.hand_logs import lines, load_hands, rebuild, review_record
+from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
+from cardsim.games.euchre.two_handed.tracker import parse_card
+
+__all__ = [
+    "GRADE_VERSION",
+    "MIN_DECISIONS",
+    "MIN_HANDS",
+    "build_players",
+    "grade_all",
+    "grade_hand",
+    "hand_facts",
+    "player_stats",
+]
+
+log = logging.getLogger(__name__)
+
+GRADE_VERSION = 1
+"""int: Version of a graded hand's layout and features (bump to regrade the cache)."""
+
+MIN_DECISIONS = 30
+"""int: Fewer decisions than this and a per-decision figure is flagged ``few``."""
+
+MIN_HANDS = 20
+"""int: Fewer hands than this and a per-hand figure is flagged ``few``."""
+
+GRADES = ("best", "good", "inaccuracy", "mistake", "blunder")
+"""tuple of str: Grades of unforced decisions, best first (``forced`` are left out)."""
+
+COUNT_BINS = ((None, 6), (7, 8), (9, 10), (11, 12), (13, 14), (15, None))
+"""tuple: Point-count ranges (inclusive) for the call-rate table."""
+
+
+# ------------------------------------------------------------------ hand facts
+def hand_facts(record: dict[str, Any]) -> dict[str, Any] | None:
+    """Return the outcome of a finished hand from the player's seat (no analysis).
+
+    Parameters
+    ----------
+    record : dict
+        A hand record (:mod:`cardsim.web.hand_log`).
+
+    Returns
+    -------
+    dict or None
+        ``None`` for an abandoned hand. Otherwise ``for`` and ``against`` (points
+        scored by the player's side and the other side), ``net``, ``maker`` (``"me"``,
+        ``"partner"``, ``"them"`` or ``None`` if everyone passed), ``made``,
+        ``march``, ``alone`` (the maker went alone), ``i_ordered`` (four-handed: the
+        player ordered up in round 1), ``i_called`` (named trump in the last round:
+        two-handed any call, four-handed round 2), ``i_alone``, ``match_over`` and
+        ``match_won``.
+    """
+    if record.get("status") != "finished":
+        return None
+    hand = rebuild(record)
+    s, game, seat = hand.state, hand.game, record["seat"]
+    pts = game.returns(s)
+    four = record["variant"] == "four_handed"
+    total = sum(s.tricks_won)
+    if four:
+        partner = (seat + 2) & 3
+        opp = (seat + 1) & 3
+        maker = s.maker
+        side_tricks = s.tricks_won[maker & 1] if maker >= 0 else 0
+        mine = [a for p, a in record["actions"] if p == seat]
+        from cardsim.games.euchre.four_handed.game import (
+            CALL_ALONE_BASE,
+            CALL_BASE,
+            ORDER_ALONE,
+            ORDER_UP,
+        )
+
+        ordered = any(a in (ORDER_UP, ORDER_ALONE) for a in mine)
+        called = any(CALL_BASE <= a < CALL_ALONE_BASE + 4 for a in mine)
+        i_alone = maker == seat and bool(s.alone)
+        alone = bool(s.alone)
+        who = (
+            None
+            if maker < 0
+            else "me"
+            if maker == seat
+            else "partner"
+            if maker == partner
+            else "them"
+        )
+    else:
+        opp = 1 - seat
+        maker = s.caller
+        side_tricks = s.tricks_won[maker] if maker >= 0 else 0
+        ordered, called, alone, i_alone = False, maker == seat, False, False
+        who = None if maker < 0 else "me" if maker == seat else "them"
+    made = bool(maker >= 0 and pts[maker] > 0)
+    scores = record.get("scores_after") or {}
+    mine_key, theirs_key = ("us", "them") if four else ("you", "bot")
+    match_over = bool(record.get("match_over"))
+    return {
+        "for": float(pts[seat]),
+        "against": float(pts[opp]),
+        "net": float(pts[seat] - pts[opp]),
+        "maker": who,
+        "made": made,
+        "march": bool(maker >= 0 and side_tricks == total),
+        "alone": alone,
+        "i_ordered": ordered,
+        "i_called": called,
+        "i_alone": i_alone,
+        "match_over": match_over,
+        "match_won": match_over and scores.get(mine_key, 0) > scores.get(theirs_key, 0),
+    }
+
+
+# ------------------------------------------------------------------ grading
+def _bin(count: int | None) -> str | None:
+    if count is None:
+        return None
+    for lo, hi in COUNT_BINS:
+        if (lo is None or count >= lo) and (hi is None or count <= hi):
+            return f"≤{hi}" if lo is None else f"{lo}+" if hi is None else f"{lo}-{hi}"
+    return None
+
+
+def _bid_features(variant: str, before: Any, move: str) -> dict[str, Any]:
+    """Seat, round and point count of a bid decision (the count of the best suit)."""
+    s, seat = before.state, before.seat
+    if variant == "two_handed":
+        from cardsim.games.euchre.two_handed.agents import call_count
+        from cardsim.games.euchre.two_handed.game import Phase
+
+        role = "non-dealer" if s.phase == Phase.BID_NON_DEALER else "dealer"
+        count = max(call_count(s, seat, t) for t in range(4))
+        return {"round": 1, "seat_role": role, "count": int(count)}
+    from cardsim.games.euchre.four_handed.agents import bid_count
+    from cardsim.games.euchre.four_handed.game import Phase
+
+    up = EUCHRE_SPEC.suit(s.upcard)
+    rnd = 1 if s.phase == Phase.BID_R1 else 2
+    suits = [up] if rnd == 1 else [t for t in range(4) if t != up]
+    count = max(bid_count(s, seat, t) for t in suits)
+    role = ("dealer", "1st (left of dealer)", "2nd (dealer's partner)",
+            "3rd (right of dealer)")[(seat - s.dealer) & 3]  # fmt: skip
+    return {"round": rnd, "seat_role": role, "count": int(count), "alone": "alone" in move}
+
+
+def _play_type(before: Any, move: str) -> str:
+    """``lead``, ``follow suit``, ``trump in`` (void, trumped) or ``throw off``."""
+    s = before.state
+    if not s.trick:
+        return "lead"
+    t = trump_tables(s.trump)
+    led, card = t.eff_suit[s.trick[0]], parse_card(move)
+    if t.eff_suit[card] == led:
+        return "follow suit"
+    return "trump in" if t.eff_suit[card] == s.trump else "throw off"
+
+
+def _category(variant: str, kind: str, f: dict[str, Any]) -> str:
+    if kind == "bid":
+        rnd = f"round {f['round']}, " if variant == "four_handed" else ""
+        return f"bid: {rnd}{f['seat_role']}, count {_bin(f['count'])}"
+    if kind == "discard":
+        return "discard"
+    return f"play: {f['play_type']}" + (" (trick 1)" if f.get("trick") == 1 else "")
+
+
+def _graded(d: dict[str, Any]) -> dict[str, Any]:
+    out = {k: d[k] for k in ("move", "best", "ev_move", "ev_best", "ev_lost", "grade", "forced",
+                              "close_call")}  # fmt: skip
+    if "cfr_probs" in d:
+        out["cfr_call_p"] = round(1.0 - float(d["cfr_probs"].get("pass", 0.0)), 4)
+    return out
+
+
+def grade_hand(record: dict[str, Any], *, n_samples: int = 200) -> dict[str, Any]:
+    """Grade every decision of a logged hand, first choices and final moves.
+
+    Parameters
+    ----------
+    record : dict
+        A hand record.
+    n_samples : int, default 200
+        Worlds per decision (the Hint panel's default).
+
+    Returns
+    -------
+    dict
+        ``hand_id``, ``seq``, ``n_samples``, ``grade_version`` and ``positions``: one per
+        position the human decided at (in play order), with ``at`` (event index),
+        ``kind`` (``bid``, ``discard`` or ``play``), the features (bids: ``round``,
+        ``seat_role``, ``count``, ``alone``; plays: ``trick``, ``play_type``),
+        ``category``, ``first`` (the first move made there, graded: ``move``, ``best``,
+        ``ev_move``, ``ev_best``, ``ev_lost``, ``grade``, ``forced``, ``close_call``,
+        ``cfr_call_p`` for four-handed bids) and ``final`` (the same for the move the
+        hand kept, or ``None`` if an undo went back past this position).
+    """
+    variant = record["variant"]
+    positions: dict[str, dict[str, Any]] = {}
+    for line in lines(record):
+        seen: list[tuple[dict[str, Any], Any]] = []
+        try:
+            review_record(record, events=line["events"], n_samples=n_samples, timeline=False,
+                          on_decision=lambda d, b, a, seen=seen: seen.append((d, b)))  # fmt: skip
+        except ValueError:  # no decision in this line
+            continue
+        for d, before in seen:
+            at = len(before.events)
+            key = hashlib.sha256(
+                json.dumps(line["events"][:at], sort_keys=True).encode()
+            ).hexdigest()
+            p = positions.get(key)
+            if p is None:
+                kind = d["kind"]
+                f: dict[str, Any] = {}
+                if kind == "bid":
+                    f = _bid_features(variant, before, d["move"])
+                elif kind == "play":
+                    f = {"trick": d["trick"], "play_type": _play_type(before, d["move"])}
+                cat = _category(variant, kind, {**f, "trick": d.get("trick")})
+                p = positions[key] = {"at": at, "kind": kind, **f, "category": cat,
+                                      "first": _graded(d), "final": None}  # fmt: skip
+            if line["final"]:
+                p["final"] = _graded(d)
+    ordered = sorted(positions.values(), key=lambda p: p["at"])
+    return {"hand_id": record["hand_id"], "seq": record.get("seq", 1), "n_samples": n_samples,
+            "grade_version": GRADE_VERSION, "positions": ordered}  # fmt: skip
+
+
+def _cache_path(cache_dir: Path, record: dict[str, Any], n_samples: int) -> Path:
+    return (
+        cache_dir / f"{record['hand_id']}-{record.get('seq', 1)}-{n_samples}-v{GRADE_VERSION}.json"
+    )
+
+
+def _grade_to_cache(
+    args: tuple[dict[str, Any], int, str],
+) -> tuple[str, dict[str, Any] | None, str | None]:
+    record, n_samples, path = args
+    try:
+        g = grade_hand(record, n_samples=n_samples)
+    except Exception as exc:  # one bad record must not stop the batch
+        return record["hand_id"], None, f"{type(exc).__name__}: {exc}"
+    Path(path).write_text(json.dumps(g))
+    return record["hand_id"], g, None
+
+
+def grade_all(
+    hands: list[dict[str, Any]],
+    cache_dir: str | Path,
+    *,
+    n_samples: int = 200,
+    workers: int = 1,
+    progress: Callable[[int, int], None] | None = None,
+) -> dict[str, dict[str, Any]]:
+    """Grade hands, reusing graded hands in ``cache_dir``; return them by ``hand_id``.
+
+    Parameters
+    ----------
+    hands : list of dict
+        Hand records (:func:`~cardsim.analysis.hand_logs.load_hands`).
+    cache_dir : str or Path
+        One JSON file per graded hand, keyed by hand id, ``seq``, worlds and
+        :data:`GRADE_VERSION`.
+    n_samples : int, default 200
+        Worlds per decision.
+    workers : int, default 1
+        Processes grading at once.
+    progress : callable, optional
+        Called as ``progress(done, total)`` after each newly graded hand.
+
+    Returns
+    -------
+    dict
+        ``hand_id`` -> :func:`grade_hand` output. Hands that fail to grade are logged
+        and left out.
+    """
+    cache = Path(cache_dir)
+    cache.mkdir(parents=True, exist_ok=True)
+    out: dict[str, dict[str, Any]] = {}
+    todo = []
+    for r in hands:
+        path = _cache_path(cache, r, n_samples)
+        if path.exists():
+            try:
+                out[r["hand_id"]] = json.loads(path.read_text())
+                continue
+            except ValueError:
+                pass
+        todo.append((r, n_samples, str(path)))
+    results: Iterable[tuple[str, dict[str, Any] | None, str | None]]
+    if workers > 1 and len(todo) > 1:
+        pool = ProcessPoolExecutor(max_workers=workers)
+        results = pool.map(_grade_to_cache, todo)
+    else:
+        pool = None
+        results = map(_grade_to_cache, todo)
+    try:
+        for i, (hand_id, g, err) in enumerate(results, 1):
+            if g is None:
+                log.warning("hand %s not graded: %s", hand_id, err)
+            else:
+                out[hand_id] = g
+            if progress is not None:
+                progress(i, len(todo))
+    finally:
+        if pool is not None:
+            pool.shutdown()
+    return out
+
+
+# ------------------------------------------------------------------ stats
+def _mean(values: list[float], min_n: int = MIN_DECISIONS) -> dict[str, Any]:
+    n = len(values)
+    if n == 0:
+        return {"value": None, "se": None, "n": 0, "few": True}
+    m = sum(values) / n
+    se = math.sqrt(sum((v - m) ** 2 for v in values) / (n - 1) / n) if n > 1 else None
+    return {"value": round(m, 4), "se": None if se is None else round(se, 4), "n": n,
+            "few": n < min_n}  # fmt: skip
+
+
+def _rate(flags: list[bool], min_n: int = MIN_DECISIONS) -> dict[str, Any]:
+    n = len(flags)
+    if n == 0:
+        return {"value": None, "se": None, "n": 0, "few": True}
+    p = sum(flags) / n
+    return {"value": round(p, 4), "se": round(math.sqrt(p * (1 - p) / n), 4), "n": n,
+            "few": n < min_n}  # fmt: skip
+
+
+def _month(record: dict[str, Any]) -> str:
+    return str(record.get("started", ""))[:7] or "unknown"
+
+
+def _decision_stats(rows: list[dict[str, Any]], which: str) -> dict[str, Any]:
+    """Per-kind figures over unforced decisions (``which``: ``first`` or ``final``)."""
+    out: dict[str, Any] = {}
+    for kind in ("all", "bid", "discard", "play"):
+        sel = [r[which] for r in rows if r[which] is not None and not r[which]["forced"]
+               and (kind == "all" or r["kind"] == kind)]  # fmt: skip
+        if kind == "discard" and not sel:
+            continue
+        out[kind] = {
+            "ev_lost": _mean([g["ev_lost"] for g in sel]),
+            "agree": _rate([g["move"] == g["best"] for g in sel]),
+            "grades": {k: sum(g["grade"] == k for g in sel) for k in GRADES},
+        }
+    return out
+
+
+def _leaks(rows: list[dict[str, Any]], top: int = 12) -> list[dict[str, Any]]:
+    by: dict[str, list[float]] = defaultdict(list)
+    for r in rows:
+        if not r["first"]["forced"]:
+            by[r["category"]].append(r["first"]["ev_lost"])
+    leaks = [
+        {"category": c, "total": round(sum(v), 3), **_mean(v, min_n=10)} for c, v in by.items()
+    ]
+    leaks.sort(key=lambda x: -x["total"])
+    return leaks[:top]
+
+
+def _call_table(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    by: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for r in rows:
+        if r["kind"] == "bid" and not r["first"]["forced"]:
+            by[_bin(r["count"]) or "?"].append(r)
+    table = []
+    for lo, hi in COUNT_BINS:
+        label = _bin(lo if lo is not None else hi)
+        sel = by.get(label or "", [])
+        if not sel:
+            continue
+        cfr = [r["first"]["cfr_call_p"] for r in sel if "cfr_call_p" in r["first"]]
+        table.append({
+            "count": label,
+            "n": len(sel),
+            "you_call": _rate([r["first"]["move"] != "pass" for r in sel], min_n=10),
+            "best_calls": _rate([r["first"]["best"] != "pass" for r in sel], min_n=10),
+            "cfr_call_p": _mean(cfr, min_n=10) if cfr else None,
+            "ev_lost": _mean([r["first"]["ev_lost"] for r in sel], min_n=10),
+        })  # fmt: skip
+    return table
+
+
+def player_stats(
+    hands: list[dict[str, Any]], graded: dict[str, dict[str, Any]] | None = None
+) -> dict[str, Any]:
+    """Combine hand records (and their grades) into stats per player and variant.
+
+    Parameters
+    ----------
+    hands : list of dict
+        Hand records (finished and abandoned).
+    graded : dict, optional
+        :func:`grade_all` output; without it only the base stats are filled.
+
+    Returns
+    -------
+    dict
+        ``generated``, ``min_decisions``, ``min_hands`` and ``players``: one entry per
+        (player, variant) with ``hands``, ``abandoned``, ``base`` and, with grades,
+        ``graded_hands``, ``n_samples``, ``first`` and ``final`` (per decision kind:
+        ``ev_lost``, ``agree``, ``grades``), ``lost_per_hand``, ``leaks``, ``calls``,
+        ``undo`` (positions changed by an undo and the points it saved), ``luck`` and
+        ``trend``. Means and rates are ``{"value", "se", "n", "few"}``.
+    """
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+    for r in hands:
+        groups[(str(r.get("player", "?")), r["variant"])].append(r)
+    players = []
+    for (player, variant), recs in sorted(groups.items()):
+        facts = [(r, f) for r in recs if (f := hand_facts(r)) is not None]
+        fs = [f for _, f in facts]
+        n = len(fs)
+        matches_done = [f for f in fs if f["match_over"]]
+        makers = [f for f in fs if f["maker"] == "me"]
+        side_made = [f for f in fs if f["maker"] in ("me", "partner")]
+        theirs = [f for f in fs if f["maker"] == "them"]
+        base = {
+            "matches": len({r.get("match_id") for r, _ in facts}),
+            "matches_finished": len(matches_done),
+            "match_wins": sum(f["match_won"] for f in matches_done),
+            "match_win_rate": _rate([f["match_won"] for f in matches_done], min_n=10),
+            "points_for": _mean([f["for"] for f in fs], MIN_HANDS),
+            "points_against": _mean([f["against"] for f in fs], MIN_HANDS),
+            "net": _mean([f["net"] for f in fs], MIN_HANDS),
+            "maker_rate": _rate([f["maker"] == "me" for f in fs], MIN_HANDS),
+            "made_as_maker": _rate([f["made"] for f in makers], min_n=10),
+            "euchred_rate": _rate([not f["made"] for f in side_made], min_n=10),
+            "euchres_suffered": sum(not f["made"] for f in side_made),
+            "euchres_inflicted": sum(not f["made"] for f in theirs),
+            "marches": sum(f["march"] for f in side_made),
+        }
+        if variant == "four_handed":
+            base.update(
+                order_up_rate=_rate([f["i_ordered"] for f in fs], MIN_HANDS),
+                call_r2_rate=_rate([f["i_called"] for f in fs], MIN_HANDS),
+                alone_rate=_rate([f["i_alone"] for f in fs], MIN_HANDS),
+                passed_out=sum(f["maker"] is None for f in fs),
+            )
+        else:
+            base["call_rate"] = _rate([f["i_called"] for f in fs], MIN_HANDS)
+        entry: dict[str, Any] = {"player": player, "variant": variant, "hands": n,
+                                 "abandoned": len(recs) - n, "base": base}  # fmt: skip
+        if graded:
+            g_recs = [(r, graded[r["hand_id"]]) for r in recs if r["hand_id"] in graded]
+            rows = [{**p, "month": _month(r)} for r, g in g_recs for p in g["positions"]]
+            entry.update(_graded_stats(g_recs, rows, {r["hand_id"]: f for r, f in facts}))
+        players.append(entry)
+    return {"generated": datetime.now(UTC).isoformat(timespec="seconds"),
+            "min_decisions": MIN_DECISIONS, "min_hands": MIN_HANDS,
+            "players": players}  # fmt: skip
+
+
+def _graded_stats(
+    g_recs: list[tuple[dict[str, Any], dict[str, Any]]],
+    rows: list[dict[str, Any]],
+    facts: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    lost_first, luck, deal, after = [], [], [], []
+    for r, g in g_recs:
+        pos = g["positions"]
+        if not pos:
+            continue
+        lost_first.append(sum(p["first"]["ev_lost"] for p in pos))
+        f = facts.get(r["hand_id"])
+        if f is None:
+            continue
+        value = pos[0]["first"]["ev_best"]
+        lost_final = sum(p["final"]["ev_lost"] for p in pos if p["final"] is not None)
+        deal.append(value)
+        luck.append(f["net"] - (value - lost_final))
+        after.append(lost_final)
+    changed = [
+        p for p in rows if p["final"] is not None and p["final"]["move"] != p["first"]["move"]
+    ]
+    trend = []
+    for month in sorted({p["month"] for p in rows}):
+        sel = [
+            p["first"]["ev_lost"] for p in rows if p["month"] == month and not p["first"]["forced"]
+        ]
+        trend.append({"month": month, **_mean(sel)})
+    return {
+        "graded_hands": len(g_recs),
+        "n_samples": g_recs[0][1]["n_samples"] if g_recs else None,
+        "first": _decision_stats(rows, "first"),
+        "final": _decision_stats(rows, "final"),
+        "lost_per_hand": _mean(lost_first, MIN_HANDS),
+        "leaks": _leaks(rows),
+        "calls": _call_table(rows),
+        "undo": {
+            "changed": len(changed),
+            "saved": round(sum(p["first"]["ev_lost"] - p["final"]["ev_lost"] for p in changed), 3),
+        },
+        "luck": {
+            "deal_value": _mean(deal, MIN_HANDS),
+            "lost_final": _mean(after, MIN_HANDS),
+            "luck_after_deal": _mean(luck, MIN_HANDS),
+        },
+        "trend": trend,
+    }
+
+
+# ------------------------------------------------------------------ build + page
+def build_players(
+    logs: str | Path | Iterable[str | Path],
+    out_dir: str | Path,
+    *,
+    n_samples: int = 200,
+    workers: int = 1,
+    grade: bool = True,
+    progress: Callable[[int, int], None] | None = None,
+) -> dict[str, Any]:
+    """Load hand logs, grade them (cached) and write ``players.json`` and ``players.html``.
+
+    Parameters
+    ----------
+    logs : str, Path or iterable of them
+        Hand-log files or folders (a copy of the hosted ``/data/hand_logs``).
+    out_dir : str or Path
+        Output folder; graded hands are cached in its ``graded/`` folder.
+    n_samples : int, default 200
+        Worlds per decision.
+    workers : int, default 1
+        Processes grading at once.
+    grade : bool, default True
+        Grade decisions; off, only the base stats (seconds, not minutes).
+    progress : callable, optional
+        ``progress(done, total)`` while grading.
+
+    Returns
+    -------
+    dict
+        :func:`player_stats` output (also in ``players.json``).
+    """
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    hands = load_hands(logs)
+    graded = (grade_all(hands, out / "graded", n_samples=n_samples, workers=workers,
+                        progress=progress) if grade else None)  # fmt: skip
+    data = player_stats(hands, graded)
+    data["n_samples"] = n_samples if grade else None
+    (out / "players.json").write_text(json.dumps(data, indent=1))
+    from cardsim.analysis.players_page import render_players_html
+
+    (out / "players.html").write_text(render_players_html(data))
+    return data

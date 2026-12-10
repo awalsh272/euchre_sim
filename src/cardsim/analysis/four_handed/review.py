@@ -143,6 +143,7 @@ def review_hand(
     bidder: str = "cfr",
     pass_mode: str | None = None,
     on_decision: Callable[[dict[str, Any], FourHandedTracker, dict[str, Any]], None] | None = None,
+    timeline: bool = True,
 ) -> dict[str, Any]:
     """Review every decision the player made this hand, and their side's win chance.
 
@@ -163,6 +164,9 @@ def review_hand(
         Called as ``on_decision(decision, before, analysis)`` for each decision, with
         the tracker just before it and its :func:`advise` output (the coach adds
         reasons to the worst and best moves from these, without analyzing again).
+    timeline : bool, default True
+        Estimate the win chance after every move (the chart); off, ``timeline`` is
+        empty and the review is much faster (batch grading).
 
     Returns
     -------
@@ -221,13 +225,13 @@ def review_hand(
     if not decisions:
         raise ValueError("you have not made a decision yet this hand")
 
-    timeline: list[dict[str, Any]] = []
-    first = by_event.get(0)
+    points: list[dict[str, Any]] = []
+    first = by_event.get(0) if timeline else None
     if first is not None:
-        timeline.append({"step": 0, "who": "deal", "move": "", "label": "The deal",
+        points.append({"step": 0, "who": "deal", "move": "", "label": "The deal",
                          "trick": None, "win": decisions[first]["win_if_best"],
                          "decision": None})  # fmt: skip
-    for k, e in enumerate(events):
+    for k, e in enumerate(events if timeline else []):
         before = snaps[k]
         who = before.rel(before.state.to_act)
         win = win_chance(snaps[k + 1], n_samples=win_samples)
@@ -239,7 +243,7 @@ def review_hand(
         if win is None:
             continue
         trick = sum(before.state.tricks_won) + 1 if e["type"] == "play" else None
-        timeline.append({"step": k + 1, "who": who, "move": _move(e),
+        points.append({"step": k + 1, "who": who, "move": _move(e),
                          "label": _move_text(WHO[who], e), "trick": trick,
                          "win": round(win, 3), "decision": by_event.get(k)})  # fmt: skip
 
@@ -273,7 +277,7 @@ def review_hand(
         "hand_over": s.phase == Phase.DONE,
         "result": result,
         "decisions": decisions,
-        "timeline": timeline,
+        "timeline": points,
         "summary": summary,
         "notes": [
             "each decision is judged only on what was visible when it was made",
