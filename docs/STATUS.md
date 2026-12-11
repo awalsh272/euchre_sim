@@ -541,6 +541,9 @@ In order of expected payoff. Details are in the sections below.
    (configs, scorers, cases, runner, baseline) and PR 2 (tracing, Langfuse registry,
    eval upload) done; PR 3 left. Not
    ranked against the others by the owner yet.
+8. **ML/AI portfolio** (see "ML/AI portfolio"): data storage, then a neural network
+   distilled from PIMC, then a LoRA coach. Agreed 2026-12-10; not ranked against the
+   others yet.
 
 ### Card play
 
@@ -907,6 +910,29 @@ config, deploy guide, study data on the volume. Left:
   `github-actions`, expiring after one year: recreate it then, see
   [docs/deploy.md](deploy.md), "Automatic deploys"). Optional: required reviewers on
   `production`.
+
+### ML/AI portfolio (agreed 2026-12-10)
+
+The owner's portfolio aims at ML/AI engineering roles. The plan is in the "Hand log data
+strategy: handoff" doc (https://claude.ai/artifact/76EWS241CPSUBZZWwjYcGQ), under
+"Storage for human and solver data" and "Learning and portfolio path". None of it may
+change how the game plays or logs. To do, in order:
+
+1. **Data storage.** Upload each day's hand-log JSONL from the server to object storage
+   (Tigris on Fly), append-only and backed up, and test a restore. In the same bucket,
+   keep versioned solver datasets (`generated/<dataset>/`, Parquet, keyed by git sha,
+   solver config and seed range, with a dataset card) and rebuildable derived tables
+   (`derived/`). Build one decision table (information set, legal moves, solver value per
+   move, action taken, source: human, bot or solver) that both `cardsim players` and
+   model training read. This closes the one-copy gap.
+2. **Neural network.** Generate a few million PIMC-labelled decisions, then train a PyTorch
+   policy and value network on the information set only, with runs in MLflow. Score it
+   on points given up per decision against PIMC, the heuristic bot and the rules, plus
+   duplicate-deal matches with confidence intervals. Add a CI gate so a worse model
+   cannot ship. Serve it through ONNX as a web-app bot and report p50/p95 latency against
+   PIMC. Then let the coach take move values from it.
+3. **LoRA coach.** Fine-tune a small open model on the Haiku coach's outputs with LoRA,
+   gate it on the existing coach evals, and report quality against cost and latency.
 
 ### Later phases
 
