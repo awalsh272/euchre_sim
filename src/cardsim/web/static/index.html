@@ -867,12 +867,12 @@ async function chat(ev) {
   await sendChat(text);
 }
 
-async function sendChat(text) {
+async function sendChat(text, kind = "question") {
   addMsg("you", text);
   const wait = addMsg("sys", "thinking…");
   busy = true; render();
   try {
-    const r = await api("/api/chat", {message: text, effort: $("effort").value, samples: +$("samples").value});
+    const r = await api("/api/chat", {message: text, kind, effort: $("effort").value, samples: +$("samples").value});
     wait.remove();
     if (r.tools.length) addMsg("sys", "used: " + r.tools.map(t => t.name).join(", "));
     addMsg("coach", r.reply);
@@ -886,6 +886,7 @@ async function sendChat(text) {
 }
 
 // ---- hand review: every decision graded, a win-chance chart, and the coach's assessment
+// The server asks its own copy of this text (coach.REVIEW_PROMPT) for kind "review".
 const REVIEW_PROMPT = "Review the hand I just played: my best and worst moves, an overall assessment and advice.";
 const GRADES = {  // label, colour, one line for the tooltip
   best: ["Best", "#2f855a"], good: ["Close to best", "#68a37c"],
@@ -926,7 +927,7 @@ async function reviewHand() {
     $("revsum").replaceChildren(el("span", e.message, "err"));
   }
   busy = false; render();
-  if (ok && S.coach) await sendChat(REVIEW_PROMPT);
+  if (ok && S.coach) await sendChat(REVIEW_PROMPT, "review");  // logged apart from typed questions
 }
 
 function signed(x) { return (x > 0 ? "−" : "") + Math.abs(x).toFixed(2); }

@@ -34,16 +34,30 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-11)
 
-On `develop`, not released (since 0.9.0):
+On `develop`, not released yet (for the next release after 0.9.0):
 
+- `feature/review-coach-events`: the coach's write-up that Review game asks for
+  automatically is its own kind of event, apart from typed questions. The page sends
+  `kind: "review"` on `/api/chat`; the server asks its own `REVIEW_PROMPT` (the message
+  is ignored) and allows one write-up per Review game click. Hand log `SCHEMA` 2:
+  write-ups go in `coach_reviews`, `coach` holds only typed questions, `reviews` (the
+  click) is unchanged; `analysis.hand_logs.help_events` reads both schemas (schema 1
+  write-ups told apart by timing: same event index as a review, within 120 s), and
+  `player_stats` gains `help` counts. Coach traces carry `kind` (`question` or
+  `review`): JSONL field, Langfuse trace name `coach review` and tag `kind:review`.
+  **Decision (2026-12-10):** a write-up does not count against the friend's daily or
+  per-minute question limits (the page sends it, not the player, and it needs a Review
+  game click), but it still needs the coach on and the day's budget open, and its cost
+  counts towards the dollar budget.
 - `feature/faq-four-handed`: the FAQ serves both games. One page with a **Two-handed /
   Four-handed / Both** switch: answers that differ sit in `data-v="two"` / `data-v="four"`
   blocks and only the chosen game's show; shared answers (trump ranking, Hint, coach,
   Review game, Undo, ±, method steps) appear once. The game shown is `?variant=`, else the
   game of the question a `#anchor` names (`/faq#four-cfr` opens four-handed), else the
   session's current variant (set by the server as `data-variant`, as `/dashboard` does).
-  The Hint panel's links carry the variant; the four-handed dashboard's nav links to the
-  four-handed FAQ. New four-handed answers: the deal, bidding rounds, going alone (dealer
+  The Hint panel's and the review panel's links carry the variant (the review links to
+  its grades answer); the four-handed dashboard's nav links to the four-handed FAQ. A
+  click on the switch keeps the reader's place. New four-handed answers: the deal, bidding rounds, going alone (dealer
   sits out when partner goes alone), the board, the Bots menu, the Hint table (the Pass
   row's P(make) is whichever side names trump later), recommended bid vs top EV, mixed
   bids, ordering up your partner, when to go alone, setup, the 4h dashboard, worlds and

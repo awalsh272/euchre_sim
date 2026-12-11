@@ -216,7 +216,10 @@ Dashboard page says there are no runs.
   bundled in the deployed release can run; anything else falls back to the default,
   and `fly logs` says why ("coach: using the bundled ...").
 - **Coach traces:** on. The `CMD` runs `--trace both`: one record per question in
-  `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and a trace in Langfuse. The owner
+  `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and a trace in Langfuse (typed
+  questions are `coach question` traces tagged `kind:question`; the write-up after
+  Review game is a `coach review` trace tagged `kind:review`, `kind` in the JSONL;
+  0.9.0's traces have no kind and are all `coach question`). The owner
   turned this on before the coach panel's logging notice (coach eval plan, PR 3) because
   the invites are family; add the notice before inviting anyone else. `fly.toml` sets
   `CARDSIM_TRACE_NAMES=1`, so traces and the Langfuse Users page show the invite name
@@ -227,11 +230,14 @@ Dashboard page says there are no runs.
 - **Test player:** `overlord_claudius` is Claude's own invite, for smoke tests after a
   release (owner's decision, 2026-12-11). Its hands are real `production` records under
   that name; leave them out of family stats. Review game also asks the coach for a
-  write-up automatically, so a coach event right after a review is not a typed question.
+  write-up automatically: from schema 2 on it is logged in `coach_reviews`, apart from
+  typed questions in `coach` (in 0.9.0's schema 1 records a coach event right after a
+  review is that write-up; `help_events` splits them).
 - **Hand log:** on. The `CMD` runs `--hand-log`: one JSON line per match hand played
   (practice deals are not logged), in `/data/hand_logs/YYYY-MM-DD.jsonl` beside the
   coach traces, kept indefinitely (a few kB a hand). It holds the deal, every move
-  (including ones undone), hints, reviews and coach questions, and the player's invite
+  (including ones undone), hints, reviews, typed coach questions, the coach's review
+  write-ups, and the player's invite
   name (`CARDSIM_TRACE_NAMES=1`, as for the traces). Records carry
   `environment: production` (`LANGFUSE_TRACING_ENVIRONMENT` in `fly.toml`); local play
   logs too, as `development`, under `.cardsim-state/hand_logs/`. Nothing is graded on
