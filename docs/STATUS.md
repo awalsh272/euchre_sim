@@ -32,9 +32,16 @@ that changes it. For commands, the architecture map and conventions see
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-08)
+## Current state (2026-12-11)
 
-Released and deployed **0.8.1** (tag `v0.8.1`): FAQ wording for the bid-weighted play worlds
+Released and deployed **0.9.0** (tag `v0.9.0`, deployed 2026-12-11; the live log shows `hand log: /data/hand_logs (player ids: invite names)`; the folder appears with the first finished hand): four-handed euchre in the web app (variant menu,
+four-seat board, CFR bidding by default for bots, hints, reviews and the 4h coach line),
+the four-handed studies and methods tournament, the **hand log** (every match hand logged,
+locally too, tagged `environment`), and `cardsim players` with the local Players page
+(PRs #67 to #78, listed under `feature/...` below). The Players page stays local-only on
+the hosted site. The `coach-4h` line is not pushed to Langfuse yet, so the hosted 4h coach
+uses its bundled default (`4h-1.1.0`). On top of
+**0.8.1** (tag `v0.8.1`): FAQ wording for the bid-weighted play worlds
 and the Dealing… wait (under "In 0.8.1" below), on top of **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
 card-play worlds by the opponent's bid, `PIMCAgent(worlds="bid")`, the Dealing… spinner
 and Fly suspend-when-idle (under "In 0.8.0" below), on top of **0.7.0** (tag `v0.7.0`):
