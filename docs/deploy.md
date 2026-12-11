@@ -224,6 +224,10 @@ Dashboard page says there are no runs.
   hosted traces sit apart from local ones (`development`) and eval uploads
   (`sdk-experiment`) in Langfuse's environment filter. Copy the files with
   `fly ssh sftp get` (read-only); `--trace off` in the `CMD` turns it off.
+- **Test player:** `overlord_claudius` is Claude's own invite, for smoke tests after a
+  release (owner's decision, 2026-12-11). Its hands are real `production` records under
+  that name; leave them out of family stats. Review game also asks the coach for a
+  write-up automatically, so a coach event right after a review is not a typed question.
 - **Hand log:** on. The `CMD` runs `--hand-log`: one JSON line per match hand played
   (practice deals are not logged), in `/data/hand_logs/YYYY-MM-DD.jsonl` beside the
   coach traces, kept indefinitely (a few kB a hand). It holds the deal, every move
