@@ -370,7 +370,7 @@ On `develop`, not released (since 0.8.1):
   bots, bidder, `pass_mode`, samples, scores before and after, match and hand ids,
   version and git sha, player. `web/hand_log.py` (`HandLog`, `HandRecorder` mixin),
   `analysis/hand_logs.py` (`load_hands`, `rebuild`, `review_record`, `lines`),
-  `play-web --hand-log [--hand-log-dir]` (off locally; on in the `Dockerfile` `CMD`),
+  `play-web --hand-log [--hand-log-dir]` (now on by default everywhere, see below),
   `/data/hand_logs/YYYY-MM-DD.jsonl` on the volume, kept indefinitely, not sent to
   Langfuse; player id as for coach traces (`CARDSIM_TRACE_NAMES=1`: invite names).
   Practice deals are not logged; unfinished hands are logged `abandoned` (new hand dealt
@@ -379,8 +379,18 @@ On `develop`, not released (since 0.8.1):
   passes `--build-arg GIT_SHA`. Fetching: [docs/deploy.md](deploy.md), "Hand log".
   Tests round-trip a scripted hand of each variant (with a hint and an undo) and match
   the live review's grades. Takes effect at the next release deploy (owner's call).
-  **The logging notice** (needed before inviting anyone beyond family) must now cover
-  the hand log as well as coach traces.
+  The owner does not want a logging notice (2026-12-10).
+- `feature/hand-log-dev`: **local play is logged too** (owner: "not just prod should be
+  tracked"). `play-web` logs by default (`--no-hand-log` turns it off) to
+  `.cardsim-state/hand_logs/`, and every record carries `environment`:
+  `$LANGFUSE_TRACING_ENVIRONMENT` (`production` from `fly.toml`), else `development`.
+  `play-web` now treats SIGTERM like Ctrl-C (`_stop_on_sigterm`), so `docker stop` and
+  process managers still log hands in progress as `abandoned` (Fly's default stop signal
+  is SIGINT, which already did). Checked with dev games of both variants played in the
+  local browser (hint, undo, review, a partner alone, a euchre): every finished hand
+  logged with `environment: development`, a SIGTERM stop logged the open hand, and
+  `cardsim players` (PR #77) graded them. There is no staging app: only
+  `cardsim-euchre` (production) exists.
 
 In 0.8.1 (since 0.8.0):
 
@@ -614,11 +624,10 @@ bundled config only, logged fallback to the default), and `scripts/coach_eval.py
 from the saved run, no new model calls). The `langfuse` package is the `trace` extra,
 installed in the Docker image. Details in the plan's "PR 2 as built".
 
-Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
+Left: PR 3 (online scores, feedback buttons, weekly judge review with
 its calibration, trace-to-case). Hosted tracing is already on (`--trace both` in the
 `Dockerfile` `CMD`, turned on by the owner before the notice since the invites are
-family); the notice is needed before inviting anyone else, and must also cover the
-hand log (every match hand played, `--hand-log`, on in the hosted image). For the hosted app
+family); the owner does not want a logging notice (2026-12-10). For the hosted app
 the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
 `LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
 `LANGFUSE_HOST` for the URL. Grow the cases toward 25.

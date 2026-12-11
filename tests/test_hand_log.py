@@ -156,6 +156,32 @@ def test_no_log_by_default(tmp_path: Path) -> None:
 
 
 def test_cli_flag() -> None:
-    args = build_parser().parse_args(["play-web", "--hand-log", "--hand-log-dir", "x"])
-    assert args.hand_log and args.hand_log_dir == "x"
-    assert not build_parser().parse_args(["play-web"]).hand_log
+    args = build_parser().parse_args(["play-web", "--hand-log-dir", "x"])
+    assert args.hand_log and args.hand_log_dir == "x"  # on by default, locally too
+    assert not build_parser().parse_args(["play-web", "--no-hand-log"]).hand_log
+
+
+def test_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("LANGFUSE_TRACING_ENVIRONMENT", raising=False)
+    g = _game("two_handed", HandLog(tmp_path / "dev"))
+    _finish(g)
+    assert _records(tmp_path / "dev")[0]["environment"] == "development"
+    monkeypatch.setenv("LANGFUSE_TRACING_ENVIRONMENT", "production")  # as fly.toml sets
+    g = _game("four_handed", HandLog(tmp_path / "prod"))
+    _finish(g)
+    assert _records(tmp_path / "prod")[0]["environment"] == "production"
+
+
+def test_sigterm_stops_like_ctrl_c() -> None:
+    import os
+    import signal
+
+    from cardsim.cli import _stop_on_sigterm
+
+    old = signal.getsignal(signal.SIGTERM)
+    try:
+        _stop_on_sigterm()
+        with pytest.raises(KeyboardInterrupt):  # serve() stops; play-web logs open hands
+            os.kill(os.getpid(), signal.SIGTERM)
+    finally:
+        signal.signal(signal.SIGTERM, old)

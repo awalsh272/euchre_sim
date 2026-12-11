@@ -21,7 +21,8 @@ A record holds everything needed to rebuild and re-grade the hand offline (see
   ``coach`` (the event index and time each was asked for): first choices before an undo
   are where the mistakes are, and help asked for changes what a decision says.
 * ``player`` (the invite name, or its salted hash, as for the coach traces), the match
-  and hand ids, scores before and after, ``cardsim`` version and git sha, timestamps.
+  and hand ids, scores before and after, ``cardsim`` version and git sha, the
+  ``environment`` (``production`` hosted, ``development`` locally), timestamps.
 
 Writing must never break the game: errors are logged and the record dropped. Undoing a
 finished hand and finishing it again writes the hand again with a higher ``seq``;
@@ -41,7 +42,7 @@ from pathlib import Path
 from typing import Any
 
 import cardsim
-from cardsim.assistant.tracing import hash_player
+from cardsim.assistant.tracing import hash_player, langfuse_environment
 
 __all__ = ["SCHEMA", "HandLog", "HandRecorder", "git_sha"]
 
@@ -97,11 +98,17 @@ class HandLog:
     retention_days : int, optional
         Delete files older than this (checked once a day). Default: keep them all (a
         hand is a few kB, and the player stats want the whole history).
+    environment : str, optional
+        Written on every record: ``production`` for the hosted app, ``development``
+        for local play. Default: :func:`~cardsim.assistant.tracing.langfuse_environment`
+        (``$LANGFUSE_TRACING_ENVIRONMENT``, else ``development``), as for coach traces.
     """
 
     def __init__(self, folder: str | Path, *, salt: str | None = None, names: bool = False,
-                 retention_days: int | None = None) -> None:  # fmt: skip
+                 retention_days: int | None = None,
+                 environment: str | None = None) -> None:  # fmt: skip
         self.folder = Path(folder)
+        self.environment = environment or langfuse_environment()
         self.salt = salt or secrets.token_hex(16)
         self.names = names
         self.retention_days = retention_days
@@ -267,6 +274,7 @@ class HandRecorder:
             "player": self.hand_log.player_id(self.player),
             "cardsim": cardsim.__version__,
             "git_sha": git_sha(),
+            "environment": self.hand_log.environment,
             **{k: v for k, v in rec.items() if k not in _LISTS and k != "dirty"},
             "ended": _now(),
             "seat": self.human,  # type: ignore[attr-defined]
