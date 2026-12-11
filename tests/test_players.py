@@ -1,0 +1,154 @@
+"""Player stats from hand logs: base stats, graded decisions, the cache, the page."""
+
+from __future__ import annotations
+
+import json
+import threading
+from pathlib import Path
+from urllib.request import urlopen
+
+import pytest
+
+from cardsim.analysis.hand_logs import load_hands
+from cardsim.analysis.players import (
+    _mean,
+    _rate,
+    build_players,
+    grade_all,
+    grade_hand,
+    hand_facts,
+    player_stats,
+)
+from cardsim.analysis.players_page import render_players_html
+from cardsim.cli import main
+from cardsim.web.four_handed import FourHandedWebGame
+from cardsim.web.hand_log import HandLog
+from cardsim.web.server import make_server
+from cardsim.web.two_handed import WebGame
+
+GAMES = {"two_handed": WebGame, "four_handed": FourHandedWebGame}
+
+
+def _play(folder: Path, variant: str, player: str, hands: int, seed: int, undo: bool = False):
+    g = GAMES[variant](seed=seed, samples=10, bot="heuristic", hand_log=HandLog(folder, names=True))
+    g.set_player(player)
+    for i in range(hands):
+        if i:
+            g.new_hand()
+        first = True
+        while not g._is_done(g.state):
+            moves = g.tracker.legal_moves()
+            if undo and first and len(moves) > 1:
+                g.act(moves[-1])  # first choice, taken back
+                g.undo()
+            first = False
+            g.act(moves[0])
+    g.close_hand_log()
+
+
+@pytest.fixture(scope="module")
+def logs(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    d = tmp_path_factory.mktemp("logs")
+    _play(d, "two_handed", "Dad", 3, seed=1, undo=True)
+    _play(d, "four_handed", "Dad", 2, seed=2)
+    _play(d, "two_handed", "Kid", 2, seed=3)
+    return d
+
+
+def test_mean_and_rate() -> None:
+    m = _mean([1.0, 2.0, 3.0], min_n=2)
+    assert (
+        m["value"] == 2.0
+        and m["n"] == 3
+        and not m["few"]
+        and m["se"] == pytest.approx(0.5774, 1e-3)
+    )
+    assert _mean([])["value"] is None and _mean([1.0])["few"]
+    r = _rate([True, False, False, True], min_n=10)
+    assert r["value"] == 0.5 and r["se"] == 0.25 and r["few"]
+
+
+def test_hand_facts_match_the_game(logs: Path) -> None:
+    hands = load_hands(logs)
+    for rec in hands:
+        f = hand_facts(rec)
+        assert f is not None  # every hand here was finished
+        theirs = "bot" if rec["variant"] == "two_handed" else "them"
+        mine = "you" if rec["variant"] == "two_handed" else "us"
+        gained = rec["scores_after"][mine] - rec["scores_before"][mine]
+        lost = rec["scores_after"][theirs] - rec["scores_before"][theirs]
+        assert (f["for"], f["against"]) == (gained, lost)
+        assert f["made"] or f["maker"] is None or f["for"] + f["against"] > 0
+
+
+def test_grade_hand_first_and_final(logs: Path) -> None:
+    rec = next(h for h in load_hands(logs) if h["undos"])
+    g = grade_hand(rec, n_samples=10)
+    pos = g["positions"]
+    assert pos and all(p["final"] is not None for p in pos)  # undo went back one move
+    undone = next(p for p in pos if p["at"] == rec["undos"][0]["at"])
+    assert undone["first"]["move"] != undone["final"]["move"]  # the first choice is kept
+    assert all(p["category"] for p in pos)
+    kinds = {p["kind"] for p in pos}
+    assert "bid" in kinds and "play" in kinds
+    bid = next(p for p in pos if p["kind"] == "bid")
+    assert bid["seat_role"] in ("dealer", "non-dealer") and isinstance(bid["count"], int)
+
+
+def test_grade_all_caches(logs: Path, tmp_path: Path) -> None:
+    hands = load_hands(logs)[:2]
+    calls = []
+    g1 = grade_all(hands, tmp_path, n_samples=10, progress=lambda d, t: calls.append((d, t)))
+    assert len(g1) == 2 and calls[-1] == (2, 2) and len(list(tmp_path.glob("*.json"))) == 2
+    calls.clear()
+    g2 = grade_all(hands, tmp_path, n_samples=10, progress=lambda d, t: calls.append((d, t)))
+    assert g2 == g1 and calls == []  # nothing regraded
+
+
+def test_player_stats_and_page(logs: Path, tmp_path: Path) -> None:
+    data = build_players(logs, tmp_path, n_samples=10, workers=1)
+    by = {(p["player"], p["variant"]): p for p in data["players"]}
+    assert set(by) == {("Dad", "two_handed"), ("Dad", "four_handed"), ("Kid", "two_handed")}
+    dad = by[("Dad", "two_handed")]
+    assert dad["hands"] == 3 and dad["graded_hands"] == 3 and dad["base"]["matches"] == 1
+    assert dad["first"]["all"]["ev_lost"]["n"] > 0 and dad["first"]["all"]["ev_lost"]["few"]
+    assert sum(dad["first"]["all"]["grades"].values()) == dad["first"]["all"]["ev_lost"]["n"]
+    assert dad["undo"]["changed"] >= 1 and dad["trend"] and dad["leaks"] and dad["calls"]
+    four = by[("Dad", "four_handed")]
+    assert "order_up_rate" in four["base"] and any(c["cfr_call_p"] for c in four["calls"])
+    page = (tmp_path / "players.html").read_text()
+    assert "Player stats" in page and "Dad" in page and "Kid" in page and "few" in page
+    assert json.loads((tmp_path / "players.json").read_text())["players"]
+    base_only = player_stats(load_hands(logs))
+    assert "first" not in base_only["players"][0]
+    assert "not graded" in render_players_html(base_only)
+
+
+def test_cli(logs: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    main(["players", str(logs), "--out", str(tmp_path), "--no-grade"])
+    out = capsys.readouterr().out
+    assert "Dad" in out and "players.html" in out
+
+
+def test_web_page(logs: Path, tmp_path: Path) -> None:
+    build_players(logs, tmp_path, grade=False)
+    srv = make_server(WebGame(seed=1, samples=10), port=0, players_dir=str(tmp_path))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        page = urlopen(base + "/players").read().decode()
+        assert "Player stats" in page and "Dad" in page and 'href="/players" class="active"' in page
+        assert 'href="/players"' in urlopen(base + "/").read().decode()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    srv = make_server(WebGame(seed=1, samples=10), port=0)  # no players dir: no page, no link
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        base = f"http://127.0.0.1:{srv.server_address[1]}"
+        assert 'href="/players"' not in urlopen(base + "/").read().decode()
+        with pytest.raises(Exception, match="404"):
+            urlopen(base + "/players")
+    finally:
+        srv.shutdown()
+        srv.server_close()

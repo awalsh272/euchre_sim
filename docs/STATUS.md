@@ -391,6 +391,25 @@ On `develop`, not released (since 0.8.1):
   logged with `environment: development`, a SIGTERM stop logged the open hand, and
   `cardsim players` (PR #77) graded them. There is no staging app: only
   `cardsim-euchre` (production) exists.
+- `feature/player-stats`: **player stats from the hand logs** (`cardsim players LOGS
+  [--out results/players] [--samples 200] [--workers N] [--no-grade]`;
+  `analysis/players.py`, `analysis/players_page.py`). Base stats per player and variant
+  (hands, matches won, points for/against per hand, call / order-up / alone rates, made
+  as maker, euchres suffered and inflicted, marches) and every decision graded offline
+  with the Review game's review (`review_hand(timeline=False)`, new, skips the chart):
+  first choices before an undo and final moves, points given up per decision for bids,
+  discards and play apart, agreement with the best move, grade mix, leaks by decision
+  type (bid by round, seat and point count; lead / follow / trump in / throw off), calls
+  by point count against the analysis and CFR's call probability, luck after the deal
+  against points given up, trend by month; standard errors, n, and faded figures under
+  30 decisions or 20 hands. Graded hands are cached per hand, so reruns are incremental.
+  `play-web` shows it at **Players** (local by default; `--players-public` on a public
+  server, which the hosted `CMD` does not pass). `scripts/synthetic_hand_logs.py` writes
+  test logs with bots standing in for players through the web game code path. Checked on
+  240 synthetic hands (3 players × 2 variants × 40). **Open for the owner:** should the
+  Players page also be on the hosted site? It names family members; it is local only
+  until the owner says so (then add `--players-public` to the `CMD` and copy
+  `results/players` to `/data/results/players`).
 
 In 0.8.1 (since 0.8.0):
 

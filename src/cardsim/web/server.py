@@ -94,20 +94,54 @@ NAV = """<nav class="appnav">
 </nav>"""
 
 
-def _page() -> bytes:
+def nav_with_players(nav: str = NAV) -> str:
+    """Return the nav bar with a Players link (before FAQ), for servers that show it."""
+    return nav.replace('<a href="/faq">', '<a href="/players">Players</a>\n<a href="/faq">')
+
+
+def _page(nav: str = NAV) -> bytes:
     page = resources.files("cardsim.web").joinpath("static/index.html").read_text("utf-8")
-    return page.replace("<!--NAV-->", NAV).encode()
+    return page.replace("<!--NAV-->", nav).encode()
 
 
-def _plain_nav(active: str) -> str:
+def _plain_nav(active: str, nav: str = NAV) -> str:
     """Return the nav bar for a page outside the game's router, with ``active`` marked."""
-    nav = NAV.replace(f'href="{active}"', f'href="{active}" class="active"')
+    nav = nav.replace(f'href="{active}"', f'href="{active}" class="active"')
     return nav.replace(" data-spa", "")  # plain links: this page has no router
 
 
-def _faq_page() -> bytes:
+def _faq_page(nav: str = NAV) -> bytes:
     page = resources.files("cardsim.web").joinpath("static/faq.html").read_text("utf-8")
-    return page.replace("<!--NAV-->", _plain_nav("/faq")).encode()
+    return page.replace("<!--NAV-->", _plain_nav("/faq", nav)).encode()
+
+
+class _Players:
+    """The Player stats page from ``players.json`` (``cardsim players``), re-read on change."""
+
+    def __init__(self, folder: str, nav: str) -> None:
+        self.path = Path(folder) / "players.json"
+        self.nav = _plain_nav("/players", nav)
+        self.key: tuple[int, int] | None = None
+        self.html = b""
+        self.lock = threading.Lock()
+
+    def page(self) -> bytes:
+        from cardsim.analysis.players_page import render_players_html
+
+        with self.lock:
+            try:
+                st = self.path.stat()
+            except OSError:
+                msg = ("<main style='padding:16px;font-family:system-ui'><h1>Player stats</h1>"
+                       f"<p>No player stats yet. Build them from hand logs with "
+                       f"<code>cardsim players LOGS --out {html.escape(str(self.path.parent))}"
+                       "</code>.</p></main>")  # fmt: skip
+                return (self.nav + msg).encode()
+            key = (st.st_mtime_ns, st.st_size)
+            if key != self.key:
+                data = json.loads(self.path.read_text())
+                self.html, self.key = render_players_html(data, nav=self.nav).encode(), key
+            return self.html
 
 
 def dashboard_variants() -> list[str]:
@@ -122,14 +156,14 @@ def dashboard_variants() -> list[str]:
     return [n for n, v in VARIANTS.items() if n == DEFAULT_VARIANT or "dashboard_data" in v.parts]
 
 
-def _dashboard_nav(variant: str) -> str:
+def _dashboard_nav(variant: str, nav: str = NAV) -> str:
     """Return the nav bar for a dashboard page, with links to each variant's page."""
     links = "".join(
         f'<a href="/dashboard?variant={n}"{' class="active"' if n == variant else ""}>'
         f"{html.escape(VARIANTS[n].label)}</a>"
         for n in dashboard_variants()
     )
-    return _plain_nav("/dashboard").replace(
+    return _plain_nav("/dashboard", nav).replace(
         "</nav>", f'<span style="color:#718096;margin:0 4px">|</span>{links}</nav>'
     )
 
@@ -145,9 +179,10 @@ class _Dashboard:
 
     CACHE = ".dashboard-cache"
 
-    def __init__(self, results_dir: str, variant: str = DEFAULT_VARIANT) -> None:
+    def __init__(self, results_dir: str, variant: str = DEFAULT_VARIANT, nav: str = NAV) -> None:
         self.results_dir = Path(results_dir)
         self.variant = variant
+        self.nav = nav
         if variant != DEFAULT_VARIANT:
             self.CACHE = f"{_Dashboard.CACHE}-{variant}"
         self.key: list | None = None
@@ -185,7 +220,7 @@ class _Dashboard:
             if key != self.key:
                 html = self._load_cache(key)
                 if html is None:
-                    nav = _dashboard_nav(self.variant)
+                    nav = _dashboard_nav(self.variant, self.nav)
                     data = dashboard_data(self.results_dir, variant=self.variant)
                     html = render_html(data, nav=nav).encode()
                     if key[1]:  # no runs: nothing worth saving (the folder may not exist)
@@ -209,7 +244,7 @@ GATE_BAD_LINK = "That invite link is not valid any more. Ask whoever sent it for
 AUTH_COOKIE = "cardsim_auth"
 SESSION_COOKIE = "cardsim_sid"
 AUTH_DAYS = 90
-HTML_PATHS = ("/", "/index.html", "/setup", "/dashboard", "/faq")
+HTML_PATHS = ("/", "/index.html", "/setup", "/dashboard", "/faq", "/players")
 COMPUTE_PATHS = ("/api/new", "/api/act", "/api/undo", "/api/bot", "/api/variant", "/api/hint",
                  "/api/review")  # fmt: skip
 LOCAL_HOSTS = ("localhost", "127.0.0.1", "[::1]", "::1")
@@ -234,6 +269,7 @@ def make_server(
     *,
     hosting: HostConfig | None = None,
     results_dir: str | None = None,
+    players_dir: str | None = None,
 ) -> ThreadingHTTPServer:
     """Build (but do not start) the HTTP server.
 
@@ -251,6 +287,9 @@ def make_server(
         Default: open, with the generous limits of local use.
     results_dir : str, optional
         Study results for the dashboard (default: the game's, or ``"results"``).
+    players_dir : str, optional
+        Serve the Player stats page (``/players``, linked in the nav) from
+        ``players.json`` in this folder (``cardsim players --out``). Default: no page.
 
     Returns
     -------
@@ -269,7 +308,9 @@ def make_server(
             return sid, single
 
         results_dir = results_dir or game.results_dir
-    dashboards = {n: _Dashboard(results_dir, n) for n in dashboard_variants()}
+    nav = NAV if players_dir is None else nav_with_players()
+    dashboards = {n: _Dashboard(results_dir, n, nav) for n in dashboard_variants()}
+    players = _Players(players_dir, nav) if players_dir is not None else None
     invites = hosting.invites
     guard = hosting.coach
 
@@ -380,9 +421,18 @@ def make_server(
                     self._json({"error": "not signed in"}, HTTPStatus.UNAUTHORIZED)
                 return
             if path in ("/", "/index.html", "/setup"):
-                self._send(200, _page(), "text/html; charset=utf-8")
+                self._send(200, _page(nav), "text/html; charset=utf-8")
             elif path == "/faq":
-                self._send(200, _faq_page(), "text/html; charset=utf-8")
+                self._send(200, _faq_page(nav), "text/html; charset=utf-8")
+            elif path == "/players" and players is not None:
+                try:
+                    self._send(200, players.page(), "text/html; charset=utf-8")
+                except Exception as exc:  # a bad stats file must not take the game down
+                    log.exception("player stats page failed")
+                    why = html.escape(str(exc)) if hosting.detailed_errors else "see the log"
+                    self._send(500, (_plain_nav("/players", nav)
+                                     + f"<p>Could not show player stats: {why}</p>").encode(),
+                               "text/html; charset=utf-8")  # fmt: skip
             elif path == "/dashboard":
                 try:
                     self._send(200, dashboards[self._dashboard_variant()].page(),
@@ -391,7 +441,7 @@ def make_server(
                     log.exception("dashboard failed")
                     why = html.escape(str(exc)) if hosting.detailed_errors else "see the log"
                     msg = f"<p>Could not build the dashboard: {why}</p>"
-                    self._send(500, (NAV.replace(" data-spa", "") + msg).encode(),
+                    self._send(500, (nav.replace(" data-spa", "") + msg).encode(),
                                "text/html; charset=utf-8")  # fmt: skip
             elif path == "/api/state":
                 g = self._game()
@@ -536,6 +586,7 @@ def serve(
     *,
     hosting: HostConfig | None = None,
     results_dir: str | None = None,
+    players_dir: str | None = None,
 ) -> None:
     """Serve the app until interrupted.
 
@@ -553,8 +604,11 @@ def serve(
         See :func:`make_server`.
     results_dir : str, optional
         See :func:`make_server`.
+    players_dir : str, optional
+        See :func:`make_server`.
     """
-    server = make_server(game, host, port, hosting=hosting, results_dir=results_dir)
+    server = make_server(game, host, port, hosting=hosting, results_dir=results_dir,
+                         players_dir=players_dir)  # fmt: skip
     url = f"http://{host}:{server.server_address[1]}/"
     gated = hosting is not None and hosting.invites is not None
     print(

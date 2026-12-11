@@ -133,6 +133,7 @@ def review_hand(
     pass_mode: str = "heuristic",
     win_samples: int = 100,
     on_decision: Callable[[dict[str, Any], TableTracker, dict[str, Any]], None] | None = None,
+    timeline: bool = True,
 ) -> dict[str, Any]:
     """Review every decision the player made this hand, and their win chance over time.
 
@@ -150,6 +151,9 @@ def review_hand(
         Called as ``on_decision(decision, before, analysis)`` for each decision, with
         the tracker just before it and its full :func:`advise` result (the coach adds
         plain-words reasons from them).
+    timeline : bool, default True
+        Estimate the win chance after every move (the chart); off, ``timeline`` is
+        empty and the review is much faster (batch grading).
 
     Returns
     -------
@@ -218,20 +222,20 @@ def review_hand(
 
     # Timeline: the chance after each move, skipping reveal events (a play that turns up
     # a card is valued once the card is known).
-    timeline: list[dict[str, Any]] = []
+    points: list[dict[str, Any]] = []
 
     def point(step: int, who: str, move: str, label: str, trick: int | None,
               win: float | None, decision: int | None) -> None:  # fmt: skip
         if win is not None:
-            timeline.append({"step": step, "who": who, "move": move, "label": label,
+            points.append({"step": step, "who": who, "move": move, "label": label,
                              "trick": trick, "win": round(win, 3),
                              "decision": decision})  # fmt: skip
 
-    first = by_event.get(0)
+    first = by_event.get(0) if timeline else None
     if first is not None:  # the player bids first: their best option is the deal's value
         point(0, "deal", "", "The deal", None, decisions[first]["win_if_best"], None)
     step = 0
-    for k, e in enumerate(events):
+    for k, e in enumerate(events if timeline else []):
         if e["type"] == "reveal":
             continue
         after = k + 1
@@ -286,7 +290,7 @@ def review_hand(
         "hand_over": s.phase == Phase.DONE,
         "result": result,
         "decisions": decisions,
-        "timeline": timeline,
+        "timeline": points,
         "summary": summary,
         "notes": [
             "each decision is judged only on what was visible when it was made",

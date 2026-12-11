@@ -246,7 +246,11 @@ Dashboard page says there are no runs.
   fly ssh sftp get -a cardsim-euchre /tmp/hand_logs.tgz hand_logs.tgz && tar xzf hand_logs.tgz
   ```
 
-  Then rebuild and grade hands locally (README, "Hand log").
+  Then build the player stats locally: `uv run cardsim players hand_logs --workers 4`
+  and open `results/players/players.html` (or **Players** in a local `play-web`); see
+  README, "Player stats". The hosted app does not show that page (it names players)
+  unless the `CMD` adds `--players-public` and the stats are copied to
+  `/data/results/players`.
   The files rotate at midnight UTC; a hand is written when it ends, and an unfinished
   one when its session expires (2 idle hours), a new hand is dealt over it, or the
   server stops. A deploy that kills the server mid-hand can lose that hand. Remove
