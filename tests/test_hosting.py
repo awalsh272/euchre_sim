@@ -361,6 +361,20 @@ def test_guard_persists_and_resets_daily(tmp_path):
     assert "switched off" in make_guard(tmp_path, now, enabled=False).admit("alice", "hi")
 
 
+def test_guard_review_write_ups_spend_budget_not_questions(tmp_path):
+    now = [1_800_000_000.0]
+    g = make_guard(tmp_path, now, daily_budget=0.01, per_friend_daily=1, per_friend_per_minute=1)
+    assert g.admit("alice", "q1") is None
+    assert "tomorrow" in g.admit("alice", "q2")
+    assert g.admit("alice", "write-up", kind="review") is None  # not a question
+    assert g.asked == {"alice": 1}
+    g.charge("alice", 0.02)  # but its cost counts
+    assert "budget" in g.admit("alice", "write-up", kind="review")
+    assert "switched off" in make_guard(tmp_path, now, enabled=False).admit(
+        "alice", "w", kind="review"
+    )
+
+
 @pytest.fixture
 def coached(tmp_path):
     per_call = Usage(input=1_000_000, output=0, calls=1)  # $0.10 a call on Haiku
@@ -408,6 +422,28 @@ def test_coach_is_capped_over_http(coached):
     assert json.loads(c.req("GET", "/api/state")[1])["coach"] is False
     stored = json.loads((guard.state_path).read_text())
     assert stored["asked"] == {"alice": 2} and stored["spent"] == pytest.approx(0.20)
+
+
+def test_review_write_up_over_http(coached):
+    port, guard = coached
+    c = Client(port)
+    c.req("GET", "/join/" + ALICE)
+    status, body, _ = c.req("POST", "/api/chat", {"message": "x", "kind": "review"})
+    assert status == 400 and b"Review game first" in body  # needs a Review game click
+    status, body, _ = c.req("POST", "/api/chat", {"message": "x", "kind": "bogus"})
+    assert status == 400 and b"unknown chat kind" in body
+    for _ in range(40):
+        state = json.loads(c.req("GET", "/api/state")[1])
+        if state["result"]:
+            break
+        c.req("POST", "/api/act", {"move": state["legal_moves"][0]})
+    assert c.req("POST", "/api/review", {"samples": 10})[0] == 200
+    status, body, _ = c.req("POST", "/api/chat", {"message": "x", "kind": "review"})
+    out = json.loads(body)
+    assert status == 200 and out["coach_quota"]["left_today"] == 5  # not a question
+    assert guard.asked == {} and guard.spent == pytest.approx(0.10)  # but it spent
+    status, body, _ = c.req("POST", "/api/chat", {"message": "x", "kind": "review"})
+    assert status == 400  # one write-up per Review game click
 
 
 def test_warm_up_plays_a_hand():

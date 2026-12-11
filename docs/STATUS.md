@@ -34,6 +34,22 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-11)
 
+On `develop`, not released yet (for the next release after 0.9.0):
+
+- `feature/review-coach-events`: the coach's write-up that Review game asks for
+  automatically is its own kind of event, apart from typed questions. The page sends
+  `kind: "review"` on `/api/chat`; the server asks its own `REVIEW_PROMPT` (the message
+  is ignored) and allows one write-up per Review game click. Hand log `SCHEMA` 2:
+  write-ups go in `coach_reviews`, `coach` holds only typed questions, `reviews` (the
+  click) is unchanged; `analysis.hand_logs.help_events` reads both schemas (schema 1
+  write-ups told apart by timing: same event index as a review, within 120 s), and
+  `player_stats` gains `help` counts. Coach traces carry `kind` (`question` or
+  `review`): JSONL field, Langfuse trace name `coach review` and tag `kind:review`.
+  **Decision (2026-12-10):** a write-up does not count against the friend's daily or
+  per-minute question limits (the page sends it, not the player, and it needs a Review
+  game click), but it still needs the coach on and the day's budget open, and its cost
+  counts towards the dollar budget.
+
 Released and deployed **0.9.0** (tag `v0.9.0`, deployed 2026-12-11; the live log shows `hand log: /data/hand_logs (player ids: invite names)`; smoke-tested the same day by Claude's own invite `overlord_claudius`: a hand of each variant with a hint, an undo, a coach question and Review game, all four records in `/data/hand_logs` with `environment: production`, graded by `cardsim players`; the owner chose to keep 0.9.0 rather than call it 1.0.0): four-handed euchre in the web app (variant menu,
 four-seat board, CFR bidding by default for bots, hints, reviews and the 4h coach line),
 the four-handed studies and methods tournament, the **hand log** (every match hand logged,

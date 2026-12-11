@@ -7,6 +7,8 @@ against each other) and reviews it with the variant's ``review_hand``
 (:func:`review_record`, with the record's own settings, so the grades match what the
 Review game button showed). :func:`lines` lists every line of play the human took,
 including the ones they undid, so first choices can be graded as well as final ones.
+:func:`help_events` reads the help asked for (hints, Review game clicks, typed coach
+questions and the coach's review write-ups) from records of any schema.
 
 Nothing here runs in the web app: grading takes seconds per hand.
 """
@@ -17,14 +19,30 @@ import json
 import logging
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from cardsim.variants import get_variant
 
-__all__ = ["HandReplay", "iter_records", "lines", "load_hands", "rebuild", "review_record"]
+__all__ = [
+    "HELP_LISTS",
+    "HandReplay",
+    "help_events",
+    "iter_records",
+    "lines",
+    "load_hands",
+    "rebuild",
+    "review_record",
+]
 
 log = logging.getLogger(__name__)
+
+HELP_LISTS = ("hints", "reviews", "coach", "coach_reviews")
+"""tuple of str: the help lists of a record, as :func:`help_events` returns them."""
+
+WRITE_UP_WINDOW_S = 120.0
+"""float: Schema 1: a coach event this soon after a review, at the same point, is its write-up."""
 
 
 def _files(paths: str | Path | Iterable[str | Path]) -> list[Path]:
@@ -246,4 +264,49 @@ def lines(record: dict[str, Any]) -> list[dict[str, Any]]:
     out = [{"events": u["events"], "final": False, "undone_at": u["at"]}
            for u in record.get("undos", [])]  # fmt: skip
     out.append({"events": record["tracker"]["events"], "final": True, "undone_at": None})
+    return out
+
+
+def _seconds(t: Any) -> float | None:
+    try:
+        return datetime.fromisoformat(str(t)).timestamp()
+    except ValueError:
+        return None
+
+
+def help_events(record: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    """Return a record's help lists, ``coach`` holding only typed questions.
+
+    Schema 2 records keep the coach's review write-ups (asked automatically after
+    Review game) in ``coach_reviews``. Schema 1 records (0.9.0) logged both in
+    ``coach``; there a coach event at the same event index as a review and within
+    :data:`WRITE_UP_WINDOW_S` seconds after it is taken as that review's write-up (the
+    page sends it as soon as the review is drawn), and only one per review.
+
+    Parameters
+    ----------
+    record : dict
+        A hand record (:mod:`cardsim.web.hand_log`).
+
+    Returns
+    -------
+    dict
+        :data:`HELP_LISTS` to lists of ``{"at", "t"}`` events (empty when missing).
+    """
+    out = {k: list(record.get(k) or []) for k in HELP_LISTS}
+    if int(record.get("schema", 1)) >= 2:
+        return out
+    pending = [(r.get("at"), _seconds(r.get("t"))) for r in out["reviews"]]
+    typed, write_ups = [], []
+    for ev in out["coach"]:
+        t = _seconds(ev.get("t"))
+        hit = next((i for i, (at, rt) in enumerate(pending)
+                    if at == ev.get("at") and t is not None and rt is not None
+                    and 0 <= t - rt <= WRITE_UP_WINDOW_S), None)  # fmt: skip
+        if hit is None:
+            typed.append(ev)
+        else:
+            pending.pop(hit)
+            write_ups.append(ev)
+    out["coach"], out["coach_reviews"] = typed, write_ups
     return out
