@@ -23,6 +23,7 @@ from cardsim.assistant.tracing import (
 )
 from cardsim.assistant.two_handed.tools import TableSession
 from cardsim.games.euchre.two_handed.tracker import TableTracker
+from cardsim.web.coach import REVIEW_PROMPT
 from cardsim.web.two_handed import WebGame
 
 SETUP = {"seat": 0, "dealer": 1, "hand": "JH JD AH 9C", "up": "KH QS TD AC",
@@ -58,6 +59,7 @@ def test_jsonl_record_holds_the_whole_question(tmp_path):
     assert rec["session"] == f"{rec['player']}-c1" and rec["hand"] == 3
     assert rec["table_before"] == a.session.tracker.to_dict()
     assert rec["message"] == "what now?" and rec["reply"] == "Call diamonds."
+    assert rec["kind"] == "question"
     assert rec["stop"] == "end" and rec["error"] is None
     assert [c["tool_calls"] for c in rec["model_calls"]] == [
         [{"name": "show_table", "args": {}}], []]  # fmt: skip
@@ -162,6 +164,25 @@ def test_langfuse_tracer_structure():
     assert f"coach_version:{a.coach.version}" in attrs["tags"] and "recording" in attrs["tags"]
     assert attrs["prompt"] == {"name": "coach", "version": 4}
     assert attrs["metadata"]["fingerprint"] == a.fingerprint()
+    assert root.name == attrs["trace_name"] == "coach question" and "kind:question" in attrs["tags"]
+    assert attrs["metadata"]["kind"] == "question"
+
+
+def test_review_write_up_is_its_own_trace_kind(tmp_path):
+    client = FakeLangfuse()
+    fake_propagate.calls.clear()
+    jsonl = JsonlTracer(tmp_path, salt="s")
+    tracer = CombinedTracer([jsonl, LangfuseTracer(client, salt="s", propagate=fake_propagate)])
+    a = _assistant(tracer)
+    a.trace_context["kind"] = "review"
+    a.ask("Review the hand I just played.")
+    (rec,) = _records(tmp_path)
+    assert rec["kind"] == "review"
+    (root,) = client.roots
+    (attrs,) = fake_propagate.calls
+    assert root.name == attrs["trace_name"] == "coach review"
+    assert "kind:review" in attrs["tags"] and attrs["metadata"]["kind"] == "review"
+    assert root.kw["metadata"]["kind"] == "review"
 
 
 def test_names_option_sends_invite_names():
@@ -235,3 +256,20 @@ def test_web_game_traces_with_the_chosen_coach(tmp_path):
     assert len(recs) == 2 and recs[0]["session"] == recs[1]["session"]
     assert recs[0]["player"] == hash_player("bob", "s") and recs[0]["read_only"] is True
     assert g.coach_effort == CoachConfig.load("1.0.0").effort
+    assert [r["kind"] for r in recs] == ["question", "question"]
+
+
+def test_web_game_traces_a_review_write_up_apart(tmp_path):
+    tracer = JsonlTracer(tmp_path, salt="s")
+    g = WebGame(seed=2, samples=10, bot="heuristic",
+                backend_factory=lambda: ScriptedBackend(["Q.", "R.", "Q2."]),
+                tracer=tracer)  # fmt: skip
+    while not g._is_done(g.state):
+        g.act(g.tracker.legal_moves()[0])
+    g.chat("why?")
+    g.review(10)
+    g.chat("ignored: the server asks its own prompt", kind="review")
+    g.chat("and then?")
+    recs = _records(tmp_path)
+    assert [r["kind"] for r in recs] == ["question", "review", "question"]
+    assert recs[1]["message"] == REVIEW_PROMPT

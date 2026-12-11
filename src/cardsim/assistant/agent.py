@@ -82,7 +82,9 @@ class Assistant:
         Id of the last question's trace (empty when not traced).
     trace_context : dict
         What the tracer cannot know: ``player`` (a name, hashed by the tracer),
-        ``conversation``, ``hand`` and ``prompt`` (Langfuse prompt name and version).
+        ``conversation``, ``hand``, ``prompt`` (Langfuse prompt name and version) and
+        ``kind`` (``"question"``, the default, or ``"review"`` for the web app's
+        write-up after Review game).
     """
 
     def __init__(

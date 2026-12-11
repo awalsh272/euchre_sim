@@ -7,7 +7,9 @@ from pathlib import Path
 
 import pytest
 
-from cardsim.analysis.hand_logs import lines, load_hands, rebuild, review_record
+from cardsim.analysis.hand_logs import help_events, lines, load_hands, rebuild, review_record
+from cardsim.analysis.players import player_stats
+from cardsim.assistant import ScriptedBackend
 from cardsim.assistant.tracing import hash_player
 from cardsim.cli import build_parser
 from cardsim.web.four_handed import FourHandedWebGame
@@ -73,6 +75,39 @@ def test_logged_hand_rebuilds_and_regrades(variant: str, tmp_path: Path) -> None
     assert undone["events"][: undone["undone_at"]] == final["events"][: undone["undone_at"]]
     first_review = review_record(rec, events=undone["events"])
     assert first_review["decisions"][-1]["move"] == first
+
+
+@pytest.mark.parametrize("variant", sorted(GAMES))
+def test_review_write_ups_are_logged_apart_from_questions(variant: str, tmp_path: Path) -> None:
+    g = GAMES[variant](seed=3, samples=10, bot="heuristic", hand_log=HandLog(tmp_path),
+                       backend_factory=lambda: ScriptedBackend(["a", "b", "c"]))  # fmt: skip
+    g.chat("what now?", samples=10)
+    _finish(g)
+    with pytest.raises(ValueError, match="Review game first"):
+        g.chat("x", kind="review")
+    g.review(10)
+    g.chat("x", kind="review")
+    g.chat("why?")
+    g.new_hand()
+    (rec,) = load_hands(tmp_path)
+    assert rec["schema"] == SCHEMA == 2
+    assert len(rec["coach"]) == 2 and len(rec["reviews"]) == 1
+    assert rec["coach_reviews"] == [{**rec["coach_reviews"][0], "at": rec["reviews"][0]["at"]}]
+    assert help_events(rec) == {k: rec[k] for k in ("hints", "reviews", "coach", "coach_reviews")}
+    (p,) = player_stats([rec])["players"]
+    assert p["help"] == {"hints": 0, "reviews": 1, "coach": 2, "coach_reviews": 1}
+
+
+def test_help_events_splits_schema_1_coach_events() -> None:
+    def ev(at: int, sec: int) -> dict:
+        return {"at": at, "t": f"2026-12-11T10:00:{sec:02d}.000+00:00"}
+
+    old = {"schema": 1, "hints": [ev(0, 1)], "reviews": [ev(9, 30)],
+           "coach": [ev(2, 5), ev(9, 40), ev(9, 50)]}  # fmt: skip
+    out = help_events(old)
+    assert out["coach"] == [ev(2, 5), ev(9, 50)]  # one write-up per review
+    assert out["coach_reviews"] == [ev(9, 40)] and out["hints"] == [ev(0, 1)]
+    assert help_events({"schema": 1})["coach_reviews"] == []
 
 
 @pytest.mark.parametrize("variant", sorted(GAMES))

@@ -8,6 +8,12 @@ on the first message. The two-handed :class:`~cardsim.web.two_handed.WebGame` an
 four-handed :class:`~cardsim.web.four_handed.FourHandedWebGame` both mix it in; each
 sets ``session`` (its coach session, which follows the game's tracker) and
 ``hand_no``.
+
+A chat message is one of :data:`CHAT_KINDS`: a ``"question"`` the player typed, or the
+``"review"`` write-up the page asks for after Review game. The page says which (the
+``kind`` field of ``/api/chat``); the server never guesses from the text. A write-up is
+asked with the server's own :data:`REVIEW_PROMPT`, once per Review game click, and is
+logged and traced as its own kind.
 """
 
 from __future__ import annotations
@@ -20,7 +26,15 @@ from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import EFFORTS, Backend
 from cardsim.assistant.coaches import CoachConfig
 
-__all__ = ["CoachChat"]
+__all__ = ["CHAT_KINDS", "REVIEW_PROMPT", "CoachChat"]
+
+CHAT_KINDS = ("question", "review")
+"""tuple of str: kinds of coach message: typed by the player, or the review write-up."""
+
+REVIEW_PROMPT = (
+    "Review the hand I just played: my best and worst moves, an overall assessment and advice."
+)
+"""str: The message of a review write-up (the page shows the same text)."""
 
 
 class CoachChat:
@@ -92,6 +106,7 @@ class CoachChat:
         self.last_chat_cost = 0.0
         self.assistant: Assistant | None = None
         self.assistant_error: str | None = None
+        self._review_pending = False
 
     def _coach_view(self) -> dict[str, Any]:
         """Return the view fields about the coach."""
@@ -101,8 +116,13 @@ class CoachChat:
 
     def _reset_coach(self) -> None:
         """Restart the conversation (after a new hand, an undo or a resumed hand)."""
+        self._review_pending = False
         if self.assistant is not None:
             self.assistant.reset()
+
+    def _review_done(self) -> None:
+        """Note a Review game click: it allows one review write-up (``kind="review"``)."""
+        self._review_pending = True
 
     def _clamp_samples(self, samples: int | None) -> int:
         raise NotImplementedError
@@ -113,13 +133,15 @@ class CoachChat:
         effort: str | None = None,
         player: str | None = None,
         samples: int | None = None,
+        kind: str = "question",
     ) -> dict[str, Any]:
         """Ask the coach; returns ``reply`` and the ``tools`` it called.
 
         Parameters
         ----------
         message : str
-            The player's question.
+            The player's question (ignored for a review write-up, which asks
+            :data:`REVIEW_PROMPT`).
         effort : str, optional
             New reasoning effort for this and later messages (one of
             :data:`~cardsim.assistant.backends.EFFORTS`; Anthropic backends only).
@@ -130,6 +152,11 @@ class CoachChat:
             Worlds per analysis for this and later messages: the page sends the Hint
             panel's setting, so the coach's figures match the hint's (both draw their
             worlds from the position).
+        kind : {"question", "review"}, default "question"
+            A typed question, or the write-up the page asks for after Review game. A
+            write-up is logged in the hand record's ``coach_reviews`` (questions in
+            ``coach``) and traced with ``kind: "review"``; it needs a Review game
+            click since the last write-up (one write-up per click).
 
         Afterwards :attr:`last_chat_cost` holds what the question cost in US dollars
         (from the backend's token counts; 0 if it reports none), even if it failed.
@@ -137,14 +164,22 @@ class CoachChat:
         Raises
         ------
         ValueError
-            If ``effort`` is unknown.
+            If ``effort`` or ``kind`` is unknown, or a write-up is asked without a
+            Review game click before it.
         RuntimeError
             If no coach is configured or its backend cannot be built.
         """
         self.last_chat_cost = 0.0
+        if kind not in CHAT_KINDS:
+            raise ValueError(f"unknown chat kind {kind!r}; choose from {CHAT_KINDS}")
+        if kind == "review":
+            if not self._review_pending:
+                raise ValueError("a review write-up needs Review game first")
+            self._review_pending = False
+            message = REVIEW_PROMPT
         note = getattr(self, "_log_help", None)
         if note is not None:  # the hand log notes when the coach was asked
-            note("coach")
+            note("coach_review" if kind == "review" else "coach")
         if samples:
             self.session.samples = self._clamp_samples(samples)
         if effort and not self.lock_effort:
@@ -169,7 +204,8 @@ class CoachChat:
             )
             if self._effort_from_coach:
                 self.coach_effort = self.assistant.coach.effort
-        self.assistant.trace_context.update(player=player or "local", hand=self.hand_no)
+        self.assistant.trace_context.update(player=player or "local", hand=self.hand_no,
+                                            kind=kind)  # fmt: skip
         if hasattr(self.assistant.backend, "effort"):
             self.assistant.backend.effort = self.coach_effort
         calls: list[dict[str, Any]] = []

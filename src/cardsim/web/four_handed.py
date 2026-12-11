@@ -537,7 +537,9 @@ class FourHandedWebGame(HandRecorder, CoachChat):
         if samples:
             self.session.samples = self._clamp_samples(samples)
         self._log_help("review")
-        return hand_review(self.session)
+        out = hand_review(self.session)
+        self._review_done()  # allows the coach's write-up
+        return out
 
 
 def deal_record(state: FourHandedState) -> dict[str, Any]:

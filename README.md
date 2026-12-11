@@ -146,12 +146,17 @@ The server runs locally, and any model key stays in the server process.
 off) appends one JSON line per match hand to `<state-dir>/hand_logs/YYYY-MM-DD.jsonl` (`--hand-log-dir` to
 change it): the human's tracked view (what the review grades), the true deal and every
 action, each move the player chose with its time (including moves later undone, and
-the line each undo discarded), when they opened a hint, the review or the coach, the
+the line each undo discarded), when they opened a hint or the review (`hints`,
+`reviews`), asked the coach a question (`coach`: typed questions only) or got the
+coach's write-up that Review game asks for automatically (`coach_reviews`), the
 bots and bidder, scores before and after, the cardsim version and git commit, the
 `environment` (`$LANGFUSE_TRACING_ENVIRONMENT`, else `development`; the hosted app sets
 `production`), and the player (the invite name with `CARDSIM_TRACE_NAMES=1`, else a salted hash, as for coach
 traces). Practice deals are not logged; a hand left unfinished is logged as
-`abandoned`. Nothing is graded while people play. Offline:
+`abandoned`. Nothing is graded while people play. Record `schema` 2 split the coach
+write-ups out of `coach`; schema 1 records (0.9.0) logged both there, and
+`help_events(record)` reads either, telling write-ups apart in old records by timing.
+Offline:
 
 ```python
 from cardsim.analysis.hand_logs import lines, load_hands, rebuild, review_record
@@ -222,7 +227,8 @@ With `--public`:
 - `/healthz` answers `ok` without an invite, for a host's health check.
 
 - **Capped coach.** A daily dollar budget for everyone (`--coach-daily-budget`, $0.30),
-  `--coach-per-friend` questions per friend per day (30) and 4 a minute, questions up
+  `--coach-per-friend` questions per friend per day (30) and 4 a minute (the coach's
+  write-up after Review game counts towards the budget, not the questions), questions up
   to `--coach-max-chars` (1000), `--coach-max-tokens` per model call (2000), the last
   `--coach-history` questions kept in the conversation (6), at most 6 model calls per
   question, and effort fixed at `--effort` (the page's selector is hidden). Costs come

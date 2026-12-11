@@ -478,9 +478,12 @@ class CoachGuard:
         $9.30 a month, under a $10 monthly limit on the API key's workspace. Checked
         before each question, so the last question of a day can overshoot by one answer.
     per_friend_daily : int, default 30
-        Questions each friend may ask per day.
+        Questions each friend may type per day. The coach's write-up after Review game
+        (``kind="review"``) does not count against it, nor against the per-minute
+        limit: the game allows one per Review game click. It still needs the coach on
+        and the day's budget open, and its cost counts towards the budget.
     per_friend_per_minute : int, default 4
-        Questions each friend may ask in any 60 seconds.
+        Questions each friend may type in any 60 seconds.
     max_chars : int, default 1000
         Longest question accepted.
     enabled : bool, default True
@@ -544,7 +547,7 @@ class CoachGuard:
         if today != self.day:
             self.day, self.spent, self.asked = today, 0.0, {}
 
-    def admit(self, who: str, message: str) -> str | None:
+    def admit(self, who: str, message: str, kind: str = "question") -> str | None:
         """Count a question against the limits, or say why it is refused.
 
         Parameters
@@ -553,6 +556,9 @@ class CoachGuard:
             The friend asking (their invite name).
         message : str
             The question.
+        kind : {"question", "review"}, default "question"
+            A review write-up is checked against the switch and the budget only, and
+            not counted against the friend's questions.
 
         Returns
         -------
@@ -569,6 +575,8 @@ class CoachGuard:
             self._roll()
             if self.spent >= self.daily_budget:
                 return "The coach is resting until tomorrow (today's budget is used up)."
+            if kind == "review":
+                return None
             if self.asked.get(who, 0) >= self.per_friend_daily:
                 return f"You've asked the coach {self.per_friend_daily} questions today; " \
                        "it'll be back tomorrow."  # fmt: skip
