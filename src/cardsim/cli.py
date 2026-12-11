@@ -576,6 +576,22 @@ def cmd_players(args: argparse.Namespace) -> None:
     print(f"wrote {Path(args.out) / 'players.html'} and players.json")
 
 
+def _stop_on_sigterm() -> None:
+    """Make SIGTERM stop the server as Ctrl-C does, so hands in progress are logged.
+
+    ``docker stop`` and most process managers send SIGTERM, which would otherwise end
+    the process without running the shutdown that logs unfinished hands as abandoned.
+    """
+    import signal
+    import threading
+
+    def _interrupt(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _interrupt)
+
+
 def cmd_play_web(args: argparse.Namespace) -> None:
     """Run ``play-web``: serve the local browser game.
 
@@ -589,6 +605,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     from cardsim.web.two_handed import WebGame
     from cardsim.web.variants import VariantGames
 
+    _stop_on_sigterm()
     public = args.public
     factory = None
     if args.backend != "none":
@@ -939,9 +956,11 @@ def build_parser() -> argparse.ArgumentParser:
     coach_options(sp, "auto")
     sp.add_argument(
         "--hand-log",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
+        default=True,
         help="log every match hand played (one JSON line per hand, for offline grading "
-        "and player stats; off by default, on in the hosted image)",
+        "and player stats; on by default, locally too; --no-hand-log turns it off). "
+        "Records carry $LANGFUSE_TRACING_ENVIRONMENT, else 'development'",
     )
     sp.add_argument("--players-dir",
                     help="folder of `cardsim players` output for the Player stats page "

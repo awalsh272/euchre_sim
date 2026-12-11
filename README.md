@@ -142,13 +142,14 @@ The server runs locally, and any model key stays in the server process.
 
 #### Hand log
 
-`play-web --hand-log` (on in the hosted image, off by default locally) appends one JSON
-line per match hand to `<state-dir>/hand_logs/YYYY-MM-DD.jsonl` (`--hand-log-dir` to
+`play-web` (on by default, locally and in the hosted image; `--no-hand-log` turns it
+off) appends one JSON line per match hand to `<state-dir>/hand_logs/YYYY-MM-DD.jsonl` (`--hand-log-dir` to
 change it): the human's tracked view (what the review grades), the true deal and every
 action, each move the player chose with its time (including moves later undone, and
 the line each undo discarded), when they opened a hint, the review or the coach, the
-bots and bidder, scores before and after, the cardsim version and git commit, and the
-player (the invite name with `CARDSIM_TRACE_NAMES=1`, else a salted hash, as for coach
+bots and bidder, scores before and after, the cardsim version and git commit, the
+`environment` (`$LANGFUSE_TRACING_ENVIRONMENT`, else `development`; the hosted app sets
+`production`), and the player (the invite name with `CARDSIM_TRACE_NAMES=1`, else a salted hash, as for coach
 traces). Practice deals are not logged; a hand left unfinished is logged as
 `abandoned`. Nothing is graded while people play. Offline:
 

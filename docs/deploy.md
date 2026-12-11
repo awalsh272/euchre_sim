@@ -228,9 +228,10 @@ Dashboard page says there are no runs.
   (practice deals are not logged), in `/data/hand_logs/YYYY-MM-DD.jsonl` beside the
   coach traces, kept indefinitely (a few kB a hand). It holds the deal, every move
   (including ones undone), hints, reviews and coach questions, and the player's invite
-  name (`CARDSIM_TRACE_NAMES=1`, as for the traces). Nothing is graded on the server;
-  grading and the player stats run locally on a copy. The logging notice that is needed
-  before inviting anyone beyond family covers this log too. Fetch a copy (read-only;
+  name (`CARDSIM_TRACE_NAMES=1`, as for the traces). Records carry
+  `environment: production` (`LANGFUSE_TRACING_ENVIRONMENT` in `fly.toml`); local play
+  logs too, as `development`, under `.cardsim-state/hand_logs/`. Nothing is graded on
+  the server; grading and the player stats run locally on a copy. Fetch a copy (read-only;
   the machine starts for it if it was suspended):
 
   ```bash
