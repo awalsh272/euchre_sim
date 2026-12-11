@@ -224,6 +224,37 @@ Dashboard page says there are no runs.
   hosted traces sit apart from local ones (`development`) and eval uploads
   (`sdk-experiment`) in Langfuse's environment filter. Copy the files with
   `fly ssh sftp get` (read-only); `--trace off` in the `CMD` turns it off.
+- **Hand log:** on. The `CMD` runs `--hand-log`: one JSON line per match hand played
+  (practice deals are not logged), in `/data/hand_logs/YYYY-MM-DD.jsonl` beside the
+  coach traces, kept indefinitely (a few kB a hand). It holds the deal, every move
+  (including ones undone), hints, reviews and coach questions, and the player's invite
+  name (`CARDSIM_TRACE_NAMES=1`, as for the traces). Records carry
+  `environment: production` (`LANGFUSE_TRACING_ENVIRONMENT` in `fly.toml`); local play
+  logs too, as `development`, under `.cardsim-state/hand_logs/`. Nothing is graded on
+  the server; grading and the player stats run locally on a copy. Fetch a copy (read-only;
+  the machine starts for it if it was suspended):
+
+  ```bash
+  mkdir -p hand_logs && fly ssh console -a cardsim-euchre -C "ls /data/hand_logs"
+  fly ssh sftp get -a cardsim-euchre /data/hand_logs/2026-12-10.jsonl hand_logs/2026-12-10.jsonl
+  ```
+
+  or every file at once (the archive goes to the machine's `/tmp`, not the volume):
+
+  ```bash
+  fly ssh console -a cardsim-euchre -C "tar czf /tmp/hand_logs.tgz -C /data hand_logs"
+  fly ssh sftp get -a cardsim-euchre /tmp/hand_logs.tgz hand_logs.tgz && tar xzf hand_logs.tgz
+  ```
+
+  Then build the player stats locally: `uv run cardsim players hand_logs --workers 4`
+  and open `results/players/players.html` (or **Players** in a local `play-web`); see
+  README, "Player stats". The hosted app does not show that page (it names players)
+  unless the `CMD` adds `--players-public` and the stats are copied to
+  `/data/results/players`.
+  The files rotate at midnight UTC; a hand is written when it ends, and an unfinished
+  one when its session expires (2 idle hours), a new hand is dealt over it, or the
+  server stops. A deploy that kills the server mid-hand can lose that hand. Remove
+  `--hand-log` from the `CMD` to turn it off.
 - **Change limits:** edit the `CMD` in the `Dockerfile`, adding `play-web` options such
   as `--coach-daily-budget`, `--coach-per-friend` or `--max-hint-samples`, then release
   and deploy. Defaults: $0.30 a day for the coach across everyone, 30 questions per

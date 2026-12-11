@@ -4,8 +4,9 @@
 copies ``OLD``'s config to ``VERSION`` with the code's current tools fingerprint
 (``--set KEY=VALUE`` changes a field), so the prompt can then be edited in the new
 file. ``--lock VERSION`` records a finished
-config's hash in ``coach_configs/lock.json`` (do it in the PR that releases it); from
-then on the file must not change.
+config's hash in its line's ``coach_configs/<line>/lock.json`` (do it in the PR that
+releases it); from then on the file must not change. The new version goes in the same
+line (folder) as ``OLD``; four-handed versions are named ``4h-X.Y.Z``.
 """
 
 from __future__ import annotations
@@ -17,10 +18,11 @@ import textwrap
 import tomllib
 
 from cardsim.assistant.coaches import (
-    CONFIG_DIR,
     LATER_FIELDS,
     CoachConfig,
+    config_dir,
     file_hash,
+    line_of,
     tools_fingerprint,
 )
 
@@ -53,7 +55,7 @@ def render(c: CoachConfig) -> str:
         f"effort = {json.dumps(c.effort)}\n"
         f"max_steps = {c.max_steps}\n"
         f"tools_fingerprint = {json.dumps(c.tools_fingerprint)}\n"
-        + "".join(f"{k} = {json.dumps(getattr(c, k))}\n" for k in LATER_FIELDS)
+        + "".join(f"{k} = {json.dumps(getattr(c, k))}\n" for k in LATER_FIELDS if k != "line")
         + f"\nread_only_extra = {_toml_str(c.read_only_extra)}\n\n"
         f"system = {_toml_str(c.system)}\n"
     )
@@ -61,11 +63,11 @@ def render(c: CoachConfig) -> str:
 
 def write(c: CoachConfig) -> None:
     """Write a config, checking that it reads back unchanged."""
-    path = CONFIG_DIR / f"{c.version}.toml"
+    path = config_dir(c.line) / f"{c.version}.toml"
     if path.exists():
         sys.exit(f"{path} exists; versions are never overwritten")
     text = render(c)
-    if CoachConfig(**tomllib.loads(text)) != c:
+    if CoachConfig(**tomllib.loads(text), line=c.line) != c:
         sys.exit("internal error: the config does not read back unchanged")
     path.write_text(text)
     print(f"wrote {path}")
@@ -89,9 +91,10 @@ def main() -> None:
     if not a.version:
         ap.error("give a VERSION")
     if a.lock:
-        lock_path = CONFIG_DIR / "lock.json"
+        folder = config_dir(line_of(a.version))
+        lock_path = folder / "lock.json"
         locks = json.loads(lock_path.read_text()) if lock_path.exists() else {}
-        locks[a.version] = file_hash(CONFIG_DIR / f"{a.version}.toml")
+        locks[a.version] = file_hash(folder / f"{a.version}.toml")
         lock_path.write_text(json.dumps(locks, indent=2, sort_keys=True) + "\n")
         print(f"locked {a.version}")
         return
@@ -99,10 +102,10 @@ def main() -> None:
         ap.error("give --from OLD_VERSION to copy")
     old = CoachConfig.load(a.base)
     fields = {**old.__dict__, "version": a.version, "changelog": a.changelog,
-              "tools_fingerprint": tools_fingerprint()}  # fmt: skip
+              "tools_fingerprint": tools_fingerprint(old.line)}  # fmt: skip
     for item in a.set:
         key, _, value = item.partition("=")
-        if key not in fields or key in ("version", "tools_fingerprint"):
+        if key not in fields or key in ("version", "tools_fingerprint", "line"):
             ap.error(f"--set: cannot set {key!r}")
         fields[key] = json.loads(value) if key not in ("system", "model", "effort",
                                                         "read_only_extra") else value  # fmt: skip

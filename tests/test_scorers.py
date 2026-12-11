@@ -11,7 +11,7 @@ from cardsim.assistant.scorers import (
     score_turn,
     visible_cards,
 )
-from cardsim.games.euchre.tracker import TableTracker
+from cardsim.games.euchre.two_handed.tracker import TableTracker
 
 ADVICE = {
     "decision": "bid",

@@ -132,7 +132,7 @@ The first seven rows are from `rules_vs_h_20k` (held-out seeds); the last is fro
 
 ## d. Phase 1: what the trees and PIMC regret say
 
-From the replayed pilot log (`scripts/play_rules.py fit` and `regret`). Regret is EV per
+From the replayed pilot log (`scripts/two_handed/play_rules.py fit` and `regret`). Regret is EV per
 decision that PIMC gives up (double-dummy); decisions within a deal are correlated, so
 the ± understates the error.
 
@@ -199,17 +199,17 @@ the coach's `read_opponent` tool.
 ## Reproduce
 
 ```bash
-uv run --with tabulate python scripts/play_study.py analyse play_2k_w100
-uv run --with tabulate --with scikit-learn python scripts/play_rules.py fit play_2k_w100
-uv run --with tabulate python scripts/play_rules.py regret play_2k_w100 \
+uv run --with tabulate python scripts/two_handed/play_study.py analyse play_2k_w100
+uv run --with tabulate --with scikit-learn python scripts/two_handed/play_rules.py fit play_2k_w100
+uv run --with tabulate python scripts/two_handed/play_rules.py regret play_2k_w100 \
     --variants heuristic,default,-pull_trump,-caller_leads_trump,-lead_off_suit,src=bare,src=hand
-uv run python scripts/play_rules.py versus-heuristic --n 20000 --start 200000 \
+uv run python scripts/two_handed/play_rules.py versus-heuristic --n 20000 --start 200000 \
     --run-id rules_vs_h_20k --variants "default,only=none,-pull_trump,-caller_leads_trump,-lead_off_suit,src=bare,src=hand,rules=pull_trump/caller_leads_trump/cash_stack_boss/lead_off_suit,rules=pull_trump/caller_leads_trump/cash_boss/lead_off_suit,rules=pull_trump/caller_leads_trump/lead_low_nohigher,rules=pull_trump/caller_leads_trump/lead_low_nosource,rules=pull_trump/caller_leads_trump/lead_low_length,rules=pull_trump/caller_leads_trump/lead_off_suit/trump_in,rules=pull_trump/caller_leads_trump/lead_off_suit/discard_short"
-uv run --with tabulate python scripts/play_rules.py analyse rules_vs_h_20k
-uv run python scripts/play_rules.py versus-pimc --source play_2k_w100 \
+uv run --with tabulate python scripts/two_handed/play_rules.py analyse rules_vs_h_20k
+uv run python scripts/two_handed/play_rules.py versus-pimc --source play_2k_w100 \
     --run-id rules_vs_pimc_2k_w100 --variants default
-uv run --with tabulate python scripts/play_rules.py analyse rules_vs_pimc_2k_w100
-uv run --with tabulate python scripts/play_rules.py calibrate --run-id play_calibration_20k
+uv run --with tabulate python scripts/two_handed/play_rules.py analyse rules_vs_pimc_2k_w100
+uv run --with tabulate python scripts/two_handed/play_rules.py calibrate --run-id play_calibration_20k
 ```
 
 The against-heuristic run takes about 20 s on 10 cores; the against-PIMC run about

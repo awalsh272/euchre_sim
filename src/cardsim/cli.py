@@ -13,6 +13,7 @@ advise        Analyze your current decision in a tracked hand.
 assistant     Chat with the LLM coach about a tracked hand (needs ``--extra agent``).
 play-web      Play against the bot in the browser, with hints and the coach.
 invite        Add, list or revoke invites for ``play-web --public``.
+players       Player stats from web hand logs: grade every decision (cached), write a page.
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -30,21 +31,27 @@ from typing import Any
 import numpy as np
 
 from cardsim.analysis import query
-from cardsim.analysis.advice import ADVICE_WORLDS, advise, options_table
-from cardsim.analysis.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.analysis.dashboard import write_dashboard
 from cardsim.analysis.study import StudySpec, run_study
+from cardsim.analysis.two_handed.advice import ADVICE_WORLDS, advise, options_table
+from cardsim.analysis.two_handed.bidding import PASS_MODES, BidEvaluation, evaluate_bid
 from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import BACKENDS, EFFORTS, make_backend
 from cardsim.assistant.coaches import DEFAULT_COACH_VERSION, CoachConfig, list_versions
-from cardsim.assistant.tools import TableSession
 from cardsim.assistant.tracing import TRACE_KINDS, Tracer, load_salt, make_tracer
+from cardsim.assistant.two_handed.tools import TableSession
 from cardsim.core.agents import RandomAgent
 from cardsim.core.config import load_game
 from cardsim.core.simulate import run_many
-from cardsim.games.euchre.agents import SUIT_RULES, HeuristicAgent, PIMCAgent, RulePlayAgent
-from cardsim.games.euchre.tracker import TableTracker
-from cardsim.games.euchre.two_handed import PASS, TwoHandedEuchre
+from cardsim.games.euchre.two_handed.agents import (
+    SUIT_RULES,
+    HeuristicAgent,
+    PIMCAgent,
+    RulePlayAgent,
+)
+from cardsim.games.euchre.two_handed.game import PASS, TwoHandedEuchre
+from cardsim.games.euchre.two_handed.tracker import TableTracker
+from cardsim.variants import variant_for_game
 
 __all__ = ["build_parser", "main"]
 
@@ -84,9 +91,13 @@ def cmd_simulate(args: argparse.Namespace) -> None:
     game = _game(args.config)
     names = args.agents.split(",")
     if len(names) == 1:
-        names = names * 2
-    agents = [_AGENTS[n]() for n in names]
+        names = names * game.num_players
+    table = variant_for_game(game.name).load("agents")
+    agents = [RandomAgent() if n == "random" else table[n]() for n in names]
     results = [r.to_dict() for r in run_many(game, agents, n=args.n, seed=args.seed)]
+    if game.num_players == 4:
+        _emit_four_handed(game, names, results, args)
+        return
     called = [r for r in results if r["caller"] >= 0]
     make = [r["caller_tricks"] >= game.config.tricks_to_make for r in called]
     summary = {
@@ -96,6 +107,24 @@ def cmd_simulate(args: argparse.Namespace) -> None:
         "stuck_rate": float(np.mean([r["stuck"] for r in called])) if called else None,
         "make_rate": float(np.mean(make)) if called else None,
         "mean_caller_tricks": float(np.mean([r["caller_tricks"] for r in called]))
+        if called
+        else None,
+    }
+    text = "\n".join(f"{k:>20}: {v}" for k, v in summary.items())
+    _emit({"summary": summary, "hands": results} if args.hands else summary, args.json, text)
+
+
+def _emit_four_handed(game, names: list[str], results: list[dict], args) -> None:
+    called = [r for r in results if r["maker"] >= 0]
+    make = [r["maker_tricks"] >= game.config.tricks_to_make for r in called]
+    summary = {
+        "hands": len(results),
+        "agents": names,
+        "mean_points": [float(np.mean([r[f"points_p{i}"] for r in results])) for i in (0, 1)],
+        "round1_rate": float(np.mean([r["round"] == 1 for r in called])) if called else None,
+        "alone_rate": float(np.mean([r["alone"] for r in called])) if called else None,
+        "make_rate": float(np.mean(make)) if called else None,
+        "mean_maker_tricks": float(np.mean([r["maker_tricks"] for r in called]))
         if called
         else None,
     }
@@ -167,6 +196,7 @@ def cmd_study(args: argparse.Namespace) -> None:
         pass_mode=args.pass_mode,
         suit_rule=args.suit_rule,
         nested_samples=args.nested_samples,
+        game=game.name,
     )
     run_dir = run_study(game, spec, args.out, run_id=args.run_id, workers=args.workers,
                         config_path=args.config, progress=not args.json)  # fmt: skip
@@ -264,7 +294,7 @@ def cmd_list_runs(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    df = query.list_runs(args.results_dir)
+    df = query.list_runs(args.results_dir, game=args.game)
     _emit(df.to_dict(orient="records"), args.json, df.to_string() if len(df) else "no runs")
 
 
@@ -276,7 +306,7 @@ def cmd_dashboard(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    path, data = write_dashboard(args.results_dir, args.out)
+    path, data = write_dashboard(args.results_dir, args.out, variant=args.variant)
     info = {
         "out": str(path.resolve()),
         "runs": [r["run_id"] for r in data["runs"]],
@@ -378,28 +408,32 @@ def _show_tool(name: str, args: dict[str, Any], result: dict[str, Any]) -> None:
     print(f"  [{name}({shown}) -> {status}]", file=sys.stderr)
 
 
-def _coach_source(choice: str) -> Any:
+def _coach_source(choice: str, line: str = "two_handed") -> Any:
     """Return the :class:`~cardsim.assistant.registry.CoachSource` for ``--coach``.
 
     ``auto`` follows the Langfuse ``production`` label when the keys are set and the
     package is installed, else the bundled default; ``production`` (or any label)
-    always follows it; a version number fixes the version.
+    always follows it; a version number fixes the version. Each coach line gets its
+    own source: a version of another line gives this line its bundled default.
     """
+    from cardsim.assistant.coaches import all_versions
     from cardsim.assistant.registry import CoachSource
     from cardsim.assistant.tracing import langfuse_client, langfuse_configured
 
-    if choice in list_versions():
-        return CoachSource(version=choice)
+    if choice in list_versions(line):
+        return CoachSource(version=choice, line=line)
+    if choice in all_versions():
+        return CoachSource(line=line)
     if choice == "auto" and not langfuse_configured():
-        return CoachSource()
+        return CoachSource(line=line)
     try:
         client = langfuse_client()
     except RuntimeError as exc:
         if choice == "auto":
             print(f"coach: not following the production label ({exc})", file=sys.stderr)
-            return CoachSource()
+            return CoachSource(line=line)
         raise SystemExit(f"--coach {choice}: {exc}") from exc
-    return CoachSource(client, label="production" if choice == "auto" else choice)
+    return CoachSource(client, label="production" if choice == "auto" else choice, line=line)
 
 
 def _tracer(kind: str, state_dir: str, trace_dir: str | None) -> Tracer:
@@ -426,10 +460,19 @@ def cmd_assistant(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    session = TableSession.from_file(args.table, game=_game(args.config), samples=args.samples,
-                                     pass_mode=args.pass_mode,
-                                     results_dir=args.results_dir)  # fmt: skip
-    choice = _coach_source(args.coach).current()
+    four = args.variant == "four_handed"
+    if four:
+        from cardsim.assistant.four_handed.tools import FourHandedSession
+
+        kw = {"game": load_game(args.config)} if args.config else {}
+        session: Any = FourHandedSession.from_file(args.table, samples=args.samples,
+                                                   results_dir=args.results_dir,
+                                                   bidder=args.bidder, **kw)  # fmt: skip
+    else:
+        session = TableSession.from_file(args.table, game=_game(args.config),
+                                         samples=args.samples, pass_mode=args.pass_mode,
+                                         results_dir=args.results_dir)  # fmt: skip
+    choice = _coach_source(args.coach, session.line).current()
     coach = choice.coach
     model = args.model or (coach.model if args.backend == "anthropic" else None)
     try:
@@ -475,12 +518,78 @@ def _assistant_loop(args: argparse.Namespace, session: TableSession, backend: An
             print("(conversation cleared)")
             continue
         if line == "/table":
-            print(_table_text(session.tracker) if session.tracker else "(no hand)")
+            if session.tracker is None:
+                print("(no hand)")
+            elif session.line == "two_handed":
+                print(_table_text(session.tracker))
+            else:
+                print(json.dumps(session.tracker.summary(), indent=2))
             continue
         try:
             print(f"coach> {bot.ask(line)}")
         except Exception as exc:  # network/auth errors: report and keep the session
             print(f"(model call failed: {type(exc).__name__}: {exc})", file=sys.stderr)
+
+
+def _hand_log(args: argparse.Namespace) -> Any:
+    """Build the ``--hand-log`` writer (files under ``<state-dir>/hand_logs``).
+
+    Player ids follow the coach traces: the invite name with ``CARDSIM_TRACE_NAMES=1``,
+    else a hash salted with the traces' salt.
+    """
+    from pathlib import Path
+
+    from cardsim.web.hand_log import HandLog
+
+    folder = Path(args.hand_log_dir) if args.hand_log_dir else Path(args.state_dir) / "hand_logs"
+    names = os.environ.get("CARDSIM_TRACE_NAMES", "").strip().lower() in ("1", "true", "yes")
+    return HandLog(folder, salt=load_salt(args.state_dir), names=names)
+
+
+def cmd_players(args: argparse.Namespace) -> None:
+    """Run ``players``: grade logged hands (cached) and write the Player stats page.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.analysis.players import build_players
+
+    def progress(done: int, total: int) -> None:
+        if not args.json:
+            print(f"\rgraded {done}/{total} new hands", end="" if done < total else "\n",
+                  flush=True)  # fmt: skip
+
+    data = build_players(args.logs, args.out, n_samples=args.samples, workers=args.workers,
+                         grade=not args.no_grade, progress=progress)  # fmt: skip
+    if args.json:
+        print(json.dumps(data, indent=1))
+        return
+    for p in data["players"]:
+        line = f"{p['player']:>12} {p['variant']:<12} {p['hands']:>4} hands"
+        net = p["base"]["net"]["value"]
+        line += f"  net {net:+.2f}/hand" if net is not None else ""
+        lost = p.get("first", {}).get("all", {}).get("ev_lost", {}).get("value")
+        line += f"  gives up {lost:.3f}/decision" if lost is not None else ""
+        print(line)
+    print(f"wrote {Path(args.out) / 'players.html'} and players.json")
+
+
+def _stop_on_sigterm() -> None:
+    """Make SIGTERM stop the server as Ctrl-C does, so hands in progress are logged.
+
+    ``docker stop`` and most process managers send SIGTERM, which would otherwise end
+    the process without running the shutdown that logs unfinished hands as abandoned.
+    """
+    import signal
+    import threading
+
+    def _interrupt(signum: int, frame: Any) -> None:
+        raise KeyboardInterrupt
+
+    if threading.current_thread() is threading.main_thread():
+        signal.signal(signal.SIGTERM, _interrupt)
 
 
 def cmd_play_web(args: argparse.Namespace) -> None:
@@ -491,8 +600,12 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     args : argparse.Namespace
         Parsed arguments.
     """
-    from cardsim.web.server import WebGame, serve, warm_up
+    from cardsim.variants import get_variant
+    from cardsim.web.server import serve
+    from cardsim.web.two_handed import WebGame
+    from cardsim.web.variants import VariantGames
 
+    _stop_on_sigterm()
     public = args.public
     factory = None
     if args.backend != "none":
@@ -511,8 +624,11 @@ def cmd_play_web(args: argparse.Namespace) -> None:
 
         logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     source = _coach_source(args.coach) if factory is not None else None
-    if source is not None:
-        first = source.current()  # fetch the label at startup (and log a fallback)
+    source4 = _coach_source(args.coach, "four_handed") if factory is not None else None
+    for src in (source, source4):
+        if src is None:
+            continue
+        first = src.current()  # fetch the label at startup (and log a fallback)
         print(f"coach: version {first.coach.version}"
               + (f" from Langfuse prompt version {first.prompt['version']}" if first.prompt
                  else f" (bundled; {first.reason})" if first.reason else " (bundled)"),
@@ -523,22 +639,44 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         print(f"coach tracing: {args.trace}", flush=True)
 
     rules = _game(args.config)
+    four = get_variant("four_handed").load("web_game")
+    hand_log = _hand_log(args) if args.hand_log else None
+    if hand_log is not None:
+        print(f"hand log: {hand_log.folder} (player ids: "
+              f"{'invite names' if hand_log.names else 'salted hashes'})", flush=True)  # fmt: skip
 
-    def new_game() -> WebGame:
+    def two_handed() -> WebGame:
         return WebGame(rules, human=args.seat, seed=args.seed, samples=args.samples,
                        backend_factory=factory, results_dir=args.results_dir,
                        coach_effort=args.effort, bot=args.bot,
                        coach_max_steps=6 if public else 8, lock_effort=public,
-                       coach_source=source, tracer=tracer)  # fmt: skip
+                       coach_source=source, tracer=tracer, hand_log=hand_log)  # fmt: skip
 
+    def four_handed() -> Any:
+        return four(seed=args.seed, samples=args.samples, bot=args.bot, bidder=args.bidder,
+                    results_dir=args.results_dir, backend_factory=factory,
+                    coach_effort=args.effort, coach_max_steps=6 if public else 8,
+                    lock_effort=public, coach_source=source4, tracer=tracer,
+                    hand_log=hand_log)  # fmt: skip
+
+    def new_game() -> VariantGames:
+        return VariantGames({"two_handed": two_handed, "four_handed": four_handed},
+                            default=args.variant)  # fmt: skip
+
+    def warm_up_all() -> None:
+        get_variant("two_handed").load("warm_up")(WebGame(rules, seed=0, bot=args.bot))
+        get_variant("four_handed").load("warm_up")(four(seed=0, bot=args.bot, bidder=args.bidder))
+
+    players_dir = args.players_dir or str(Path(args.results_dir) / "players")
     if not args.public:
+        games = new_game()
         try:
-            serve(new_game(), args.host, args.port, open_browser=not args.no_browser)
+            serve(games, args.host, args.port, open_browser=not args.no_browser,
+                  players_dir=players_dir)  # fmt: skip
         finally:
+            games.close_hand_log()
             tracer.close()
         return
-    from pathlib import Path
-
     from cardsim.web.hosting import CoachGuard, HostConfig, InviteFile, Invites, SessionStore
 
     invite_file = args.invites or os.environ.get("CARDSIM_INVITES_FILE")
@@ -558,7 +696,8 @@ def cmd_play_web(args: argparse.Namespace) -> None:
                          "CARDSIM_INVITES_FILE) and add friends with "
                          "`cardsim invite NAME --file FILE`, or set CARDSIM_INVITES")  # fmt: skip
     store = SessionStore(new_game, max_sessions=args.max_sessions,
-                         idle_seconds=60 * args.idle_minutes)  # fmt: skip
+                         idle_seconds=60 * args.idle_minutes,
+                         on_drop=lambda g: g.close_hand_log())  # fmt: skip
     coach_on = os.environ.get("COACH_ENABLED", "true").strip().lower() not in (
         "0", "false", "no", "off")  # fmt: skip
     state_dir = Path(args.state_dir)
@@ -569,7 +708,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
                        state_path=str(state_dir / "coach_usage.json"))  # fmt: skip
     hosting = HostConfig(invites=invites, max_hint_samples=args.max_hint_samples, coach=guard)
     print("warming up the solvers...", flush=True)
-    warm_up(WebGame(rules, seed=0, bot=args.bot))
+    warm_up_all()
     print(f"{len(invites.tokens)} invite(s): {', '.join(invites.tokens) or 'none yet'}", flush=True)
     if isinstance(invites, InviteFile):
         print(f"invites are read from {invites.path} as it changes "
@@ -581,8 +720,10 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     )
     try:
         serve(store, args.host, args.port, open_browser=False, hosting=hosting,
-              results_dir=args.results_dir)  # fmt: skip
+              results_dir=args.results_dir,
+              players_dir=players_dir if args.players_public else None)  # fmt: skip
     finally:
+        store.close()
         tracer.close()
 
 
@@ -656,7 +797,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--seed", type=int, default=0)
     sp.add_argument("--agents", default="heuristic,heuristic",
                     help="comma-separated agents per seat: heuristic, rules, pimc, "
-                         "random")  # fmt: skip
+                         "random (four-handed: heuristic, pimc, random)")  # fmt: skip
     sp.add_argument("--hands", action="store_true", help="include every hand in --json output")
     sp.set_defaults(func=cmd_simulate)
 
@@ -699,12 +840,23 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("list-runs", help="list stored studies")
     common(sp, config=False)
     sp.add_argument("--results-dir", default="results")
+    sp.add_argument("--game", help="only runs of this game, e.g. four_handed_euchre")
     sp.set_defaults(func=cmd_list_runs)
 
     sp = sub.add_parser("dashboard", help="write an HTML dashboard of stored studies")
     common(sp, config=False)
     sp.add_argument("--results-dir", default="results")
-    sp.add_argument("--out", help="output HTML file (default: <results-dir>/dashboard.html)")
+    sp.add_argument(
+        "--out",
+        help="output HTML file (default: <results-dir>/dashboard.html, "
+        "or dashboard_<variant>.html)",
+    )
+    sp.add_argument(
+        "--variant",
+        default="two_handed",
+        choices=("two_handed", "four_handed"),
+        help="whose studies to show",
+    )
     sp.set_defaults(func=cmd_dashboard)
 
     sp = sub.add_parser("table", help="track a real hand from your seat")
@@ -750,6 +902,9 @@ def build_parser() -> argparse.ArgumentParser:
         sp.add_argument("--trace-dir", help="JSONL trace folder (default <state-dir>/coach_traces)")
 
     sp = sub.add_parser("assistant", help="chat with the LLM coach about a tracked hand")
+    sp.add_argument("--variant", choices=("two_handed", "four_handed"), default="two_handed",
+                    help="which game's coach (four_handed: the 4h coach line; its --coach "
+                    "default is that line's default version)")  # fmt: skip
     sp.add_argument("--config", help="TOML rules file for a new hand (default: standard)")
     sp.add_argument("--table", default="table.json", help="tracked-hand file")
     sp.add_argument("--backend", choices=BACKENDS, default="anthropic",
@@ -762,6 +917,9 @@ def build_parser() -> argparse.ArgumentParser:
     coach_options(sp, DEFAULT_COACH_VERSION)
     sp.add_argument("--samples", type=int, default=200, help="worlds per advice call")
     sp.add_argument("--pass-mode", choices=PASS_MODES, default="heuristic")
+    sp.add_argument("--bidder", choices=("cfr", "heuristic"), default="cfr",
+                    help="four-handed: who recommends bids: the trained CFR bidder "
+                         "(default) or the expected points")  # fmt: skip
     sp.add_argument("--results-dir", default="results", help="study results for stats")
     sp.add_argument("--ask", action="append", help="ask one question and exit (repeatable)")
     sp.add_argument("--quiet", action="store_true", help="hide tool-call progress")
@@ -774,10 +932,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--config", help="TOML rules file (default: standard rules)")
     sp.add_argument("--port", type=int, default=8765)
     sp.add_argument("--host", default="127.0.0.1")
-    sp.add_argument("--seat", type=int, choices=(0, 1), default=0, help="your seat")
+    sp.add_argument("--seat", type=int, choices=(0, 1), default=0,
+                    help="your seat (two-handed; four-handed you sit South)")  # fmt: skip
+    sp.add_argument("--variant", choices=("two_handed", "four_handed"), default="two_handed",
+                    help="the variant the page opens with (the menu switches)")  # fmt: skip
     sp.add_argument("--bot", choices=("pimc", "rules", "heuristic"), default="pimc",
                     help="opponent: pimc (strongest), rules (the play guide's rules, "
-                         "instant) or heuristic (simplest)")  # fmt: skip
+                         "instant; two-handed only, four-handed uses pimc) or heuristic "
+                         "(simplest)")  # fmt: skip
+    sp.add_argument("--bidder", choices=("cfr", "heuristic"), default="cfr",
+                    help="four-handed: bidding of the PIMC bots, the hint, the review "
+                         "and the coach: the trained CFR bidder (default) or the point "
+                         "count")  # fmt: skip
     sp.add_argument("--seed", type=int, help="deal seed (default random)")
     sp.add_argument("--samples", type=int, default=200, help="default worlds per hint")
     sp.add_argument("--backend", choices=(*BACKENDS, "none"), default="anthropic",
@@ -788,6 +954,22 @@ def build_parser() -> argparse.ArgumentParser:
                     help="anthropic: coach reasoning effort (default: the coach version's; "
                          "changeable in the page)")  # fmt: skip
     coach_options(sp, "auto")
+    sp.add_argument(
+        "--hand-log",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="log every match hand played (one JSON line per hand, for offline grading "
+        "and player stats; on by default, locally too; --no-hand-log turns it off). "
+        "Records carry $LANGFUSE_TRACING_ENVIRONMENT, else 'development'",
+    )
+    sp.add_argument("--players-dir",
+                    help="folder of `cardsim players` output for the Player stats page "
+                         "(default <results-dir>/players)")  # fmt: skip
+    sp.add_argument("--players-public", action="store_true",
+                    help="--public: also show the Player stats page (it names players; "
+                         "off by default)")  # fmt: skip
+    sp.add_argument("--hand-log-dir",
+                    help="hand log folder (default <state-dir>/hand_logs)")  # fmt: skip
     sp.add_argument("--results-dir", default="results")
     sp.add_argument("--no-browser", action="store_true", help="do not open a browser")
     sp.add_argument(
@@ -851,6 +1033,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--list", action="store_true", help="list who is invited")
     sp.add_argument("--revoke", metavar="NAME", help="remove NAME's invite")
     sp.set_defaults(func=cmd_invite)
+
+    sp = sub.add_parser("players", help="player stats from web hand logs (play-web --hand-log)")
+    sp.add_argument("logs", nargs="+", help="hand-log .jsonl files or folders of them")
+    sp.add_argument("--out", default="results/players",
+                    help="output folder: players.json, players.html and the graded-hand "
+                         "cache graded/ (default results/players, shown by play-web)")  # fmt: skip
+    sp.add_argument("--samples", type=int, default=200, help="worlds per graded decision")
+    sp.add_argument("--workers", type=int, default=1, help="processes grading at once")
+    sp.add_argument("--no-grade", action="store_true", help="base stats only (fast)")
+    sp.add_argument("--json", action="store_true", help="print the stats as JSON")
+    sp.set_defaults(func=cmd_players)
     return p
 
 

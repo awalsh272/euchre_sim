@@ -17,6 +17,15 @@ Feature breakdowns group decisions by visible-card features (trump count, bower
 holding, off-suit aces) of a reference suit: either the strongest visible suit
 (``best_strength_suit``, what a player can compute at the table) or the EV-best
 suit (``best_call``, known only after simulation).
+
+Variants
+--------
+This page is two-handed euchre's. Other variants supply their own summary through the
+``dashboard_data`` part of their :class:`~cardsim.variants.Variant`
+(``dashboard_data(results_dir, variant="four_handed")``); :func:`render_html` draws it
+with the same template, styles and chart helpers and the variant's own sections
+(``cardsim dashboard --variant four_handed``, ``/dashboard?variant=four_handed``).
+Runs are listed per game and never pooled across variants.
 """
 
 from __future__ import annotations
@@ -33,8 +42,10 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
-from cardsim.analysis import guides, query
-from cardsim.analysis.features import OPTION_NAMES
+from cardsim.analysis import query
+from cardsim.analysis.two_handed import guides
+from cardsim.analysis.two_handed.features import OPTION_NAMES
+from cardsim.variants import DEFAULT_VARIANT, get_variant
 
 __all__ = [
     "DEFAULT_THRESHOLDS",
@@ -312,7 +323,7 @@ def run_summary(
     thresholds : Sequence of float, default DEFAULT_THRESHOLDS
         Thresholds for the calibration curve.
     with_guides : bool, default True
-        Add player guides (see :mod:`cardsim.analysis.guides`) when the run has at
+        Add player guides (see :mod:`cardsim.analysis.two_handed.guides`) when the run has at
         least :data:`GUIDE_MIN_DEALS` deals and its pass values are not omniscient.
 
     Returns
@@ -440,8 +451,9 @@ def _comparison(runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def dashboard_data(
     results_dir: str | Path = query.DEFAULT_RESULTS,
     thresholds: Sequence[float] = DEFAULT_THRESHOLDS,
+    variant: str = DEFAULT_VARIANT,
 ) -> dict[str, Any]:
-    """Summarize every bidding study under ``results_dir``.
+    """Summarize every bidding study of one variant under ``results_dir``.
 
     Runs without a ``manifest.json`` (still running) or whose ``kind`` is not
     ``"bid_study"`` are skipped; runs that fail to load are listed in ``skipped``.
@@ -451,7 +463,10 @@ def dashboard_data(
     results_dir : str or Path, default "results"
         Directory holding run folders.
     thresholds : Sequence of float, default DEFAULT_THRESHOLDS
-        Thresholds for the calibration curve.
+        Thresholds for the calibration curve (two-handed only).
+    variant : str, default DEFAULT_VARIANT
+        Variant name; anything but ``"two_handed"`` is summarized by that variant's
+        ``dashboard_data`` part, whose output also carries ``variant``.
 
     Returns
     -------
@@ -461,8 +476,15 @@ def dashboard_data(
         :func:`run_summary`), ``comparison`` (one row per run and role) and
         ``skipped`` (``run_id`` and ``reason`` for runs left out). Contains only
         JSON types; missing values are None.
+
+    Raises
+    ------
+    KeyError
+        If ``variant`` is unknown or has no dashboard.
     """
-    listing = query.list_runs(results_dir)
+    if variant != "two_handed":
+        return get_variant(variant).load("dashboard_data")(results_dir)
+    listing = query.list_runs(results_dir, game=get_variant(variant).game)
     runs, skipped = [], []
     for _, row in listing.iterrows():
         rid = row["run_id"]
@@ -506,11 +528,14 @@ def render_html(data: dict[str, Any], nav: str = "") -> str:
         HTML with the data embedded as JSON and inline CSS/JS only.
     """
     payload = json.dumps(data, allow_nan=False).replace("</", "<\\/")
-    title = f"cardsim bidding dashboard ({len(data['runs'])} runs)"
+    four = data.get("variant") == "four_handed"
+    title = (f"cardsim {'four-handed ' if four else ''}bidding dashboard "
+             f"({len(data['runs'])} runs)")  # fmt: skip
     return (
         _TEMPLATE.replace("__TITLE__", html.escape(title))
+        .replace("__HEADING__", "Four-handed bidding studies" if four else "Bidding studies")
         .replace("__CSS__", _CSS)
-        .replace("__JS__", _JS)
+        .replace("__JS__", _JS_HEAD + (_JS_FOUR if four else _JS_TWO))
         .replace("__DATA__", payload)
         .replace("__NAV__", nav)
     )
@@ -520,6 +545,7 @@ def write_dashboard(
     results_dir: str | Path = query.DEFAULT_RESULTS,
     out: str | Path | None = None,
     thresholds: Sequence[float] = DEFAULT_THRESHOLDS,
+    variant: str = DEFAULT_VARIANT,
 ) -> tuple[Path, dict[str, Any]]:
     """Summarize ``results_dir`` and write the dashboard HTML.
 
@@ -528,17 +554,21 @@ def write_dashboard(
     results_dir : str or Path, default "results"
         Directory holding run folders.
     out : str or Path, optional
-        Output file; defaults to ``<results_dir>/dashboard.html``.
+        Output file; defaults to ``<results_dir>/dashboard.html`` for two-handed
+        euchre and ``<results_dir>/dashboard_<variant>.html`` for other variants.
     thresholds : Sequence of float, default DEFAULT_THRESHOLDS
         Thresholds for the calibration curve.
+    variant : str, default DEFAULT_VARIANT
+        Variant whose studies to show.
 
     Returns
     -------
     tuple of (Path, dict)
         The file written and the data embedded in it.
     """
-    data = dashboard_data(results_dir, thresholds)
-    path = Path(out) if out else Path(results_dir) / "dashboard.html"
+    data = dashboard_data(results_dir, thresholds, variant)
+    name = "dashboard.html" if variant == "two_handed" else f"dashboard_{variant}.html"
+    path = Path(out) if out else Path(results_dir) / name
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(render_html(data), encoding="utf-8")
     return path, data
@@ -555,7 +585,7 @@ _TEMPLATE = """<!DOCTYPE html>
 <body>
 __NAV__
 <header>
-  <h1>Bidding studies</h1>
+  <h1>__HEADING__</h1>
   <p class="sub" id="generated"></p>
 </header>
 <main id="app"></main>
@@ -652,7 +682,7 @@ svg .gridl { stroke: var(--grid); }
 .empty { padding: 40px 0; color: var(--text-2); }
 """
 
-_JS = r"""
+_JS_HEAD = r"""
 (function () {
   const D = JSON.parse(document.getElementById("data").textContent);
   const app = document.getElementById("app");
@@ -726,7 +756,7 @@ _JS = r"""
   }
 
   // Line with SE band plus labelled dashed reference lines.
-  function thresholdChart(curve, refs) {
+  function thresholdChart(curve, refs, xlabel) {
     const W = 620, H = 300, L = 52, R = 130, T = 14, B = 38;
     const pts = curve.filter(c => c.ev != null);
     if (!pts.length) return '<p class="note">No non-dealer rows.</p>';
@@ -748,7 +778,7 @@ _JS = r"""
       `<text x="${x(c.t)}" y="${H - B + 16}" text-anchor="middle">${c.t}</text>`; });
     s += `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>`;
     s += `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">` +
-      `call_threshold t (call strongest visible suit if strength ≥ t)</text>`;
+      `${xlabel || "call_threshold t (call strongest visible suit if strength ≥ t)"}</text>`;
     s += `<text x="12" y="${(T + H - B) / 2}" text-anchor="middle" ` +
       `transform="rotate(-90 12 ${(T + H - B) / 2})">mean EV per decision</text>`;
     const used = [];
@@ -783,7 +813,10 @@ _JS = r"""
     const p = Math.pow(10, Math.floor(Math.log10(x))), m = x / p;
     return (m < 1.5 ? 1 : m < 3.5 ? 2 : m < 7.5 ? 5 : 10) * p;
   }
+"""
+"""str: Chart and table helpers shared by every variant's page."""
 
+_JS_TWO = r"""
   function comparison() {
     if (D.runs.length < 2) return "";
     const cols = [
@@ -1043,3 +1076,498 @@ _JS = r"""
   render();
 })();
 """
+
+_JS_FOUR = r"""
+  // Four-handed page: sections per seat and round (see analysis/four_handed/dashboard.py).
+  const ROLE4 = {
+    r1_seat1: ["R1 seat 1", "Round 1, seat 1 (left of the dealer)"],
+    r1_seat2: ["R1 seat 2", "Round 1, seat 2 (dealer's partner)"],
+    r1_seat3: ["R1 seat 3", "Round 1, seat 3 (right of the dealer)"],
+    r1_dealer: ["R1 dealer", "Round 1, dealer"],
+    r2_seat1: ["R2 seat 1", "Round 2, seat 1"],
+    r2_seat2: ["R2 seat 2", "Round 2, seat 2"],
+    r2_seat3: ["R2 seat 3", "Round 2, seat 3"],
+    r2_dealer_stuck: ["R2 stuck", "Round 2, stuck dealer (must call)"],
+  };
+  const rl = (k, i = 0) => (ROLE4[k] || [k, k])[i];
+  const H = D.heuristic || {};
+  state.role = (D.roles || [])[0];
+
+  function comparison4() {
+    if (D.runs.length < 2) return "";
+    return h("h2", "", "Compare runs") + `<div class="card">` + table([
+      { label: "run", fmt: r => esc(r.run_id) },
+      { label: "role", fmt: r => esc(rl(r.role)) },
+      { label: "deals", fmt: r => r.n_deals },
+      { label: "worlds", fmt: r => `${r.n_samples} ${esc(r.worlds)}` },
+      { label: "call rate", fmt: r => pmPct(r.call_rate, r.call_rate_se) },
+      { label: "best count t", fmt: r => r.best_t == null ? "&ndash;" :
+          `${r.best_t} (${pm(r.best_t_ev, r.best_t_se)})` },
+    ], D.comparison, { hl: r => r.run_id === D.runs[state.run].run_id }) + `</div>`;
+  }
+
+  function metadata4(run) {
+    const m = run.manifest;
+    const rows = [
+      ["run_id", m.run_id], ...(m.pooled_from ? [["pooled from", m.pooled_from.join(", ")]] : []),
+      ["created_at", m.created_at], ["deals", m.n_deals],
+      ["worlds per decision", `${m.n_samples} (${m.worlds})`],
+      ["pass_mode", m.pass_mode], ["seed", m.seed], ["records", m.n_records],
+      ["heuristic", m.heuristic_rule],
+      ["git", (m.git_sha || "unknown") + (m.git_dirty ? " (dirty)" : "")],
+      ["cardsim / schema", `${m.cardsim_version} / ${m.schema_version}`],
+      ["elapsed", m.elapsed_seconds == null ? "&ndash;" :
+        `${m.elapsed_seconds}s on ${m.workers} worker(s)`],
+      ["config", m.config_path || "standard rules"],
+    ];
+    return `<div class="card"><h3>Run metadata</h3><dl class="meta">` +
+      rows.map(([k, v]) => `<dt>${k}</dt><dd>${esc(v)}</dd>`).join("") + `</dl>` +
+      `<h3 style="margin-top:12px">Bias notes</h3><ul class="notes">` +
+      (m.notes || []).map(n => `<li>${esc(n)}</li>`).join("") + `</ul></div>`;
+  }
+
+  function seatTable(run) {
+    const rows = D.roles.filter(k => run.roles[k]).map(k => ({ role: k, ...run.roles[k] }));
+    const bars = rows.map(r => ({ option: rl(r.role), frac: r.all.call_rate.rate,
+      se: r.all.call_rate.se, count: r.n }));
+    return h("h2", "", "Call rates by seat and round") +
+      `<div class="grid wide"><div class="card"><h3>Solver's best bid is a call</h3>` +
+      barChart(bars) + `<p class="note">Share of decisions whose highest-EV bid is not a ` +
+      `pass (alone included); bars show ± 1 SE. Every role is evaluated on every deal ` +
+      `(earlier seats forced to pass).</p></div><div class="card">` + table([
+        { label: "role", fmt: r => esc(rl(r.role)) },
+        { label: "n", fmt: r => r.n },
+        { label: "call rate", fmt: r => pmPct(r.all.call_rate.rate, r.all.call_rate.se) },
+        { label: "alone", fmt: r => pct(r.all.alone_rate.rate) },
+        { label: "heuristic calls", fmt: r => pct(r.all.heuristic_call_rate.rate) },
+        { label: "heuristic = best", fmt: r => pct(r.all.heuristic_agree.rate) },
+        { label: "heuristic EV lost", fmt: r => pm(r.all.heuristic_ev_lost.mean,
+            r.all.heuristic_ev_lost.se) },
+        { label: "reached", title: "rows a table of heuristic bots reaches",
+          fmt: r => r.n_reached },
+        { label: "call rate (reached)", fmt: r => r.reached ?
+            pmPct(r.reached.call_rate.rate, r.reached.call_rate.se) : "&ndash;" },
+      ], rows, { hl: r => r.role === state.role }) +
+      `<p class="note">EV is the bidder's side's net points per hand. Heuristic: ` +
+      `${esc(run.manifest.heuristic_rule)}.</p></div></div>`;
+  }
+
+  function verdictCell(v) {
+    const cls = v === "bid" ? "v-call" : v === "pass" ? "v-pass" : v === "close" ? "v-close" : "";
+    return `<span class="${cls}" style="padding:1px 6px;border-radius:4px">${esc(v)}</span>`;
+  }
+
+  function thresholdView(r, role) {
+    const th = r.threshold;
+    if (!th.curve.length) return `<div class="card"><h3>Bid threshold</h3><p class="note">` +
+      `The stuck dealer must call, so there is no threshold.</p></div>`;
+    const r1 = role.startsWith("r1");
+    const verb = r1 ? "order up" : "call the count's best suit";
+    const hv = th.curve.find(c => c.t === th.heuristic_t);
+    const refs = [
+      { label: "always pass", value: r.all.pass_ev && r.all.pass_ev.mean },
+      { label: "best option", value: r.all.best_ev.mean },
+      { label: `heuristic (${th.heuristic_t})`, value: hv && hv.ev },
+    ];
+    const b = th.best;
+    return `<div class="card"><h3>${r1 ? "Order-up" : "Call"} threshold against the ` +
+      `point count</h3>` +
+      `<div class="chartbox">${thresholdChart(th.curve, refs,
+        `count t (${verb} if bid_count ≥ t, else pass)`)}</div>` +
+      `<p class="note">Mean value of &ldquo;${verb} when bid_count ≥ t, else pass&rdquo; ` +
+      `(no lone bids), scored with each row's EVs; band = ± 1 SE. ` +
+      (b ? `Best t = ${b.t}: ${num(b.ev)} ± ${num(b.se)}, ${pm(b.vs_heuristic,
+        b.vs_heuristic_se)} per decision over the heuristic's ${th.heuristic_t} (paired). ` : "") +
+      `Neighbouring thresholds share most rows, so their differences are less noisy than ` +
+      `the band.</p><div class="grid" style="margin-top:10px"><div>` + table([
+        { label: "count", fmt: c => c.count },
+        { label: "n", fmt: c => c.n },
+        { label: "gain of bidding", fmt: c => c.n > 1 ? pm(c.gain, c.gain_se) : "&ndash;" },
+        { label: "P(bid best)", fmt: c => pct(c.p_bid_best) },
+        { label: "verdict", fmt: c => verdictCell(c.verdict) },
+      ], th.by_count, { hl: c => c.count === th.heuristic_t }) +
+      `<p class="note">Gain = EV(${verb}) &minus; EV(pass). Verdict: bid when bidding beats ` +
+      `passing at least 2 times in 3, pass at most 1 in 3, else close; too few below ` +
+      `n = 30. Highlighted: the heuristic's threshold.</p></div><div>` + table([
+        { label: "t", fmt: c => c.t },
+        { label: "mean EV", fmt: c => pm(c.ev, c.se) },
+        { label: "bids", fmt: c => pct(c.call_frac) },
+        { label: "vs heuristic", fmt: c => pm(c.vs_heuristic, c.vs_heuristic_se) },
+      ], th.curve, { hl: c => b && c.t === b.t }) + `</div></div></div>`;
+  }
+
+  function aloneView(r) {
+    const a = r.alone;
+    if (!a.by_count.length) return "";
+    let s = `<div class="card"><h3>Going alone</h3>`;
+    if (a.curve.length) {
+      const hv = a.curve.find(c => c.t === a.heuristic_t);
+      s += `<div class="chartbox">${thresholdChart(a.curve, [
+          { label: `heuristic (${a.heuristic_t})`, value: hv && hv.ev }],
+          "count t (go alone if bid_count ≥ t, holding the right bower)")}</div>` +
+        `<p class="note">Hands that bid (count at the heuristic's bid threshold, or the ` +
+        `stuck dealer) and hold the right bower: mean value of going alone at count ≥ t, ` +
+        `else bidding with the partner. ` + (a.best ? `Best t = ${a.best.t}: ` +
+        `${pm(a.best.vs_heuristic, a.best.vs_heuristic_se)} over the heuristic's ` +
+        `${a.heuristic_t} (paired, n ${a.best.n}).` : "") + `</p>`;
+    }
+    const rows = a.by_count.filter(c => c.n >= 5 && c.count >= 11);
+    s += table([
+      { label: "count", fmt: c => c.count },
+      { label: "right bower", fmt: c => c.right ? "yes" : "no" },
+      { label: "n", fmt: c => c.n },
+      { label: "gain of alone", fmt: c => c.n > 1 ? pm(c.gain, c.gain_se) : "&ndash;" },
+      { label: "P(alone better)", fmt: c => pct(c.p_alone_better) },
+    ], rows, { hl: c => c.count >= a.heuristic_t && c.right }) +
+      `<p class="note">Gain = EV(alone) &minus; EV(the same bid with the partner), over ` +
+      `every row of the role with count 11 or more (cells under n = 5 hidden). ` +
+      `Highlighted: where the heuristic goes alone.</p></div>`;
+    return s;
+  }
+
+  function samplingView(r, run) {
+    const A = r.all, R = r.reached, tr = r.threshold_reached;
+    const worlds = {};
+    D.runs.forEach(x => { const w = x.manifest.worlds || "uniform";
+      (worlds[w] = worlds[w] || []).push(x.run_id); });
+    const pair = (label, f) => ({ label, a: f(A), b: R ? f(R) : "&ndash;" });
+    const rows = [
+      pair("decisions", x => x.n),
+      pair("solver call rate", x => pmPct(x.call_rate.rate, x.call_rate.se)),
+      pair("heuristic call rate", x => pct(x.heuristic_call_rate.rate)),
+      pair("mean best EV", x => pm(x.best_ev.mean, x.best_ev.se)),
+      pair("pass EV", x => x.pass_ev ? pm(x.pass_ev.mean, x.pass_ev.se) : "&ndash;"),
+      pair("heuristic EV lost", x => pm(x.heuristic_ev_lost.mean, x.heuristic_ev_lost.se)),
+      { label: "best count t", a: r.threshold.best ? r.threshold.best.t : "&ndash;",
+        b: tr && tr.best ? tr.best.t : "&ndash;" },
+    ];
+    return h("h2", "", "Sampling: all positions vs positions reached") +
+      `<div class="grid wide"><div class="card">` + table([
+        { label: "", fmt: x => x.label },
+        { label: "all positions", fmt: x => x.a },
+        { label: "reached by heuristic bots", fmt: x => x.b },
+      ], rows) + `<p class="note">All positions: earlier seats are forced to pass, so ` +
+      `the bidder's hand is random. Reached: only deals where every earlier seat's ` +
+      `heuristic bid is a pass, as at a table of bots. Worlds are uniform in both: the ` +
+      `other hands are not conditioned on the passes.</p></div>` +
+      `<div class="card"><h3>World sampling</h3>` + table([
+        { label: "worlds", fmt: x => esc(x[0]) },
+        { label: "runs", fmt: x => esc(x[1].join(", ")) },
+      ], Object.entries(worlds)) +
+      `<p class="note">Uniform worlds ignore what the other seats' passes and bids say ` +
+      `about their hands. Card play with worlds weighted by the CFR bidding policy ` +
+      `(method M3) is compared in the <a href="#methods">Methods</a> section; bid studies ` +
+      `with weighted worlds would be listed here once runs with <code>worlds</code> other ` +
+      `than uniform exist.</p></div></div>`;
+  }
+
+
+  // ---- Methods (PR5): tournaments of M0-M3 and CFR bidding runs.
+  const MT = (D.methods || {}).tournaments || [], MC = (D.methods || {}).cfr || [];
+  state.trun = 0; state.crun = 0; state.crole = "r1_dealer";
+  const METHOD_NOTE = {
+    "M0": "heuristic: point-count bids, rule play", "M1": "heuristic bids, PIMC play",
+    "M1-pilot": "the bidding pilot's thresholds, PIMC play",
+    "M2": "CFR bids, PIMC play", "M3": "CFR bids, PIMC play with bid-weighted worlds",
+  };
+  const POS = "rgba(47,133,90,", NEG = "rgba(197,48,48,";
+
+  function diffBars(items) {
+    const W = 560, rowH = 30, L = 92, R = 150, H = items.length * rowH + 26;
+    const ext = Math.max(...items.map(d => Math.abs(d.mean) + (d.se || 0)), 0.02);
+    const x = v => L + (W - L - R) * (v + ext) / (2 * ext);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Points per deal">`;
+    s += `<line class="axis" x1="${x(0)}" x2="${x(0)}" y1="2" y2="${H - 22}"/>` +
+      `<text x="${x(0)}" y="${H - 6}" text-anchor="middle">0</text>` +
+      `<text x="${x(-ext)}" y="${H - 6}">${num(-ext, 2)}</text>` +
+      `<text x="${x(ext)}" y="${H - 6}" text-anchor="end">+${num(ext, 2)}</text>`;
+    items.forEach((d, i) => {
+      const y = 4 + i * rowH, cy = y + rowH / 2, a = x(Math.min(d.mean, 0)),
+        b = x(Math.max(d.mean, 0));
+      s += `<text x="${L - 8}" y="${cy + 4}" text-anchor="end">${esc(d.label)}</text>` +
+        `<rect x="${a}" y="${cy - 8}" width="${Math.max(b - a, 1)}" height="16" rx="3" ` +
+        `fill="var(--series-1)"/>`;
+      if (d.se) s += `<line x1="${x(d.mean - d.se)}" x2="${x(d.mean + d.se)}" y1="${cy}" ` +
+        `y2="${cy}" stroke="var(--text)" stroke-width="1.5"/>`;
+      s += `<text x="${W - R + 8}" y="${cy + 4}">${d.mean >= 0 ? "+" : ""}${num(d.mean)} ` +
+        `± ${num(d.se)}</text>` +
+        `<rect x="0" y="${y}" width="${W}" height="${rowH}" fill="transparent" data-tip="` +
+        esc(`<b>${d.label}</b><br>${d.tip || ""}`) + `"/>`;
+    });
+    return s + "</svg>";
+  }
+
+  function lineChart(series, o) {
+    const W = 620, H = 280, L = 52, R = 120, T = 12, B = 38;
+    const pts = series.flatMap(sr => sr.points).filter(p => p.y != null && p.x != null);
+    if (!pts.length) return '<p class="note">No data.</p>';
+    const fx = o.logx ? (v => Math.log10(Math.max(v, 1))) : (v => v);
+    const xs = pts.map(p => fx(p.x)), x0 = Math.min(...xs), x1 = Math.max(...xs);
+    let lo = o.ylo ?? Math.min(...pts.map(p => p.y)), hi = o.yhi ?? Math.max(...pts.map(p => p.y));
+    if (o.ylo == null) { const pad = (hi - lo) * 0.08 || 0.05; lo -= pad; hi += pad; }
+    const x = v => L + (W - L - R) * (fx(v) - x0) / ((x1 - x0) || 1);
+    const y = v => T + (H - T - B) * (hi - v) / ((hi - lo) || 1);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="${esc(o.ylabel)}">`;
+    const step = niceStep((hi - lo) / 5);
+    for (let v = Math.ceil(lo / step) * step; v <= hi + 1e-9; v += step) {
+      s += `<line class="gridl" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>` +
+        `<text x="${L - 6}" y="${y(v) + 4}" text-anchor="end">${(o.yfmt || num)(v)}</text>`;
+    }
+    if (lo < 0 && hi > 0) s += `<line class="axis" x1="${L}" x2="${W - R}" y1="${y(0)}" ` +
+      `y2="${y(0)}"/>`;
+    const ticks = o.logx ? Array.from({ length: Math.floor(x1) - Math.ceil(x0) + 1 },
+      (_, i) => Math.pow(10, Math.ceil(x0) + i)) : [...new Set(pts.map(p => p.x))];
+    ticks.forEach(t => s += `<text x="${x(t)}" y="${H - B + 16}" text-anchor="middle">` +
+      `${o.logx ? (t >= 1e6 ? t / 1e6 + "M" : t >= 1e3 ? t / 1e3 + "k" : t) : t}</text>`);
+    s += `<line class="axis" x1="${L}" x2="${W - R}" y1="${H - B}" y2="${H - B}"/>` +
+      `<text x="${(L + W - R) / 2}" y="${H - 4}" text-anchor="middle">${esc(o.xlabel)}</text>` +
+      `<text x="12" y="${(T + H - B) / 2}" text-anchor="middle" ` +
+      `transform="rotate(-90 12 ${(T + H - B) / 2})">${esc(o.ylabel)}</text>`;
+    const used = [];
+    series.forEach(sr => {
+      const p = sr.points.filter(q => q.y != null && q.x != null);
+      if (!p.length) return;
+      s += `<polyline points="${p.map(q => `${x(q.x)},${y(q.y)}`).join(" ")}" fill="none" ` +
+        `stroke="${sr.color}" stroke-width="2"${sr.dash ? ' stroke-dasharray="5 4"' : ""}/>`;
+      p.forEach(q => s += `<circle cx="${x(q.x)}" cy="${y(q.y)}" r="3" fill="${sr.color}" ` +
+        `data-tip="${esc(`<b>${sr.label}</b><br>${o.xlabel}: ${q.x}<br>` +
+        `${(o.yfmt || num)(q.y)}${q.n != null ? ` (n ${q.n})` : ""}`)}"/>`);
+      let ly = y(p[p.length - 1].y) + 4;
+      while (used.some(u => Math.abs(u - ly) < 13)) ly += 13;
+      used.push(ly);
+      s += `<text x="${W - R + 6}" y="${ly}" fill="${sr.color}">${esc(sr.label)}</text>`;
+    });
+    return s + "</svg>";
+  }
+
+  function heatmap(cp) {
+    const ms = cp.methods, n = ms.length, C = 92, L = 92, T = 26;
+    const W = L + n * C + 4, H = T + n * 44 + 4;
+    const cell = (a, b) => cp.cells.find(c => (c.x === a && c.y === b) || (c.x === b && c.y === a));
+    const ext = Math.max(...cp.cells.map(c => Math.abs(c.mean)), 0.02);
+    let s = `<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W * 1.3}px" ` +
+      `role="img" aria-label="Cross-play matrix">`;
+    ms.forEach((m, j) => s += `<text x="${L + j * C + C / 2}" y="16" text-anchor="middle">` +
+      `${esc(m)}</text>`);
+    ms.forEach((a, i) => {
+      s += `<text x="${L - 8}" y="${T + i * 44 + 26}" text-anchor="end">${esc(a)}</text>`;
+      ms.forEach((b, j) => {
+        const c = cell(a, b); if (!c) return;
+        const al = Math.min(Math.abs(c.mean) / ext, 1) * 0.55 + 0.05;
+        const fill = (c.mean >= 0 ? POS : NEG) + al.toFixed(2) + ")";
+        const tipText = `<b>${a} + ${b}</b> vs ${cp.reference} ${cp.reference}<br>` +
+          `${num(c.mean)} ± ${num(c.se)} points per deal` +
+          (c.partner_effect != null ? `<br>partner effect ${num(c.partner_effect)}` : "") +
+          (c.match_win != null ? `<br>match win ${pct(c.match_win)}` : "");
+        s += `<rect x="${L + j * C + 2}" y="${T + i * 44 + 2}" width="${C - 4}" height="40" ` +
+          `rx="4" fill="${fill}" ${a === b ? 'stroke="var(--text-2)" stroke-width="1"' : ""} ` +
+          `data-tip="${esc(tipText)}"/>` +
+          `<text x="${L + j * C + C / 2}" y="${T + i * 44 + 20}" text-anchor="middle">` +
+          `${c.mean >= 0 ? "+" : ""}${num(c.mean)}</text>` +
+          `<text x="${L + j * C + C / 2}" y="${T + i * 44 + 35}" text-anchor="middle" ` +
+          `class="se" style="font-size:11px">± ${num(c.se)}</text>`;
+      });
+    });
+    return s + "</svg>";
+  }
+
+  function tournamentView() {
+    if (!MT.length) return `<div class="card"><p class="note">No tournament runs yet: ` +
+      `<code>uv run python scripts/four_handed/methods.py tournament ...</code></p></div>`;
+    if (state.trun >= MT.length) state.trun = 0;
+    const t = MT[state.trun], m = t.manifest, cp = t.crossplay;
+    const diag = cp.methods.map(x => cp.cells.find(c => c.x === x && c.y === x)).filter(Boolean)
+      .sort((a, b) => b.mean - a.mean);
+    const heads = t.matches.filter(x => x.group !== "crossplay");
+    let s = `<div class="controls"><label class="sub" for="trunsel">Tournament</label>` +
+      `<select id="trunsel">` + MT.map((x, i) => `<option value="${i}"` +
+      `${i === state.trun ? " selected" : ""}>${esc(x.run_id)} · ${x.manifest.n_pairs} pairs` +
+      `</option>`).join("") + `</select></div>`;
+    s += `<div class="tiles">` + tile("deal pairs per match", m.n_pairs, `seeds from ${m.seed}`) +
+      tile("PIMC worlds", m.n_worlds ?? "&ndash;", "per card decision") +
+      tile("matches", t.matches.length, `${cp.cells.length} cross-play cells`) +
+      tile("elapsed", m.elapsed_seconds == null ? "&ndash;" : `${Math.round(m.elapsed_seconds)}s`,
+        `${m.workers} workers · ${esc((m.git_sha || "?").slice(0, 7))}` +
+        `${m.git_dirty ? " (dirty)" : ""}`) + `</div>`;
+    if (cp.cells.length) s += `<div class="grid wide" style="margin-top:14px"><div class="card">` +
+      `<h3>Points per deal against ${esc(cp.reference)}</h3>` +
+      diffBars(diag.map(c => ({ label: c.x, mean: c.mean, se: c.se,
+        tip: `${esc(METHOD_NOTE[c.x] || "")}<br>match win ${pct(c.match_win)}` }))) +
+      `<p class="note">Each method partnered with itself against two ${esc(cp.reference)} ` +
+      `bots, on the same duplicate deals (each deal played twice with the teams swapped). ` +
+      `Bars show ± 1 paired SE. ${esc(cp.reference)} against itself is exactly 0.</p></div>` +
+      `<div class="card"><h3>Cross-play: unfamiliar partners</h3>` + heatmap(cp) +
+      `<p class="note">Row method partnered with column method, against two ` +
+      `${esc(cp.reference)} bots (points per deal ± paired SE). The diagonal is the ` +
+      `ranking on the left; off the diagonal, a partner effect (hover) well below 0 means ` +
+      `the two methods' bids or play do not mix.</p></div></div>`;
+    if (heads.length) s += `<div class="card" style="margin-top:14px"><h3>Head to head</h3>` +
+      table([
+        { label: "match", fmt: r => esc(r.label) },
+        { label: "pairs", fmt: r => r.n_pairs },
+        { label: "points per deal", fmt: r => pm(r.ppd.mean, r.ppd.se) },
+        { label: "with control variate", fmt: r => r.ppd_cv.mean == null ? "&ndash;" :
+            pm(r.ppd_cv.mean, r.ppd_cv.se) },
+        { label: "single game (no duplicate)", title: "game 1 of each pair only",
+          fmt: r => pm(r.single.mean, r.single.se) },
+        { label: "single + control variate", fmt: r => r.single.cv.mean == null ?
+            "&ndash;" : pm(r.single.cv.mean, r.single.cv.se) },
+        { label: "match win", fmt: r => pct(r.match_win) },
+        { label: "A makes trump", fmt: r => pct(r.make_rate) },
+        { label: "A alone", fmt: r => pct(r.alone_rate) },
+      ], heads) + `<p class="note">Team A's net points per deal over team B. A bot ` +
+      `against itself should give 0 within its SE. The single-game columns use only the ` +
+      `first game of each pair, to show what duplicate deals save; the control variate is ` +
+      `the deal's double-dummy value under heuristic bids. Match win: the chance to win a ` +
+      `match to 10 implied by the hand results, assuming independent hands.</p></div>`;
+    s += `<div class="card" style="margin-top:14px"><h3>All matches</h3>` + table([
+      { label: "match", fmt: r => esc(r.label) },
+      { label: "pairs", fmt: r => r.n_pairs },
+      { label: "points per deal", fmt: r => pm(r.ppd.mean, r.ppd.se) },
+      { label: "match win", fmt: r => pct(r.match_win) },
+      { label: "A makes trump", fmt: r => pct(r.make_rate) },
+      { label: "A alone", fmt: r => pct(r.alone_rate) },
+    ], t.matches) + `<ul class="notes">` + (m.notes || []).map(n => `<li>${esc(n)}</li>`)
+      .join("") + `</ul></div>`;
+    return s;
+  }
+
+  function cfrView() {
+    if (!MC.length) return `<div class="card"><p class="note">No CFR bidding runs yet: ` +
+      `<code>uv run python scripts/four_handed/methods.py train ...</code></p></div>`;
+    if (state.crun >= MC.length) state.crun = 0;
+    const c = MC[state.crun], m = c.manifest, last = c.curve[c.curve.length - 1] || {};
+    const roles = Object.keys(c.calls);
+    if (!roles.includes(state.crole)) state.crole = roles[0];
+    const r = c.calls[state.crole];
+    let s = `<div class="controls"><label class="sub" for="crunsel">CFR run</label>` +
+      `<select id="crunsel">` + MC.map((x, i) => `<option value="${i}"` +
+      `${i === state.crun ? " selected" : ""}>${esc(x.run_id)} · ${x.manifest.n_deals} deals` +
+      `</option>`).join("") + `</select></div>`;
+    s += `<div class="tiles">` + tile("training deals", m.n_deals, `${esc(m.weighting)} CFR`) +
+      tile("infosets", m.infosets, esc(m.abstraction)) +
+      tile("probe gain (fit)", num(last.gain_fit, 4), "upper bound, points per deal") +
+      tile("probe gain (held out)", num(last.gain_held_out, 4), "lower bound") +
+      tile("elapsed", m.elapsed_seconds == null ? "&ndash;" : `${Math.round(m.elapsed_seconds)}s`,
+        `${m.workers} workers`) + `</div>`;
+    const pts = k => c.curve.filter(p => p.iterations > 0).map(p => ({ x: p.iterations, y: p[k] }));
+    s += `<div class="grid wide" style="margin-top:14px"><div class="card">` +
+      `<h3>Exploitability probe during training</h3>` + lineChart([
+        { label: "fit deals", color: "var(--series-1)", points: pts("gain_fit") },
+        { label: "held-out deals", color: "var(--ref)", dash: true, points: pts("gain_held_out") },
+      ], { logx: true, xlabel: "training deals", ylabel: "best-response gain per deal" }) +
+      `<p class="note">Gain of a single-seat best response over the abstraction (the other ` +
+      `three seats fixed to the average strategy), averaged over the four positions. On ` +
+      `the deals it is fitted to it is biased up; on held-out deals it is a lower bound. ` +
+      `Before training (uniform bids) the gain is ${num((c.curve[0] || {}).gain_fit, 2)}.` +
+      `</p></div><div class="card"><h3>Call rates: CFR against the point count</h3>` + table([
+        { label: "role", fmt: x => esc(rl(x.role)) },
+        { label: "CFR calls", fmt: x => pct(x.call) },
+        { label: "CFR alone", fmt: x => pct(x.alone) },
+        { label: "heuristic calls", fmt: x => pct(x.heuristic_call) },
+      ], roles.map(k => ({ role: k, ...c.calls[k] })), { hl: x => x.role === state.crole }) +
+      `<p class="note">Every role on ${r.n} held-out deals, earlier seats forced to pass ` +
+      `(as in the bidding study). Heuristic: order up at ${H.order}, call at ${H.call}.` +
+      `</p></div></div>`;
+    const by = r.by_count.filter(b => b.n >= 30);
+    const t = r.heuristic_t;
+    s += `<div class="card" style="margin-top:14px"><h3>Call probability by point count</h3>` +
+      `<div class="controls"><div class="tabs" id="croletabs">` + roles.map(k =>
+        `<button data-crole="${k}" aria-pressed="${state.crole === k}">${esc(rl(k))}</button>`)
+        .join("") + `</div></div>` + lineChart([
+        { label: "CFR call", color: "var(--series-1)",
+          points: by.map(b => ({ x: b.count, y: b.call, n: b.n })) },
+        { label: "CFR alone", color: "var(--text-2)",
+          points: by.map(b => ({ x: b.count, y: b.alone, n: b.n })) },
+        ...(t == null ? [] : [{ label: `heuristic (${t})`, color: "var(--ref)", dash: true,
+          points: by.map(b => ({ x: b.count, y: b.count >= t ? 1 : 0 })) }]),
+      ], { xlabel: "bid_count", ylabel: "probability", ylo: 0, yhi: 1, yfmt: v => pct(v, 0) }) +
+      `<p class="note">${esc(rl(state.crole, 1))}: the CFR policy's probability of bidding ` +
+      `(alone included) at each point count, counts with n ≥ 30. A threshold rule is a step ` +
+      `from 0 to 1; the bidding pilot's best thresholds are in the threshold section above.` +
+      `</p></div>`;
+    return s;
+  }
+
+  function methodsView() {
+    return h("h2", 'id="methods"', "Methods: M0&ndash;M3") +
+      `<p class="sub">` + ["M0", "M1", "M2", "M3"].map(k => `<b>${k}</b> ${METHOD_NOTE[k]}`)
+        .join(" · ") + `</p>` + tournamentView() + h("h2", "", "CFR bidding (M2)") + cfrView();
+  }
+
+  function bindMethods() {
+    const ts = document.getElementById("trunsel");
+    if (ts) ts.onchange = e => { state.trun = +e.target.value; render(); };
+    const cs = document.getElementById("crunsel");
+    if (cs) cs.onchange = e => { state.crun = +e.target.value; render(); };
+    app.querySelectorAll("#croletabs button").forEach(b =>
+      b.onclick = () => { state.crole = b.dataset.crole; render(); });
+  }
+  function render() {
+    if (!D.runs.length) {
+      app.innerHTML = `<p class="empty">No finished four-handed bidding studies under ` +
+        `${esc(D.results_dir)}. Run <code>uv run cardsim study --config ` +
+        `configs/four_handed_euchre.toml ...</code>, then <code>uv run cardsim dashboard ` +
+        `--variant four_handed</code>.</p>` + methodsView() + skipped4();
+      bindMethods();
+      return;
+    }
+    const run = D.runs[state.run];
+    const roles = D.roles.filter(k => run.roles[k]);
+    if (!roles.includes(state.role)) state.role = roles[0];
+    const r = run.roles[state.role];
+    let s = comparison4();
+    s += `<div class="controls"><label class="sub" for="runsel">Run</label>` +
+      `<select id="runsel">` + D.runs.map((x, i) =>
+        `<option value="${i}"${i === state.run ? " selected" : ""}>${esc(x.run_id)} · ` +
+        `${x.manifest.n_deals} deals &times; ${x.manifest.n_samples} worlds</option>`).join("") +
+      `</select></div>`;
+    s += metadata4(run);
+    s += seatTable(run);
+    s += `<h2>By seat and round</h2><div class="controls"><div class="tabs" id="roletabs">` +
+      roles.map(k => `<button data-role="${k}" aria-pressed="${state.role === k}" ` +
+        `title="${esc(rl(k, 1))}">${esc(rl(k))}</button>`).join("") + `</div></div>`;
+    s += `<p class="sub">${esc(rl(state.role, 1))}</p><div class="tiles">` +
+      tile("decisions", r.n, `${r.n_reached} reached`) +
+      tile("best bid is a call", pct(r.all.call_rate.rate), `± ${pct(r.all.call_rate.se)}`) +
+      tile("best bid is alone", pct(r.all.alone_rate.rate), `± ${pct(r.all.alone_rate.se)}`) +
+      tile("mean EV of best bid", num(r.all.best_ev.mean), `± ${num(r.all.best_ev.se)}`) +
+      (r.all.pass_ev ? tile("pass EV", num(r.all.pass_ev.mean), `± ${num(r.all.pass_ev.se)}`)
+        : "") +
+      tile("heuristic EV lost", num(r.all.heuristic_ev_lost.mean),
+           `± ${num(r.all.heuristic_ev_lost.se)}`) +
+      (state.role.startsWith("r2") ? tile("best call in the count's suit",
+        pct(r.bid_suit_best.rate), `± ${pct(r.bid_suit_best.se)}`) : "") + `</div>`;
+    s += `<div class="grid" style="margin-top:14px"><div class="card"><h3>Best bid</h3>` +
+      barChart(r.best_kind) + `<p class="note">Call = a partnered bid (order up or a ` +
+      `named suit).</p></div></div>`;
+    s += thresholdView(r, state.role);
+    s += aloneView(r);
+    s += samplingView(r, run);
+    s += methodsView();
+    s += skipped4();
+    app.innerHTML = s;
+    bindMethods();
+    document.getElementById("runsel").onchange = e => { state.run = +e.target.value; render(); };
+    app.querySelectorAll("#roletabs button").forEach(b =>
+      b.onclick = () => { state.role = b.dataset.role; render(); });
+  }
+  function skipped4() {
+    if (!D.skipped.length) return "";
+    return `<p class="note">Skipped: ` + D.skipped.map(k =>
+      `${esc(k.run_id)} (${esc(k.reason)})`).join("; ") + `</p>`;
+  }
+
+  app.addEventListener("mousemove", e => {
+    const t = e.target.closest("[data-tip]");
+    if (t) showTip(e, t.getAttribute("data-tip")); else hideTip();
+  });
+  app.addEventListener("mouseleave", hideTip);
+  addEventListener("scroll", hideTip, { passive: true });
+  render();
+})();
+"""
+"""str: The four-handed page's sections (after :data:`_JS_HEAD`)."""
+
+_JS = _JS_HEAD + _JS_TWO
+"""str: The two-handed page's script."""

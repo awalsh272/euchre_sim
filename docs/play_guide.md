@@ -4,7 +4,7 @@ Three rules for leading, one habit for following, and a correction for reading t
 opponent. Each is measured by playing whole hands out from each player's own view (no
 peeking), paired deal by deal against the built-in heuristic player. Method, tables and
 caveats: [findings/play_rules.md](findings/play_rules.md). The rules are
-`RulePlayAgent` in `cardsim.games.euchre.agents` (`cardsim play-web --bot rules`).
+`RulePlayAgent` in `cardsim.games.euchre.two_handed.agents` (`cardsim play-web --bot rules`).
 
 Words used below:
 

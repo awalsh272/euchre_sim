@@ -3,17 +3,17 @@ from functools import partial
 import numpy as np
 import pytest
 
-from cardsim.games.euchre.agents import HeuristicAgent
-from cardsim.games.euchre.config import TwoHandedEuchreConfig
-from cardsim.games.euchre.dd import (
+from cardsim.games.euchre.two_handed.agents import HeuristicAgent
+from cardsim.games.euchre.two_handed.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.two_handed.dd import (
     DoubleDummySolver,
     evaluate_play,
     make_solver,
     play_metrics,
     with_call,
 )
-from cardsim.games.euchre.dd_numba import NumbaDoubleDummySolver
-from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre
+from cardsim.games.euchre.two_handed.dd_numba import NumbaDoubleDummySolver
+from cardsim.games.euchre.two_handed.game import Phase, TwoHandedEuchre
 from cardsim.solvers.minimax import Minimax
 from cardsim.solvers.pimc import pimc
 

@@ -2,7 +2,7 @@
 
 Run: `cardsim study --n 2000 --samples 200 --seed 0` with configs/two_handed_euchre.toml. 4000 records (2000 deals x {non_dealer, dealer_stuck}). pass_mode=heuristic, 200 sampled worlds per option (world_mode=sample on every row), numba backend, 10 workers. **Wall time 2348.9 s (~39 min)**, which is longer than the ~15 min estimate. git_sha be575cc, clean tree.
 
-Reproduce: `uv run --with tabulate python scripts/analyse_bid_study.py pilot_2k_w200` (prints every table in this report and a few more).
+Reproduce: `uv run --with tabulate python scripts/two_handed/analyse_bid_study.py pilot_2k_w200` (prints every table in this report and a few more).
 
 The ± values are standard errors across deals. They include PIMC noise but not model bias.
 
@@ -216,7 +216,7 @@ The value of passing depends on how the dealer picks trump once stuck. The same 
 - `pilot_2k_w200_omni`: all 2000 deals with `pass_mode=omniscient`, a dealer who sees every card. The call EVs are identical to the pilot row for row, so only the pass value differs.
 - `pilot_300_w200_nested`: the first 300 deals with `pass_mode=nested` and 20 inner worlds, a dealer who runs PIMC from their own view. This is the realistic model. It draws its worlds in a different order, so its call EVs differ by noise only.
 
-Reproduce: `uv run python scripts/compare_pass_modes.py pilot_2k_w200 pilot_2k_w200_omni pilot_300_w200_nested`.
+Reproduce: `uv run python scripts/two_handed/compare_pass_modes.py pilot_2k_w200 pilot_2k_w200_omni pilot_300_w200_nested`.
 
 On the 300 common deals:
 

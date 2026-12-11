@@ -9,9 +9,9 @@ from typing import Any
 import numpy as np
 
 from cardsim.core.cards import popcount
-from cardsim.games.euchre.dd import evaluate_play
 from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
-from cardsim.games.euchre.two_handed import Phase, TwoHandedEuchre, TwoHandedState
+from cardsim.games.euchre.two_handed.dd import evaluate_play
+from cardsim.games.euchre.two_handed.game import Phase, TwoHandedEuchre, TwoHandedState
 from cardsim.solvers.pimc import ActionStats, PIMCResult, pimc
 
 __all__ = ["PlayRecommendation", "recommend_play"]
@@ -130,7 +130,7 @@ def recommend_play(
         opponent's hand (sampled worlds are drawn from that distribution with
         :meth:`TwoHandedEuchre.determinize_trump_weighted`; enumerated worlds are
         weighted). ``None`` (the default) samples uniformly, as before. See
-        :data:`cardsim.analysis.play_features.TRUMP_WEIGHTS` for values by bid.
+        :data:`cardsim.analysis.two_handed.play_features.TRUMP_WEIGHTS` for values by bid.
 
     Returns
     -------

@@ -1,4 +1,4 @@
-# Study results schema (version 1.0)
+# Study results schema (version 1.3)
 
 `uv run cardsim study` (or `cardsim.analysis.study.run_study`) writes one folder per run:
 
@@ -36,11 +36,11 @@ These parse empty cells as NaN.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `schema_version` | str | Layout version (`"1.2"`; `"1.1"` runs have no `suit_rule` or `linear_suit` and used `suit_strength`; `"1.0"` runs also have no `heuristic_rule`). |
+| `schema_version` | str | Layout version (`"1.3"`: adds four-handed studies (below) and `StudySpec.game`; the two-handed layout is unchanged from `"1.2"`; `"1.1"` runs have no `suit_rule` or `linear_suit` and used `suit_strength`; `"1.0"` runs also have no `heuristic_rule`). |
 | `run_id` | str | Folder name. The default is `<UTC time>_bid_n<deals>_w<samples>_s<seed>_<pass_mode>`. |
 | `kind` | str | `"bid_study"`. |
 | `created_at` | str | ISO-8601 UTC time the run finished. |
-| `game` | str | Registry name, `"two_handed_euchre"`. |
+| `game` | str | Registry name: `"two_handed_euchre"` (this section) or `"four_handed_euchre"` (see "Four-handed studies"). Missing means two-handed. Runs of different games are never pooled. |
 | `config` | object | Every rule option (`TwoHandedEuchreConfig` fields), with defaults filled in. |
 | `config_path` | str or null | TOML file the rules came from, if any (for reference only; `config` is authoritative). |
 | `heuristic_rule` | str | The rule `HeuristicAgent` used for `heuristic_action` (`HeuristicAgent(suit_rule=...).rule_name`, e.g. `"count>=11 in the linear suit"`; 1.1 runs: `"count>=11 in the suit_strength suit"`). Added in 1.1; the dashboard reads a missing value as `"suit_strength>=6"` and pools only runs with the same rule. |
@@ -141,3 +141,65 @@ query.call_success_rate(df, "best_call", decision_role="non_dealer", trumps_hear
 Filter values: a scalar means equality, `(low, high)` an inclusive range (`None` =
 open), a list or set membership, and a callable a custom mask. See the
 [query module](../src/cardsim/analysis/query.py) docstring.
+
+## Four-handed studies
+
+`cardsim study --config configs/four_handed_euchre.toml` (or `StudySpec(game=
+"four_handed_euchre")`) writes the same two files with a different records layout. Written
+by [src/cardsim/analysis/four_handed/study.py](../src/cardsim/analysis/four_handed/study.py).
+
+### manifest.json
+
+Every field above, with these differences: `game` is `"four_handed_euchre"`; `config`
+holds `FourHandedEuchreConfig`; `pass_mode` is `heuristic` (the only mode: every bid after
+a pass is `HeuristicAgent`'s, the bidder's later turns included); `suit_rule`,
+`mode`, `max_exhaustive` and `nested_samples` are recorded but unused; `n_records` is
+8 × `n_deals`. Added:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `heuristic_rule` | str | `HeuristicAgent`'s thresholds, e.g. `"order up at bid_count>=12, call at >=11, alone at >=17 with the right bower"`. |
+| `worlds` | str | How the hidden hands are drawn: `"uniform"` (no inference from earlier passes). Runs with other world models are compared with uniform ones, never pooled with them. |
+| `roles` | list of str | The decision roles, in bidding order. |
+
+### records.csv
+
+Each deal gives eight rows, one per `decision_role`: `r1_seat1`, `r1_seat2`, `r1_seat3`,
+`r1_dealer` (round 1, seat 1 sits left of the dealer and seat 2 is the dealer's partner),
+then `r2_seat1`, `r2_seat2`, `r2_seat3`, `r2_dealer_stuck` (round 2). Each role is reached
+by making every earlier seat pass, whatever it holds, so every role sees random hands.
+Each row's evaluation uses the deal's seed. Without stick-the-dealer the last role may
+pass.
+
+| Column | Type | Meaning |
+|---|---|---|
+| `deal_index`, `seed` | int | As above. |
+| `decision_role` | str | One of the eight roles. |
+| `round` | int | 1 or 2. |
+| `position` | int | Seats after the dealer: 1, 2, 3, or 4 for the dealer. |
+| `dealer`, `player` | int | Dealer and bidder seats (0–3; 0 and 2 are partners). |
+| `reached` | 0/1 | 1 when every earlier seat's `HeuristicAgent` bid is a pass: the rows a table of heuristic bots reaches. |
+| `hand` | str | Bidder's 5 cards. |
+| `upcard`, `up_suit` | str | The turned-up card and its suit. |
+| `trumps_<suit>`, `right_<suit>`, `left_<suit>`, `off_aces_<suit>` | int | As in two-handed, for the bidder's 5 cards. |
+| `count_<suit>` | int | `hand_count(hand, suit)`: the point count without round-1 adjustments. |
+| `bid_suit` | str | The suit the heuristic would name: the upcard's in round 1; in round 2 the other suit with the highest `count_<suit>` (ties to the lower suit). |
+| `bid_count` | int | `bid_count(state, player, bid_suit)`: the count with round-1 adjustments (who gets the upcard; the dealer counts the hand after picking up and discarding). |
+| `bid_right` | 0/1 | The bidder holds the right bower of `bid_suit` (the dealer in round 1: counting the upcard). |
+| `heuristic_action` | str | `HeuristicAgent`'s bid (an option name below). |
+
+Option values, for each `<opt>` in `order_up`, `order_up_alone`, `<suit>`,
+`<suit>_alone` (each of `clubs`, `diamonds`, `hearts`, `spades`) and `pass`; NaN where the
+option is not legal (round-1 rows have only `order_up*` and `pass`, round-2 rows the
+three other suits, the stuck dealer no `pass`):
+
+| Column | Type | Meaning |
+|---|---|---|
+| `ev_<opt>`, `ev_se_<opt>` | float | Mean net points of the bidder's **side** (positive when the partnership gains), and SE. |
+| `p_make_<opt>`, `p_march_<opt>`, `p_euchred_<opt>` (+ `_se_`) | float | Of whichever side makes trump (for `pass`: the side that names trump later; 0 if nobody does). |
+| `p_win_<opt>` (+ `_se_`) | float | P(the bidder's side scores the hand). |
+| `tricks_<opt>` | float | Mean tricks of the making side, out of 5. |
+
+Decision summary: `best_action` (highest `ev_<opt>`, ties to the lower action number),
+`best_ev`, `best_call` (best option other than `pass`), `best_call_ev`, `n_worlds`,
+`world_mode` (`sample`).

@@ -25,7 +25,7 @@ the base run's playout already gives the result for both rules. Each new playout
 the base run's seed, random streams, worlds and config, so every comparison is paired
 deal by deal. The changed contracts are also solved double-dummy on the true deal.
 
-**The linear rule** is the one from `scripts/suit_choice.py`. A regression predicts the
+**The linear rule** is the one from `scripts/two_handed/suit_choice.py`. A regression predicts the
 study EV of each candidate suit from its visible features (11 features: trumps, bowers,
 trump honours, off-suit aces, voids, the opponent's face-up trumps and bowers, trumps in
 hand), and the rule picks the suit with the highest prediction. It is fitted separately
@@ -166,9 +166,9 @@ The agent defaults are unchanged: that is the owner's decision.
 
 ```bash
 # about 0.4 s wall per differing deal on 10 cores; resumes if interrupted
-uv run python scripts/suit_rule_playouts.py run --base playouts_6k_w100 \
+uv run python scripts/two_handed/suit_rule_playouts.py run --base playouts_6k_w100 \
     --run-id suit_playouts_6k_w100 --workers 10
-uv run --with tabulate python scripts/suit_rule_playouts.py analyse suit_playouts_6k_w100
+uv run --with tabulate python scripts/two_handed/suit_rule_playouts.py analyse suit_playouts_6k_w100
 ```
 
 `results/suit_playouts_6k_w100/` holds `picks.csv` (one row per deal: each role's

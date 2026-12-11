@@ -6,12 +6,13 @@ import urllib.request
 import pytest
 
 from cardsim.assistant import ScriptedBackend
-from cardsim.assistant.tools import get_advice, review_bid
+from cardsim.assistant.two_handed.tools import get_advice, review_bid
 from cardsim.games.euchre import TwoHandedEuchre
-from cardsim.games.euchre.config import TwoHandedEuchreConfig
-from cardsim.games.euchre.tracker import parse_card
-from cardsim.games.euchre.two_handed import Phase
-from cardsim.web.server import WebGame, make_server
+from cardsim.games.euchre.two_handed.config import TwoHandedEuchreConfig
+from cardsim.games.euchre.two_handed.game import Phase
+from cardsim.games.euchre.two_handed.tracker import parse_card
+from cardsim.web.server import make_server
+from cardsim.web.two_handed import WebGame
 
 
 @pytest.mark.parametrize("timing", ["after_trick", "immediate"])
@@ -289,7 +290,7 @@ def test_coach_effort_setting():
 
 
 def test_pimc_opponent_plays_a_hand():
-    from cardsim.games.euchre.agents import PIMCAgent
+    from cardsim.games.euchre.two_handed.agents import PIMCAgent
 
     g = WebGame(seed=6, bot="pimc")
     assert isinstance(g.bot, PIMCAgent) and g.view()["bot"] == "pimc"
@@ -318,7 +319,7 @@ def test_dashboard_page_is_cached_on_disk(tmp_path, monkeypatch):
     (run / "manifest.json").write_text("{}")
     calls = []
 
-    def fake_data(results_dir):
+    def fake_data(results_dir, **kw):
         calls.append(results_dir)
         return {}
 
@@ -337,7 +338,75 @@ def test_dashboard_page_is_cached_on_disk(tmp_path, monkeypatch):
 def test_dashboard_without_writable_folder_still_serves(tmp_path, monkeypatch):
     from cardsim.web import server
 
-    monkeypatch.setattr(server, "dashboard_data", lambda d: {})
+    monkeypatch.setattr(server, "dashboard_data", lambda d, **kw: {})
     monkeypatch.setattr(server, "render_html", lambda data, nav: "page")
     (tmp_path / ".dashboard-cache").write_text("not a folder")
     assert server._Dashboard(str(tmp_path)).page() == b"page"
+
+
+def test_variant_games_keep_both_matches():
+    from cardsim.web.four_handed import FourHandedWebGame
+    from cardsim.web.variants import VariantGames
+
+    built = []
+
+    def two():
+        built.append("two")
+        return WebGame(seed=1, samples=10)
+
+    def four():
+        built.append("four")
+        return FourHandedWebGame(seed=1, samples=10, bot="heuristic")
+
+    vg = VariantGames({"two_handed": two, "four_handed": four})
+    assert built == ["two"] and vg.view()["variant"] == "two_handed"
+    assert vg.view()["variants"] == {"two_handed": "Two-handed euchre",
+                                     "four_handed": "Four-handed euchre"}  # fmt: skip
+    vg.act(vg.view()["legal_moves"][0])
+    log2 = vg.view()["log"]
+    vg.set_variant("four_handed")
+    assert built == ["two", "four"] and vg.view()["variant"] == "four_handed"
+    assert vg.view()["scores"] == {"us": 0.0, "them": 0.0}
+    vg.act(vg.view()["legal_moves"][-1])
+    vg.set_variant("two_handed")
+    assert vg.view()["log"] == log2 and built == ["two", "four"]
+    vg.session.max_samples = 50  # delegated to the current game
+    assert vg.current.session.max_samples == 50
+    with pytest.raises(ValueError):
+        vg.set_variant("six_handed")
+
+
+def test_http_variant_switch():
+    from cardsim.web.four_handed import FourHandedWebGame
+    from cardsim.web.variants import VariantGames
+
+    vg = VariantGames({"two_handed": lambda: WebGame(seed=1, samples=10),
+                       "four_handed": lambda: FourHandedWebGame(seed=2, samples=10,
+                                                                bot="heuristic")})  # fmt: skip
+    srv = make_server(vg, port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{srv.server_address[1]}"
+    try:
+        state = json.loads(call(url + "/api/state")[1])
+        assert state["variant"] == "two_handed" and len(state["variants"]) == 2
+        status, body = call(url + "/api/variant", {"variant": "four_handed"})
+        state = json.loads(body)["state"]
+        assert status == 200 and state["variant"] == "four_handed" and state["coach"] is False
+        status, body = call(url + "/api/hint", {"samples": 10})
+        assert status == 200 and json.loads(body)["advice"]["decision"] == "bid"
+        status, body = call(url + "/api/act", {"move": state["legal_moves"][0]})
+        assert status == 200
+        status, body = call(url + "/api/chat", {"message": "hi"})
+        assert status == 400 and "coach is off" in json.loads(body)["error"]  # no --backend
+        assert call(url + "/api/variant", {"variant": "nope"})[0] == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    srv = make_server(WebGame(seed=1), port=0)  # a plain game has one variant
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        url = f"http://127.0.0.1:{srv.server_address[1]}"
+        assert call(url + "/api/variant", {"variant": "four_handed"})[0] == 400
+    finally:
+        srv.shutdown()
+        srv.server_close()

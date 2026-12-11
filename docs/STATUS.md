@@ -32,9 +32,16 @@ that changes it. For commands, the architecture map and conventions see
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-06)
+## Current state (2026-12-11)
 
-Released **0.8.1** (tag `v0.8.1`): FAQ wording for the bid-weighted play worlds
+Releasing **0.9.0** (tag `v0.9.0`): four-handed euchre in the web app (variant menu,
+four-seat board, CFR bidding by default for bots, hints, reviews and the 4h coach line),
+the four-handed studies and methods tournament, the **hand log** (every match hand logged,
+locally too, tagged `environment`), and `cardsim players` with the local Players page
+(PRs #67 to #78, listed under `feature/...` below). The Players page stays local-only on
+the hosted site. The `coach-4h` line is not pushed to Langfuse yet, so the hosted 4h coach
+uses its bundled default (`4h-1.1.0`). On top of
+**0.8.1** (tag `v0.8.1`): FAQ wording for the bid-weighted play worlds
 and the Dealing… wait (under "In 0.8.1" below), on top of **0.8.0** (tag `v0.8.0`): advice (Hint panel, coach, reviews) weighting
 card-play worlds by the opponent's bid, `PIMCAgent(worlds="bid")`, the Dealing… spinner
 and Fly suspend-when-idle (under "In 0.8.0" below), on top of **0.7.0** (tag `v0.7.0`):
@@ -61,10 +68,10 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   given, and the system prompt forbids guessing cards.
 - `feature/project-docs`: this status file (replacing the untracked HANDOFF.md), design
   gotchas in AGENTS.md, the `study` project skill, pooled runs in
-  `scripts/analyse_bid_study.py`, and the live coach suite `pytest -m live` (3 scripted
+  `scripts/two_handed/analyse_bid_study.py`, and the live coach suite `pytest -m live` (3 scripted
   conversations against Haiku; it catches the invented-card bug on the old code).
-- `feature/learned-rules`, `feature/player-rules`: `scripts/suit_choice.py` and
-  `scripts/call_rule.py` (shared helpers in `scripts/study_common.py`) fit readable
+- `feature/learned-rules`, `feature/player-rules`: `scripts/two_handed/suit_choice.py` and
+  `scripts/two_handed/call_rule.py` (shared helpers in `scripts/two_handed/study_common.py`) fit readable
   suit-choice and call/pass rules, score them out of fold against the current agent, and
   print player guides (point count, call/pass chart, tree-size curve).
   `docs/prior_work.md` surveys prior work on turning solver output into player rules.
@@ -91,7 +98,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   deals; `pilot_2k_w200+ext_8k_w200` is the default view) and, for runs of 1,000+ deals,
   player guides: the call/pass point count with its gain at each total and out-of-fold
   gain over the current agent, cautious/aggressive thresholds, the trump x bower chart and
-  the suit-choice weights. The fitting code moved to `cardsim.analysis.guides` (the
+  the suit-choice weights. The fitting code moved to `cardsim.analysis.two_handed.guides` (the
   scripts' output is unchanged). The coach has an effort setting: `--effort` on
   `assistant` and `play-web`, and a selector in the coach panel.
 - `feature/review-bid`: the coach tool `review_bid` answers "did I call the right suit?"
@@ -105,7 +112,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   so the web game can use it. `feature/pimc-opponent`: `play-web` plays against
   `PIMCAgent` by default (about 0.1 s a move, up to ~2 s), switchable to the heuristic bot
   with `--bot` or the Opponent menu; the header wraps on narrow screens.
-- `feature/playout-rules` write-up: `scripts/playout_rules.py` played seeds 0–5999 of the
+- `feature/playout-rules` write-up: `scripts/two_handed/playout_rules.py` played seeds 0–5999 of the
   10k study out twice (call / pass) with `PIMCAgent` on both seats, 100 worlds per card
   (`results/playouts_6k_w100`, 8,350 s on 10 cores), written up in
   [docs/findings/playouts_6k_w100.md](findings/playouts_6k_w100.md). Under own-view play
@@ -113,7 +120,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
   12; 12 vs 11 +0.016 ± 0.009). Double-dummy play overstates the gain of calling by
   0.064 ± 0.017 per deal, concentrated at counts 9–13. Recommended threshold: 11 or 12
   (not 10).
-- `feature/suit-rule-playouts`: `scripts/suit_rule_playouts.py` played the same 6,000
+- `feature/suit-rule-playouts`: `scripts/two_handed/suit_rule_playouts.py` played the same 6,000
   deals out with the linear suit rule's suit wherever it differs from `suit_strength`
   (1,538 deals; `results/suit_playouts_6k_w100`, about 11 min on 10 cores), written up in
   [docs/findings/suit_rule_playouts.md](findings/suit_rule_playouts.md). The rule, fitted
@@ -149,7 +156,7 @@ Dashboard (listed under "In 0.4.0" below), on top of **0.3.1** (tag `v0.3.1`, th
 
 In 0.4.0 (since 0.3.1):
 
-- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/chance.py`, pure Python,
+- `feature/chance-flips` (Phase 0): `ChanceSolver` (`games/euchre/two_handed/chance.py`, pure Python,
   tested against a brute force) is an expectiminimax solver that keeps both hands known
   but draws face-down cards at random when they are revealed. Measured in
   [docs/findings/chance_flips_phase0.md](findings/chance_flips_phase0.md): about 80% of a
@@ -169,7 +176,7 @@ In 0.4.0 (since 0.3.1):
   study pass values are unaffected. A study's `heuristic_action` follows the agent of its
   day: schema 1.1 records the rule in the manifest (`heuristic_rule`; older manifests are
   read as `suit_strength>=6`), the dashboard shows it, and runs with different rules don't
-  pool. `scripts/playout_rules.py` pins the strength rule it was run against.
+  pool. `scripts/two_handed/playout_rules.py` pins the strength rule it was run against.
 - `feature/ci`: a GitHub Actions `check` job (ruff and pytest) on every PR, pre-commit
   ruff hooks, a PR template, and a ruleset that requires CI on `develop` and `main`, so
   merges go through PRs only.
@@ -206,6 +213,211 @@ In 0.5.0 (since 0.4.1):
   trick" banner, before the bot's next lead appears. Your cards are not playable during
   the pause; a click on the trick skips it. Undo and a new hand clear it.
 
+On `develop`, not released (since 0.8.1):
+
+- `feature/variant-layout` (PR0 of the four-handed plan,
+  [docs/four_handed_plan.md](four_handed_plan.md)): files only, no behaviour change.
+  Two-handed code moved into per-variant subpackages (`games/euchre/two_handed/`,
+  `analysis/two_handed/`, `assistant/two_handed/`, `assistant/coach_configs/two_handed/`,
+  `web/two_handed.py` with `WebGame`, `tests/two_handed/`, `scripts/two_handed/`), and
+  `cardsim/variants.py` registers the two-handed variant. Checked: the tools fingerprint
+  (`672dc18f8ca8`) and coach locks are unchanged, and a seeded 6-deal study gives a
+  byte-identical `records.csv` before and after.
+
+- `feature/four-handed-core` (PR1): four-handed partnership euchre's rules, solver and
+  bots, no app yet. `FourHandedEuchre` (stick the dealer, maker-only loners, the dealer
+  keeps the upcard, play to 10), exactly uniform `determinize` (checked by a chi-square
+  test against `enumerate_worlds`), a partnership double-dummy solver checked against
+  `Minimax` (which now accepts a game's `side()`) with a numba port (0.10 ms per solve
+  at the first trick, 11× Python), `HeuristicAgent` (M0, hand-set point count) and
+  `PIMCAgent` (M1), and `cardsim simulate --config configs/four_handed_euchre.toml`.
+  Pilot (1,000 duplicate deal pairs, seeds 100000+, 50 worlds): PIMC card play gains
+  **+0.049 ± 0.016** points per deal over the heuristic's play with the same bids. The
+  OpenSpiel cross-check in the plan was skipped (not installed). The heuristic's
+  thresholds are unfitted (round-1 order rate 60%, alone 7%, makers make it 88%).
+
+- `feature/four-handed-app` (PR2): **four-handed euchre in the web app.** The header
+  title is now a menu (Two-handed / Four-handed euchre); each keeps its own match in the
+  session (`VariantGames`, `/api/variant`, `play-web --variant`). The four-seat board:
+  partner North, bots West and East with dealer and maker chips, the upcard (turned up or
+  down), the trick by seat, bid buttons (Order up / Pick it up, alone, suits, Pass) and a
+  click-to-discard step. `FourHandedTracker`, `advise` (bid, discard, play) and
+  `review_hand` for four-handed give the Hint panel and **Review game** (your side's EV
+  and win chance); undo and practice deals (your 5 cards, the upcard, optional other
+  hands) work as in two-handed. No four-handed coach yet (PR3): the chat box says so.
+  `position_seed` moved to `analysis/seeds.py` (two-handed seeds unchanged). The FAQ has
+  a four-handed section; page and gate titles say "Euchre". Timing: a round-1 bid hint
+  at 200 worlds ~0.1 s warm (0.7 s cold), a review ~0.4 s. Known limits: worlds are
+  uniform (no inference from passes), a pass is valued with heuristic bidding after it,
+  and when your partner goes alone the whole hand plays out at once (the board then shows
+  only the last trick; the log has every card).
+
+- `feature/four-handed-studies` (PR4): **four-handed bidding studies and their
+  dashboard page.** `StudySpec.game` (default `two_handed_euchre`; a seeded two-handed
+  study's `records.csv` is byte-identical before and after) and `cardsim study --config
+  configs/four_handed_euchre.toml`. Eight roles per deal (`r1_seat1` … `r1_dealer`,
+  `r2_seat1` … `r2_dealer_stuck`), each reached by forcing the earlier seats to pass, so
+  every role sees random hands; a `reached` column marks the rows a table of heuristic
+  bots would reach (`analysis/four_handed/study.py`, schema 1.3). Runs are listed and
+  pooled per game (`list_runs(game=)`, `list-runs --game`; `load_pooled` refuses to mix
+  games; the two-handed coach's `lookup_study_stats` and `best_call_for` only read
+  two-handed runs). The four-handed page (`cardsim dashboard --variant four_handed`,
+  `/dashboard?variant=four_handed`; plain `/dashboard` follows the session's variant and
+  the nav links both pages): call rates by seat and round, order-up and call thresholds
+  on `bid_count`, alone thresholds, and all positions vs reached positions with room for
+  inference-weighted runs. The two-handed page is unchanged. Pilot `4h_pilot_2k_w200`
+  (345 s on 10 cores), [docs/findings/four_handed_pilot.md](findings/four_handed_pilot.md):
+  the heuristic bids about half as often as the solver; against heuristic bots the best
+  thresholds are order up at 10 (dealer 9) and call at 7–9 in round 2 (heuristic 12 / 11),
+  worth +0.01 to +0.11 per decision, and the dealer gains from going alone at 15
+  (+0.10 ± 0.01). Not adopted: double-dummy bias, each seat a best response to the
+  heuristic.
+
+- `feature/four-handed-coach` (PR3): **the four-handed coach.** Coach configs are now
+  per line (`coach_configs/two_handed/`, `coach_configs/four_handed/`), each with its
+  own lock, default version and tools fingerprint; four-handed versions are
+  `4h-X.Y.Z`, default `4h-1.0.0` (now `4h-1.1.0`, see below), and the Langfuse prompt is `coach-4h`
+  (`coach_registry.py --line`). Sessions own tool dispatch (`TableSession` /
+  `FourHandedSession` `tool_specs` and `run_tool`, the variant part `coach_tools`), so
+  the agent is variant-free. `assistant/four_handed/` has the tools (set up the hand,
+  record bids, discards and plays with the bid guard, `get_advice`, `review_bid`,
+  `review_play` (a discard is reviewed by naming its card), `review_hand`,
+  `explain_rules`) and plain-words reasons from the point count (order up 12, call 11,
+  alone 17 with the right bower). `odds_in_words` / `cost_in_words` moved to
+  `assistant/words.py`, the web chat to the `web/coach.py` mixin shared by both games.
+  The four-handed web game has the coach (chat, Clear, resets on new hand, undo and
+  practice deals); `cardsim assistant --variant four_handed`. Evals: `Case.variant`,
+  scorers dispatch on the table, `evals/coach/cases_4h.toml` (10 cases); live run
+  `CARDSIM_LIVE_COACH=4h-1.0.0 pytest -m live`: **10/10** on the second run (the first
+  run gave 6/10; fixed a scorer bug on "order up" and told the coach to record another
+  dealer's discard with no card). The two-handed tools fingerprint (`672dc18f8ca8`) and
+  locks are unchanged. Left: push `coach-4h` to Langfuse and label it `production`
+  (owner's call; until then the bundled 4h-1.0.0 is used), a Langfuse dataset for the
+  4h cases (`--upload` refuses them for now), study lookups for the four-handed coach
+  (PR4's runs are there: `list_runs(game="four_handed_euchre")`), and inference from passes in its worlds.
+
+- `feature/four-handed-methods` (PR5): **the four-handed method comparison M0–M3.**
+  `solvers/cfr.py` (generic external-sampling MCCFR, vanilla / Linear CFR / CFR+,
+  exact exploitability for small games; Kuhn poker reaches < 0.02),
+  `games/euchre/four_handed/cfr_bidding.py` (bidding abstraction of hand buckets per
+  step, 16 numba DD leaf payoffs per deal computed in parallel, a single-seat
+  best-response probe, `strategy.npz` export/load, `bid_likelihood` for M3),
+  `CFRBidderAgent` (M2; `worlds="cfr"` is M3, via the new `world_weight` /
+  `candidates` hook in `FourHandedEuchre.determinize` and `recommend_play`), optional
+  per-seat overrides on `HeuristicAgent` (defaults unchanged),
+  `analysis/tournament.py` (duplicate deals for any game with two sides, cross-play
+  matrix, paired SE, DD control variate, `kind = "tournament"` runs),
+  `analysis/match_value.py`, `analysis/four_handed/methods.py`, the driver
+  `scripts/four_handed/methods.py`, and a **Methods** section on the four-handed
+  dashboard (ranking, cross-play heatmap, head-to-heads, CFR probe curve, CFR call rates
+  against the point count). Pilots (about 40 min on 10 cores), written up in
+  [docs/findings/four_handed_methods.md](findings/four_handed_methods.md): against two
+  heuristic bots, M3 **+0.178 ± 0.016**, M2 **+0.151 ± 0.016**, M1-pilot +0.103, M1
+  +0.051 ± 0.011 points per deal (2,000 duplicate pairs); CFR bidding beats heuristic
+  bidding by +0.100 ± 0.015 on the same deals; M3 over M2 +0.026 ± 0.012 head to head;
+  no partner pair does worse together than apart; M1 vs M1 +0.001 ± 0.010. The bidding
+  pilot's thresholds lose with the heuristic's play (−0.027 ± 0.012) and gain with PIMC
+  play (+0.024 to +0.034); not adopted. CFR probe on 100k fresh deals: 0.006 (fit) /
+  −0.004 (held out), from 0.36 for uniform bids.
+- `feature/four-handed-full-tournament`: **the full-scale four-handed tournament**
+  (`4h_methods_20k`, `4h_thresholds_20k`: 20,000 duplicate pairs per match, the same
+  matrix as the pilot; about 5.5 h of compute). Against two heuristic bots: M3
+  **+0.199 ± 0.005**, M2 **+0.185 ± 0.005**, M1-pilot +0.118, M1 +0.088 ± 0.004 (the
+  pilot's 2,000 deals were a low block for every PIMC method; the differences moved
+  less). CFR bidding over heuristic bidding +0.097 ± 0.005, about the same as PIMC play
+  over the heuristic's play. **Settled:** M3 − M2 +0.014 ± 0.004 against M0 and
+  +0.024 ± 0.004 head to head; the pilot's thresholds lose with heuristic play
+  (−0.028 ± 0.005), H-mid equals the defaults there (+0.003 ± 0.004), and both gain
+  about 0.03 with PIMC play. **Open:** H-mid vs H-pilot under PIMC play (+0.007 ± 0.004).
+  `run_tournament(resume=True)` / `methods.py ... --resume` keeps finished chunks in
+  `partial.jsonl` so a stopped run continues; the first 2,000 pairs reproduce the
+  pilot's rows exactly. **Awaiting the owner's go-ahead:** a finer CFR abstraction or
+  longer training, and a stronger field.
+- `feature/four-handed-cfr-default`: **four-handed bots, hints and coach bid with the
+  trained CFR policy (owner's decision 2026-12-08).** `4h_cfr_2m`'s `strategy.npz`
+  (218 KB) ships in the package as
+  `games/euchre/four_handed/strategies/4h_cfr_2m.npz` with its provenance (run id, 2M
+  deals, training commit `e8df0d4`, sha256, probe) in `4h_cfr_2m.json`; it is in the
+  wheel and the Docker image (`src/` is copied). `cfr_bidding.default_policy()` loads it
+  once, `bid_distribution()` gives the probabilities over the legal bids (heuristic
+  fallback under 20 training visits), `CFRBidderAgent()` uses it by default. The PIMC
+  web bots are M2 (CFR bids sampled with the game's seeded generator, PIMC play
+  unchanged; M3's worlds not switched on); the heuristic bots stay M0.
+  `evaluate_bid(pass_mode="cfr")` (now the default) values a pass with CFR bidding
+  after it, averaged exactly over the mixed choices (about 0.1 s for 200 worlds);
+  `advise(bidder="cfr")` recommends CFR's most likely bid (`best`), adds a `cfr` block
+  (probabilities, `call_probability`, `mixed`, `fallback`) and keeps `best_ev`; the
+  review grades a bid CFR makes at least 20% of the time as `good`; the Hint panel shows
+  "Recommended bid ... (it bids order up 70% · pass 30%)" and the expected points'
+  choice when it differs. Coach **4h-1.1.0** (default; locked; tools fingerprint
+  `48a541084b48` unchanged, so a minor version) teaches the CFR bid with the point count
+  and carries the round-2 caveat (CFR calls 76–89% in round 2, partly a double-dummy
+  artifact); `explain.cfr` and `review_bid`'s `your_bid_cfr_probability` back it.
+  `play-web --bidder heuristic` / `assistant --bidder heuristic` restore point-count
+  bidding. FAQ: "How do the four-handed bots bid?". `cases_4h.toml`: CFR slow-plays
+  JH JD AH KH 9C left of the dealer (pass, then diamonds in round 2; passing is worth
+  as much in EV), so `setup-then-advise` now expects "pass". Checked in the preview:
+  bots bid, the hint shows the CFR line, the coach (4h-1.1.0, Haiku) answered "should I
+  order it up?" from the CFR block (it once named the wrong suit for the count: a model
+  slip worth an eval case), and the review grades bids. Live run
+  `CARDSIM_LIVE_COACH=4h-1.1.0 uv run pytest -m live`: **10/10** on the first run. Not
+  done: pushing `coach-4h` to Langfuse, a release.
+- `feature/hand-log`: **the web app logs every match hand** (owner's goal: find where
+  the family loses points and rate each player; too little data to train bots).
+  Evaluated first: the per-hand game log the page shows is **not** enough (display
+  strings: two-handed it never names your hand or the face-up cards; four-handed the
+  bots' discards are hidden; no face-down cards, settings or undone moves), but the
+  human's tracker record (`tracker.to_dict()`, which the web game already keeps) **is**
+  enough to re-grade: `review_hand` reads only the tracker plus the world count,
+  `pass_mode` and (four-handed) the bidder, and its worlds come from `position_seed`, so
+  a replayed tracker gives the Review game button's exact grades. So the log persists
+  that record plus small additions: the true deal and every action (luck vs skill,
+  double-dummy), every move chosen with its time including undone ones and the line
+  each undo discarded (first choices), hints / reviews / coach questions by event index,
+  bots, bidder, `pass_mode`, samples, scores before and after, match and hand ids,
+  version and git sha, player. `web/hand_log.py` (`HandLog`, `HandRecorder` mixin),
+  `analysis/hand_logs.py` (`load_hands`, `rebuild`, `review_record`, `lines`),
+  `play-web --hand-log [--hand-log-dir]` (now on by default everywhere, see below),
+  `/data/hand_logs/YYYY-MM-DD.jsonl` on the volume, kept indefinitely, not sent to
+  Langfuse; player id as for coach traces (`CARDSIM_TRACE_NAMES=1`: invite names).
+  Practice deals are not logged; unfinished hands are logged `abandoned` (new hand dealt
+  over one, session expired via `SessionStore(on_drop=)`, server stopped). A finished
+  hand re-written after a later review or undo gets a higher `seq`. The Deploy Action
+  passes `--build-arg GIT_SHA`. Fetching: [docs/deploy.md](deploy.md), "Hand log".
+  Tests round-trip a scripted hand of each variant (with a hint and an undo) and match
+  the live review's grades. Takes effect at the next release deploy (owner's call).
+  The owner does not want a logging notice (2026-12-10).
+- `feature/hand-log-dev`: **local play is logged too** (owner: "not just prod should be
+  tracked"). `play-web` logs by default (`--no-hand-log` turns it off) to
+  `.cardsim-state/hand_logs/`, and every record carries `environment`:
+  `$LANGFUSE_TRACING_ENVIRONMENT` (`production` from `fly.toml`), else `development`.
+  `play-web` now treats SIGTERM like Ctrl-C (`_stop_on_sigterm`), so `docker stop` and
+  process managers still log hands in progress as `abandoned` (Fly's default stop signal
+  is SIGINT, which already did). Checked with dev games of both variants played in the
+  local browser (hint, undo, review, a partner alone, a euchre): every finished hand
+  logged with `environment: development`, a SIGTERM stop logged the open hand, and
+  `cardsim players` (PR #77) graded them. There is no staging app: only
+  `cardsim-euchre` (production) exists.
+- `feature/player-stats`: **player stats from the hand logs** (`cardsim players LOGS
+  [--out results/players] [--samples 200] [--workers N] [--no-grade]`;
+  `analysis/players.py`, `analysis/players_page.py`). Base stats per player and variant
+  (hands, matches won, points for/against per hand, call / order-up / alone rates, made
+  as maker, euchres suffered and inflicted, marches) and every decision graded offline
+  with the Review game's review (`review_hand(timeline=False)`, new, skips the chart):
+  first choices before an undo and final moves, points given up per decision for bids,
+  discards and play apart, agreement with the best move, grade mix, leaks by decision
+  type (bid by round, seat and point count; lead / follow / trump in / throw off), calls
+  by point count against the analysis and CFR's call probability, luck after the deal
+  against points given up, trend by month; standard errors, n, and faded figures under
+  30 decisions or 20 hands. Graded hands are cached per hand, so reruns are incremental.
+  `play-web` shows it at **Players** (local by default; `--players-public` on a public
+  server, which the hosted `CMD` does not pass). `scripts/synthetic_hand_logs.py` writes
+  test logs with bots standing in for players through the web game code path. Checked on
+  240 synthetic hands (3 players × 2 variants × 40). **Open for the owner:** should the
+  Players page also be on the hosted site? It names family members; it is local only
+  until the owner says so (then add `--players-public` to the `CMD` and copy
+  `results/players` to `/data/results/players`).
+
 In 0.8.1 (since 0.8.0):
 
 - `feature/faq-bid-worlds`: the FAQ's "Step 1" says card-play worlds are weighted by
@@ -231,7 +443,7 @@ In 0.7.0 (since 0.6.1):
 - `feature/linear-suit-default`: the bots pick the suit by the linear suit rule for
   both seats, results schema 1.2, and coach 1.4.0 explaining the suit by its suit value
   (see the entry under "Studies").
-- `feature/review-game`: the **Review game** button, `analysis/review.py`, the
+- `feature/review-game`: the **Review game** button, `analysis/two_handed/review.py`, the
   `review_hand` tool and coach 2.0.0, `production` in Langfuse since 2026-12-06 (see
   below). With this release the hosted app serves 2.0.0; before it, 0.6.1 kept its
   bundled 1.x coach whatever the label said.
@@ -274,7 +486,7 @@ In 0.6.0 (since 0.5.0):
 The review game (in 0.7.0):
 - `feature/review-game`: a **Review game** button beside **Next hand** (and on a
   finished practice deal). It opens a review panel: every bid and card you chose,
-  graded on what you could see then (`analysis/review.py`: best, close to best = within
+  graded on what you could see then (`analysis/two_handed/review.py`: best, close to best = within
   2 SE, inaccuracy, mistake from 0.15 points given up, blunder from 0.5, forced), a
   chart of your chance of winning the hand after every move (double-dummy over 100
   worlds from your view, so both sides play perfectly from each point; exact at the
@@ -438,10 +650,10 @@ bundled config only, logged fallback to the default), and `scripts/coach_eval.py
 from the saved run, no new model calls). The `langfuse` package is the `trace` extra,
 installed in the Docker image. Details in the plan's "PR 2 as built".
 
-Left: PR 3 (online scores, feedback buttons, logging notice, weekly judge review with
+Left: PR 3 (online scores, feedback buttons, weekly judge review with
 its calibration, trace-to-case). Hosted tracing is already on (`--trace both` in the
 `Dockerfile` `CMD`, turned on by the owner before the notice since the invites are
-family); the notice is needed before inviting anyone else. For the hosted app
+family); the owner does not want a logging notice (2026-12-10). For the hosted app
 the owner sets the Fly secrets `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`,
 `LANGFUSE_BASE_URL` (optionally `CARDSIM_TRACE_SALT`); the SDK also accepts
 `LANGFUSE_HOST` for the URL. Grow the cases toward 25.
@@ -463,7 +675,7 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 (agreed with the owner: numbers stay as one trailing line, bidding first, the
 "what has to go right" scenario contrast waits until bids and play are judged).
 
-- `cardsim.assistant.explain.explain_bid` adds an `explain` block to `get_advice` and
+- `cardsim.assistant.two_handed.explain.explain_bid` adds an `explain` block to `get_advice` and
   `review_bid` for bids when the coach version has `explain = true`: each suit's point
   count part by part, the facts it leaves out (off-suit aces, the left bower, low
   trumps, opponent face-up bowers), what the count would do against what the analysis
@@ -486,7 +698,7 @@ bids**, from the plan [docs/coach_explanations_plan.md](coach_explanations_plan.
 Done on `feature/coach-play-explain` (2026-12-05): **coach 1.3.0, explanations for card
 play**, the second half of phase 2 of the plan.
 
-- `cardsim.assistant.explain_play.explain_play` adds an `explain` block to `get_advice`
+- `cardsim.assistant.two_handed.explain_play.explain_play` adds an `explain` block to `get_advice`
   and `review_play` for plays when the coach version has `explain_play = true` (a new
   config flag, so 1.2.0 still sees play results without it): the play guide's rule or
   following habit that applies (`guide_pick`, from `RulePlayAgent.choose`, with the
@@ -630,7 +842,11 @@ The owner wants a link friends can open, safe for the owner, with AI spending ca
 Done on `feature/hosting`: access gate, per-user sessions, coach caps, Docker and Fly
 config, deploy guide, study data on the volume. Left:
 
-- **Deployed 2026-12-06: 0.8.0 is live at `https://cardsim-euchre.fly.dev`** (advice
+- **Deployed: 0.8.1 is live at `https://cardsim-euchre.fly.dev`** (FAQ wording), by
+  the `Deploy` Action (run 47721058529 on the `v0.8.1` tag push; all steps passed,
+  including its `/healthz` smoke check). Checked after it from outside: `/healthz` 200
+  (`/faq` is behind the invite gate, so its text was not checked from outside).
+- 0.8.0 (2026-12-06; advice
   weighted by the opponent's bid, the Dealing… spinner, `auto_stop_machines =
   'suspend'`), by the `Deploy` Action (run 47699714329 on the `v0.8.0` tag push; all
   steps passed, including its `/healthz` smoke check). Checked after it from outside:
@@ -701,14 +917,22 @@ config, deploy guide, study data on the volume. Left:
 
 ### Later phases
 
-- Match-level, score-aware decisions to `target_score`.
-- CFR or ISMCTS to remove strategy fusion and get mixed or bluffing strategies.
+- Match-level, score-aware decisions to `target_score` (`analysis/match_value.py` has
+  the match-win table `W[a, b]`; nothing uses it to decide yet).
+- CFR or ISMCTS to remove strategy fusion and get mixed or bluffing strategies (CFR now
+  exists for four-handed bidding only: `solvers/cfr.py`, `four_handed/cfr_bidding.py`).
 - Opponent modelling from bids (PIMC ignores what a pass or call signals). The card-play
   pilot measured the size of it (callers hold 0.3–0.5 more trumps than uniform worlds
   assume); the trump-count part is `PIMCAgent(worlds="bid")` (see "Card play"). Inference
   from the opponent's plays (beyond showing out) is not done.
 - Faster bid analysis: quick-trick bounds, all 4 trump suits per world in one compiled call.
-- More games: 3- and 4-handed euchre (reuse `rules.py`), other decks via `DeckSpec`.
+- More games: four-handed euchre ([docs/four_handed_plan.md](four_handed_plan.md):
+  PR0–PR5 and the full-scale tournament done; follow-ups, each needing the owner's
+  go-ahead: a finer CFR
+  bidding abstraction (off-suit kings, second suit in round 2, learned discard) with a
+  larger probe, M2/M3 against a stronger field (the web bots now bid by CFR, M2),
+  M3's bid-weighted worlds for the web bots, score-aware bidding with `match_win_table`, and DMC self-play);
+  3-handed euchre and other decks via `DeckSpec` are not planned.
 
 ## Key numbers
 
@@ -722,3 +946,10 @@ config, deploy guide, study data on the volume. Left:
   ~3.9 s per playout on one core, ~0.4 s wall per deal on 10 cores.
 - Bid-time worlds: C(12,4) × 8! = 19,958,400, so bids are always sampled; enumeration
   (`max_exhaustive`, default 2000) only happens late in a hand.
+- Four-handed (PR5): a CFR bidding deal record (16 numba DD solves) ~1.1 ms on one core;
+  MCCFR traversal ~12 µs per deal; 2M training deals ≈ 11 min on 10 cores. Duplicate
+  pairs: the 18-match pilot (2,000 pairs each, M3 seats ~4× an M1 seat for 8 candidate
+  worlds) took 23.5 min on 10 cores; heuristic-only matches are nearly free. The full
+  18-match run at 20,000 pairs: 5.1 h of compute (each M3 cell ~17–21 min on 10 workers);
+  the threshold run 27 min on 7 workers. Ten workers plus other sessions swapped a 16 GB
+  laptop: use 7, keep it on power with the lid open.

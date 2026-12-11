@@ -32,10 +32,10 @@ from cardsim.assistant.agent import Assistant
 from cardsim.assistant.backends import Backend, make_backend
 from cardsim.assistant.coaches import CoachConfig
 from cardsim.assistant.scorers import Score, ToolRecord, Turn, check_expect, score_turn
-from cardsim.assistant.tools import TableSession
-from cardsim.games.euchre.tracker import TableTracker
+from cardsim.variants import get_variant
 
 __all__ = [
+    "CASES_4H",
     "DEFAULT_CASES",
     "Case",
     "CaseRun",
@@ -51,6 +51,8 @@ __all__ = [
 ]
 
 DEFAULT_CASES = Path("evals/coach/cases.toml")
+CASES_4H = Path("evals/coach/cases_4h.toml")
+"""Path: the four-handed coach's cases (``variant = "four_handed"``)."""
 """Path: the case file, relative to the repository root."""
 
 
@@ -69,9 +71,12 @@ class Case:
     read_only : bool
         Run the coach read-only (the web game).
     table : dict or None
-        :meth:`TableTracker.new` arguments for a starting hand, if any.
+        The variant tracker's ``new`` arguments for a starting hand, if any.
     actions : list of list
         Tracker calls applied to the starting hand, e.g. ``["bid", "diamonds"]``.
+    variant : str
+        The variant the case plays (``variant`` at the top of the case file; default
+        ``"two_handed"``): its tracker builds ``table`` and its coach session runs.
     """
 
     id: str
@@ -80,6 +85,7 @@ class Case:
     read_only: bool = False
     table: dict[str, Any] | None = None
     actions: list[list[Any]] = field(default_factory=list)
+    variant: str = "two_handed"
 
 
 def load_cases(path: str | Path = DEFAULT_CASES, tags: Iterable[str] = ()) -> list[Case]:
@@ -103,6 +109,8 @@ def load_cases(path: str | Path = DEFAULT_CASES, tags: Iterable[str] = ()) -> li
         On a duplicate id or an unknown prelude.
     """
     data = tomllib.loads(Path(path).read_text())
+    variant = data.get("variant", "two_handed")
+    get_variant(variant)  # an unknown variant fails here
     text = data.get("text", {})
     preludes = {p["id"]: p.get("turn", []) for p in data.get("prelude", [])}
     want = set(tags)
@@ -121,7 +129,7 @@ def load_cases(path: str | Path = DEFAULT_CASES, tags: Iterable[str] = ()) -> li
             for t in [*preludes.get(pre, []), *c.get("turn", [])]
         ]
         cases.append(Case(c["id"], turns, c.get("tags", []), c.get("read_only", False),
-                          c.get("table"), c.get("actions", [])))  # fmt: skip
+                          c.get("table"), c.get("actions", []), variant))  # fmt: skip
     return cases
 
 
@@ -187,12 +195,13 @@ def run_case(case: Case, coach: CoachConfig, backend: Backend, samples: int = 60
     CaseRun
         The turns and scores; ``error`` is set if the run raised (an API error).
     """
+    v = get_variant(case.variant)
     tracker = None
     if case.table is not None:
-        tracker = TableTracker.new(**case.table)
+        tracker = v.load("tracker").new(**case.table)
         for name, *args in case.actions:
             getattr(tracker, name)(*args)
-    session = TableSession(tracker=tracker, samples=samples, read_only=case.read_only)
+    session = v.load("coach_session")(tracker=tracker, samples=samples, read_only=case.read_only)
     calls: list[ToolRecord] = []
 
     def on_tool(name: str, args: dict[str, Any], result: dict[str, Any]) -> None:

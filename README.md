@@ -1,7 +1,9 @@
 # cardsim
 
-A general card-game simulator and solver. The first game is **two-handed euchre**. The
-analysis engine answers questions like:
+A general card-game simulator and solver. The first game is **two-handed euchre**;
+**four-handed partnership euchre** is being added (rules, solver, bots and the web game
+with hints, reviews and the coach so far; see [docs/four_handed_plan.md](docs/four_handed_plan.md)). The analysis engine answers
+questions like:
 
 - Should the non-dealer call trump or pass? Which suit?
 - When the dealer is stuck, which suit should they call?
@@ -114,17 +116,73 @@ One local app with four pages:
   chose (best, close to best, inaccuracy, mistake, blunder, forced) on what you could
   see at the time, charts your chance of winning the hand after every move, and asks the
   coach for an assessment: overall, best and worst moves, the turning point and advice.
+- **Four-handed euchre:** the menu in the top-left corner (where the title was) switches
+  the Play page between two-handed and four-handed euchre, or start on it with
+  `--variant four_handed`. Each variant keeps its own match, so switching back resumes
+  the hand you left. Four-handed, you sit South with a bot partner (North) against bots
+  West and East (**Bots** menu: PIMC bots, which bid with the trained CFR bidder, or
+  heuristic bots, which bid by point count; `--bidder heuristic` gives the PIMC bots,
+  the hint and the coach point-count bidding again).
+  You bid **Order up** (or **Pick it up** as dealer), **Order up alone**, a suit, a suit
+  alone, or **Pass**; as dealer you click the card to discard. **Hint**, **Undo**,
+  **Review game** and practice deals work as in two-handed, from your seat, valued for
+  your side. The coach (`4h-1.1.0`) answers in the chat box as in two-handed.
 - **Set up a deal:** click cards into your hand, your face-up cards, the bot's face-up
   cards and (optionally) the bot's hand, and pick the dealer. Anything left empty, and every
   face-down card, is dealt at random. The practice hand is played on the Play page with
   the hint and coach; it is not scored. **Same setup again** redeals it with new random
-  cards, and **Back to the match** resumes the match hand you left.
+  cards, and **Back to the match** resumes the match hand you left. Four-handed, the rows
+  are your 5 cards, the upcard and (optionally) each other seat's hand.
 - **Dashboard:** the study dashboard for `results/`.
 - **FAQ:** the rules, how to use the app, what the Hint and coach figures mean (whose
   P(make) the Pass row shows, why a pass can be worth more than an 88% call), and the
   method and its limits, in plain words. The Hint panel links to it.
 
 The server runs locally, and any model key stays in the server process.
+
+#### Hand log
+
+`play-web` (on by default, locally and in the hosted image; `--no-hand-log` turns it
+off) appends one JSON line per match hand to `<state-dir>/hand_logs/YYYY-MM-DD.jsonl` (`--hand-log-dir` to
+change it): the human's tracked view (what the review grades), the true deal and every
+action, each move the player chose with its time (including moves later undone, and
+the line each undo discarded), when they opened a hint, the review or the coach, the
+bots and bidder, scores before and after, the cardsim version and git commit, the
+`environment` (`$LANGFUSE_TRACING_ENVIRONMENT`, else `development`; the hosted app sets
+`production`), and the player (the invite name with `CARDSIM_TRACE_NAMES=1`, else a salted hash, as for coach
+traces). Practice deals are not logged; a hand left unfinished is logged as
+`abandoned`. Nothing is graded while people play. Offline:
+
+```python
+from cardsim.analysis.hand_logs import lines, load_hands, rebuild, review_record
+
+hands = load_hands("hand_logs/")  # the last record of each hand
+replay = rebuild(hands[0])  # the tracker and the true game, checked
+review = review_record(hands[0])  # the same grades as the Review game button
+first = review_record(hands[0], events=lines(hands[0])[0]["events"])  # a line undone
+```
+
+#### Player stats
+
+`cardsim players LOGS...` reads hand logs (files or folders, for example a copy of the
+hosted `/data/hand_logs`, see [docs/deploy.md](docs/deploy.md)), grades every decision
+offline with the same review as the Review game button (first choices before an undo
+and final moves; `--samples` worlds per decision, default 200; `--workers N` processes)
+and writes `players.json` and `players.html` to `--out` (default `results/players`).
+Graded hands are cached in `<out>/graded/`, so a rerun only grades new hands;
+`--no-grade` gives the base stats in seconds. Per player and variant: hands, matches
+won, points for and against per hand, call / order-up / alone rates, made as maker,
+euchres suffered and inflicted, marches; then points given up per decision (bids,
+discards and card play apart), agreement with the analysis' best move, the grade mix,
+the biggest leaks by decision type (bid by round, seat and point count; lead, follow,
+trump in, throw off), calls by point count against the analysis and (four-handed) the
+CFR bidder's call probability, luck after the deal against points given up, and the
+trend by month. Every figure carries its standard error and n; figures on fewer than
+30 decisions or 20 hands are faded. `play-web` shows the page at **Players** in the nav
+(from `<results-dir>/players`, or `--players-dir`); a `--public` server shows it only
+with `--players-public`, since it names players.
+`scripts/synthetic_hand_logs.py OUT` writes test logs: bots standing in for players
+through the web game code path.
 
 #### Sharing it with friends
 
@@ -186,7 +244,7 @@ Every command accepts `--json`. Rules come from a TOML file via `--config`
 From Python:
 
 ```python
-from cardsim.analysis.bidding import evaluate_bid
+from cardsim.analysis.two_handed.bidding import evaluate_bid
 from cardsim.analysis.query import hand_state, best_call_for
 from cardsim.games.euchre import TwoHandedEuchre
 
@@ -212,6 +270,41 @@ print(evaluate_bid(game, state, n_samples=400, seed=0).to_dict())
 **Hidden information.** Each player sees their own hand and every face-up card. They do
 not see the opponent's hand, the opponent's face-down cards, **or their own face-down
 cards**.
+
+## Four-handed euchre as implemented
+
+Standard partnership euchre (`configs/four_handed_euchre.toml`,
+`games/euchre/four_handed/`). Seats 0–3 clockwise (South, West, North, East); 0 and 2
+are partners against 1 and 3.
+
+| Rule | Implementation | Config key |
+|---|---|---|
+| Deal | 5 cards to each seat; the other 4 form the kitty, its top card turned up. | — |
+| Round 1 | From the dealer's left, each seat passes or *orders up* the upcard's suit (alone or not). The dealer then picks the upcard up and discards another card face down (keeping the upcard is a simplification, so everyone knows the dealer holds it). If the dealer's partner goes alone, the dealer sits out and does not pick up. | — |
+| Round 2 | After four passes the upcard is turned down; each seat names another suit (alone or not) or passes. The dealer may not pass (stick the dealer). | `stick_the_dealer` |
+| Going alone | Only the maker; their partner sits the hand out. No defending alone. | `allow_alone` |
+| Play | The dealer's left leads the first trick (skipping a seat that sits out); the trick winner leads the next. Follow the led effective suit. | — |
+| Scoring | Makers: 1 point for 3–4 tricks, 2 for all 5 (4 alone). Makers with ≤ 2 tricks: defenders score 2. Game to 10. | `tricks_to_make`, `points_make`, `points_march`, `points_alone_march`, `points_euchre`, `target_score` |
+
+**Hidden information.** Each seat sees its own hand, the upcard, every played card and
+every bid; the dealer also knows its discard. PIMC worlds (`FourHandedEuchre.determinize`)
+are exactly uniform over placements of the unseen cards that respect hand sizes, the
+dealer holding a picked-up upcard, and the suits each seat has shown out of.
+
+**Solver and bots.** `four_handed/dd.py` is a partnership double-dummy solver (threshold
+search card by card, bound cache per trick boundary, equivalent-card pruning), checked
+against the generic `Minimax` (which now takes a game's `side()`), with a numba port
+(`dd_numba.py`, ~0.1 ms per solve at the first trick, ~11× the Python reference). Bots:
+`HeuristicAgent` (hand-set point count per seat, partner-aware play) and `PIMCAgent`
+(the same bids, PIMC card play).
+
+**Advice.** `FourHandedTracker` follows a hand from one seat (placeholders for unseen
+cards, re-dealt when a play contradicts them). `analysis/four_handed/advice.advise` values
+the seat's bid, discard or card over uniform worlds from its view, double-dummy, as the
+side's expected net points (plus P(make), P(march), P(euchred), maker tricks and P(win));
+a pass is valued with the rest of the bidding made by `HeuristicAgent`.
+`review.review_hand` grades every decision and charts the side's chance of winning the
+hand, as in two-handed. Worlds use no inference from other seats' bids yet.
 
 ## Methodology
 
@@ -260,9 +353,9 @@ under perfect play by both sides.
   exception is a face-up card that still covers a face-down card.
 - **Move ordering.** The follower tries the cheapest winning card first, then the lowest
   loser.
-- **Implementations.** [dd.py](src/cardsim/games/euchre/dd.py) is the pure-Python
+- **Implementations.** [dd.py](src/cardsim/games/euchre/two_handed/dd.py) is the pure-Python
   reference, about 30 ms per full 12-trick solve.
-  [dd_numba.py](src/cardsim/games/euchre/dd_numba.py) is the compiled version used by
+  [dd_numba.py](src/cardsim/games/euchre/two_handed/dd_numba.py) is the compiled version used by
   default, about 2.5 ms. Tests check both against a generic alpha-beta solver
   ([minimax.py](src/cardsim/solvers/minimax.py)) on random endgames.
 
@@ -280,7 +373,7 @@ otherwise.
 
 ### Bid evaluation and `pass_mode`
 
-[`evaluate_bid`](src/cardsim/analysis/bidding.py) values each option in each world:
+[`evaluate_bid`](src/cardsim/analysis/two_handed/bidding.py) values each option in each world:
 
 - **Call suit *s*:** the bidder is the caller with *s* as trump, and the lead follows
   `first_lead`. All metrics are from the bidder's side: `ev` is the bidder's net points
@@ -296,6 +389,36 @@ otherwise.
 
 For `pass`, `make`/`march`/`euchred`/`caller_tricks` describe the **dealer** as caller.
 Each result carries `notes` naming the biases of the mode used.
+
+### Comparing methods (four-handed): duplicate tournaments and CFR bidding
+
+Four methods are compared ([docs/four_handed_plan.md](docs/four_handed_plan.md)):
+**M0** `HeuristicAgent` (point count, rule play), **M1** `PIMCAgent` (heuristic bids,
+PIMC play), **M2** `CFRBidderAgent` (CFR bids, PIMC play) and **M3** (M2 with card-play
+worlds weighted by the CFR bidding policy).
+
+- **Duplicate deals** (`analysis/tournament.py`). Each deal is played twice with the
+  teams swapped, from the same seed; a team's score per deal pair is the mean of its net
+  points over the two games, so the cards' luck cancels and the standard error is the
+  paired one across pairs. The bots' own randomness uses a separate stream in each game,
+  so a stochastic bot against itself gives 0 within its SE. Every match of a run uses the
+  same deals. A control variate (the deal's double-dummy value under heuristic bids,
+  mean 0 by symmetry) removes most of a *single* game's variance but adds little to a
+  duplicate pair, which already cancels it; both are reported.
+- **Cross-play** (unfamiliar partners): every pair of methods as partners against two M0
+  bots. The diagonal ranks the methods; off the diagonal, a cell well below the mean of
+  its two diagonal cells means the partners' conventions do not mix.
+- **Match value** (`analysis/match_value.py`): the chance to win a match to 10 implied by
+  the hand results, assuming independent hands.
+- **CFR bidding** (`solvers/cfr.py`, `four_handed/cfr_bidding.py`): external-sampling
+  MCCFR with Linear CFR weighting over a bidding abstraction. The bid history is implied
+  by the step (bidding stops at the first bid), so an infoset is the step and a bucket of
+  the own hand for the suit that would become trump; round 2 calls only the hand's best
+  suit; the discard is the heuristic's. Leaf payoffs are double-dummy with every hand
+  known (16 numba solves per deal, computed in parallel). The solver is checked on Kuhn
+  poker (exact exploitability below 0.02). An **exploitability probe** fits a single-seat
+  best response over the abstraction (the other three seats fixed) and reports its gain
+  on the deals it was fitted to (biased up) and on held-out deals (a lower bound).
 
 ### Standard errors and confidence intervals
 
@@ -317,8 +440,9 @@ difference therefore has a smaller error than the two standard errors suggest.
   card in 4–14% of decisions at about 0.002–0.006 points each and does not bias the values
   ([chance_flips_phase0.md](docs/findings/chance_flips_phase0.md)).
 - **Little inference from actions.** Worlds are uniform apart from shown-out suits,
-  except that play advice weights the opponent's trump count by how they bid (weights
-  fitted on the bots' bidding). Nothing else is read from a bid or a play: PIMC does not
+  except that two-handed play advice weights the opponent's trump count by how they bid
+  (weights fitted on the bots' bidding), and four-handed M3 weights card-play worlds by
+  the CFR bidding policy. Nothing else is read from a bid or a play: PIMC does not
   reason that, for example, an opponent who passed probably lacks aces.
 - **Per-hand objective.** Values are expected points for one hand. They do not account
   for the match score (for example, needing 1 point to win).
@@ -393,18 +517,42 @@ in the pilot write-up [docs/findings/pilot_2k_w200.md](docs/findings/pilot_2k_w2
   match the opponent's real trump count, but play gains nothing measurable over plain
   PIMC (+0.003 ± 0.007 per deal, 4,400 deals); off by default
   ([docs/findings/pimc_bid_worlds.md](docs/findings/pimc_bid_worlds.md)).
+- **Four-handed bidding (pilot, 2,000 deals).** The four-handed heuristic bot bids about
+  half as often as the solver in every seat. Against heuristic bots, the best point-count
+  thresholds are order up at 10 (the dealer at 9) and, in round 2, call at 7 (the dealer's
+  opponents) or 9 (the dealer's partner), against the bot's 12 and 11; the dealer should
+  go alone from 15. Not adopted yet: double-dummy play flatters calling and each seat was
+  tuned against the bot, not against itself
+  ([docs/findings/four_handed_pilot.md](docs/findings/four_handed_pilot.md);
+  `cardsim dashboard --variant four_handed`).
+- **Four-handed methods (20,000 duplicate pairs per match).** Against two heuristic
+  bots, per deal: PIMC play +0.088 ± 0.004, the pilot's thresholds with PIMC play
+  +0.118, CFR bidding with PIMC play (M2) +0.185 ± 0.005 and with bid-weighted worlds
+  (M3) +0.199 ± 0.005 (about 67% of matches to 10). CFR bidding beats heuristic bidding
+  by +0.097 ± 0.005 on the same deals, about as much as PIMC play beats the heuristic's
+  play; M3 beats M2 by +0.014 ± 0.004 (+0.024 ± 0.004 head to head); no pair of methods
+  does worse as partners than apart. The pilot's thresholds lose points with the
+  heuristic's own play (−0.028 ± 0.005) and gain about 0.03 with PIMC play; the bot's
+  defaults are unchanged. **The four-handed web bots, hint, review and coach now bid
+  with the trained CFR policy (M2)**, shipped in the package as
+  `games/euchre/four_handed/strategies/4h_cfr_2m.npz` (card play unchanged: PIMC over
+  uniform worlds)
+  ([docs/findings/four_handed_methods.md](docs/findings/four_handed_methods.md); the
+  dashboard's Methods section).
 
 ## Project layout
 
 ```
 configs/                 TOML rule sets
 src/cardsim/core/        game-agnostic: cards/bitmasks, Game protocol, registry, config, agents, simulate
-src/cardsim/games/euchre rules tables, two-handed game, heuristic/PIMC/rule agents, DD solvers
+src/cardsim/games/euchre rules tables (shared); two_handed/ and four_handed/: game, config,
+                         agents, DD solvers (and the two-handed tracker)
+src/cardsim/variants.py  registry of variants, used by shared code to find a variant's parts
 src/cardsim/solvers/     generic minimax and PIMC
-src/cardsim/analysis/    bidding, play, advice, features, study, query, dashboard
-src/cardsim/assistant/   LLM coach: tools, chat backends, agent loop
-src/cardsim/web/         browser game: server.py (WebGame + JSON API), hosting.py (invites,
-                         per-browser sessions, limits for --public), static/index.html
+src/cardsim/analysis/    generic: play, study, query, dashboard; two_handed/, four_handed/
+src/cardsim/assistant/   LLM coach: generic loop, backends, versions; two_handed/ tools
+src/cardsim/web/         browser game: server.py (JSON API), two_handed.py (WebGame),
+                         hosting.py (invites, per-browser sessions, limits for --public)
 src/cardsim/cli.py       `cardsim` command
 docs/results_schema.md   study output schema
 ```
@@ -417,5 +565,5 @@ docs/results_schema.md   study output schema
 - **Opponent modelling**: inference from bids and plays when generating worlds.
 - **Faster bid analysis**: quick-trick bounds, and solving all four trump suits per world
   in one compiled call.
-- **More games**: 3- and 4-handed euchre can reuse
-  [rules.py](src/cardsim/games/euchre/rules.py); other decks via `DeckSpec`.
+- **More games**: four-handed euchre is in progress
+  ([docs/four_handed_plan.md](docs/four_handed_plan.md)); other decks via `DeckSpec`.

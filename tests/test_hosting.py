@@ -6,7 +6,7 @@ import pytest
 
 from cardsim.assistant import ScriptedBackend
 from cardsim.assistant.backends import Usage, trim_history
-from cardsim.games.euchre.two_handed import Phase
+from cardsim.games.euchre.two_handed.game import Phase
 from cardsim.web.hosting import (
     CoachGuard,
     HostConfig,
@@ -15,7 +15,8 @@ from cardsim.web.hosting import (
     SessionStore,
     new_token,
 )
-from cardsim.web.server import WebGame, make_server, warm_up
+from cardsim.web.server import make_server
+from cardsim.web.two_handed import WebGame, warm_up
 
 ALICE, BOB = new_token(), new_token()
 
@@ -193,7 +194,7 @@ def test_gate_blocks_until_invite_opened(hosted):
     port, _ = hosted
     c = Client(port)
     status, page, _ = c.req("GET", "/")
-    assert status == 403 and b"invite" in page and b"Two-handed euchre" in page
+    assert status == 403 and b"invite" in page and b"<h1>Euchre</h1>" in page
     assert c.req("GET", "/api/state")[0] == 401
     assert c.req("POST", "/api/act", {"move": "pass"})[0] == 401
     assert c.req("GET", "/dashboard")[0] == 403
@@ -413,3 +414,36 @@ def test_warm_up_plays_a_hand():
     g = WebGame(seed=0, bot="pimc")
     warm_up(g)
     assert g.state.phase == Phase.DONE
+
+
+def test_hand_log_names_the_invitee(tmp_path):
+    from cardsim.analysis.hand_logs import load_hands
+    from cardsim.web.hand_log import HandLog
+
+    log = HandLog(tmp_path, names=True)
+    store = SessionStore(lambda: WebGame(seed=1, samples=10, hand_log=log),
+                         on_drop=lambda g: g.close_hand_log())  # fmt: skip
+    srv = make_server(store, port=0, hosting=HostConfig(invites=Invites({"alice": ALICE})))
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    try:
+        c = Client(srv.server_address[1])
+        c.req("GET", "/join/" + ALICE)
+        for _ in range(40):
+            state = json.loads(c.req("GET", "/api/state")[1])
+            if state["result"]:
+                break
+            c.req("POST", "/api/act", {"move": state["legal_moves"][0]})
+        assert state["result"]
+        c.req("POST", "/api/new", {})
+        c.req(
+            "POST",
+            "/api/act",
+            {"move": json.loads(c.req("GET", "/api/state")[1])["legal_moves"][0]},
+        )
+    finally:
+        srv.shutdown()
+        srv.server_close()
+    store.close()  # shutdown: the unfinished hand 2 is logged too
+    hands = load_hands(tmp_path)
+    assert [(h["player"], h["status"], h["hand_no"]) for h in hands] == [
+        ("alice", "finished", 1), ("alice", "abandoned", 2)]  # fmt: skip
