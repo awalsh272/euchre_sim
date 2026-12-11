@@ -917,7 +917,17 @@ the <a href="/dashboard">Dashboard</a>.</p>
   bar.hidden = false;
   document.getElementById("switchnote").hidden = false;
   follow(true);
-  buttons.forEach(b => b.addEventListener("click", () => { show(b.dataset.show); }));
+  // A switch changes how much text sits above the reader: keep the first question both
+  // games share (in view, below the bar) where it was on screen.
+  function keepPlace(v) {
+    const top = bar.getBoundingClientRect().bottom;
+    const keep = [...document.querySelectorAll("h2, h3, dt")].find(
+      h => !variantOf(h) && h.offsetParent && h.getBoundingClientRect().bottom > top);
+    const before = keep && keep.getBoundingClientRect().top;
+    show(v);
+    if (keep) window.scrollBy(0, keep.getBoundingClientRect().top - before);
+  }
+  buttons.forEach(b => b.addEventListener("click", () => keepPlace(b.dataset.show)));
   window.addEventListener("hashchange", () => follow(true));
 })();
 </script>

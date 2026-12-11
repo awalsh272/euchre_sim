@@ -471,7 +471,7 @@ def test_faq_anchors_and_variants():
         a for pair in re.findall(r'faqLink\(IS4\(\) \? "([\w-]+)" : "([\w-]+)"', game) for a in pair
     }
     used |= set(re.findall(r'faqLink\("([\w-]+)"', game))
-    assert {"hint", "four-hint", "four-cfr", "pass-pmake", "four-pass-pmake"} <= used
+    assert {"hint", "four-hint", "four-cfr", "pass-pmake", "four-pass-pmake", "review"} <= used
     assert not used - set(p.ids), f"game page links to missing FAQ anchors {used - set(p.ids)}"
     # Four-handed links open the four-handed answers (the page follows an anchor's game).
     four_only = ("four", "four-hint-bids", "four-cfr", "four-pass-pmake", "four-coach")

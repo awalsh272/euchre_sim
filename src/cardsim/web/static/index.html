@@ -978,7 +978,8 @@ function drawReview(r) {
   $("revtable").append(t);
   $("revnote").textContent = "Each decision is judged only on what you could see then. Points given up: expected points "
     + "lost against the best option. The chart solves the rest of the hand over many deals of the cards you could not see, "
-    + "both sides playing perfectly." + (S.coach ? " The coach's assessment follows in the chat." : "");
+    + "both sides playing perfectly." + (S.coach ? " The coach's assessment follows in the chat." : "") + " ";
+  $("revnote").insertAdjacentHTML("beforeend", faqLink("review", "What the grades mean"));
 }
 
 function drawChart(r) {
