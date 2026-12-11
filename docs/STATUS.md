@@ -34,7 +34,7 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-11)
 
-Releasing **0.9.0** (tag `v0.9.0`): four-handed euchre in the web app (variant menu,
+Released and deployed **0.9.0** (tag `v0.9.0`, deployed 2026-12-11; the live log shows `hand log: /data/hand_logs (player ids: invite names)`; the folder appears with the first finished hand): four-handed euchre in the web app (variant menu,
 four-seat board, CFR bidding by default for bots, hints, reviews and the 4h coach line),
 the four-handed studies and methods tournament, the **hand log** (every match hand logged,
 locally too, tagged `environment`), and `cardsim players` with the local Players page
