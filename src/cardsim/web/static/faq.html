@@ -8,17 +8,20 @@
   :root {
     --ink: #1d232a; --muted: #6b7480; --panel: #ffffff; --bg: #eef1f4; --line: #d9dee4;
     --accent: #2b6cb0; --good: #2f855a; --bad: #c53030; --red-suit: #c0392b; --tint: #ebf4ff;
+    --two: #2b6cb0; --four: #6b46c1;
   }
   * { box-sizing: border-box; }
   body { margin: 0; font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
          color: var(--ink); background: var(--bg); }
   main { max-width: 800px; margin: 0 auto; padding: 20px 20px 60px; }
   h1 { font-size: 26px; margin: 8px 0 4px; font-weight: 650; }
-  .lede { color: var(--muted); margin: 0 0 18px; }
+  .lede { color: var(--muted); margin: 0 0 12px; }
   section { background: var(--panel); border: 1px solid var(--line); border-radius: 12px;
             padding: 6px 22px 16px; margin: 16px 0; }
   h2 { font-size: 20px; margin: 16px 0 6px; font-weight: 650; }
-  h3 { font-size: 16px; margin: 22px 0 4px; font-weight: 650; scroll-margin-top: 12px; }
+  h3 { font-size: 16px; margin: 22px 0 4px; font-weight: 650; }
+  [id] { scroll-margin-top: 68px; }  /* clear the sticky game switch */
+  .alias { display: block; }
   h3 a.self { color: var(--line); text-decoration: none; margin-left: 6px; font-weight: 400; }
   h3:hover a.self { color: var(--muted); }
   p, ul, ol { margin: 6px 0 10px; }
@@ -28,35 +31,85 @@
          padding: 1px 5px; border-radius: 4px; }
   .toc { columns: 2; column-gap: 28px; padding-left: 18px; }
   .toc li { break-inside: avoid; }
-  @media (max-width: 640px) { .toc { columns: 1; } }
+  @media (max-width: 640px) { .toc { columns: 1; } main { padding: 12px 12px 48px; }
+                              section { padding: 4px 14px 12px; } }
   table { border-collapse: collapse; font-variant-numeric: tabular-nums; font-size: 14px; margin: 8px 0 12px; }
   th, td { padding: 4px 10px; text-align: left; border-bottom: 1px solid var(--line); vertical-align: top; }
   th { font-weight: 600; color: var(--muted); font-size: 13px; }
   table.num td:not(:first-child), table.num th:not(:first-child) { text-align: right; }
   tr.top td { font-weight: 700; background: #f0fff4; }
+  .scroll { overflow-x: auto; }
   dl { margin: 6px 0 10px; }
-  dt { font-weight: 650; margin-top: 12px; scroll-margin-top: 12px; }
-  dd { margin: 2px 0 0 0; }
+  dt { font-weight: 650; margin-top: 12px; }
+  dd { margin: 2px 0 6px 0; }
   .box { background: var(--tint); border-radius: 10px; padding: 10px 14px; margin: 10px 0; }
   .box.quote { background: #f4f5f7; color: #39414a; font-size: 14px; }
   .formula { font: 14px ui-monospace, SFMono-Regular, Menlo, monospace; background: #f4f5f7;
              border-radius: 8px; padding: 8px 12px; margin: 8px 0; white-space: pre-wrap; }
   .red { color: var(--red-suit); }
   .muted { color: var(--muted); font-size: 13px; }
+
+  /* The game switch. Answers that differ between the games sit in blocks marked
+     data-v="two" or data-v="four"; the script hides the other game's blocks. With no
+     script (or "Both") every block shows, each labelled with its game. */
+  .switchbar { position: sticky; top: 0; z-index: 5; background: var(--bg);
+               padding: 8px 0; margin: 0 0 4px; display: flex; flex-wrap: wrap;
+               align-items: center; gap: 6px 12px; }
+  .switchbar[hidden] { display: none; }
+  .switchbar .lab { font-weight: 600; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 10px;
+         overflow: hidden; background: var(--panel); }
+  .seg button { font: inherit; font-weight: 600; border: 0; background: transparent;
+                color: var(--ink); padding: 8px 14px; min-height: 40px; cursor: pointer; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .seg button:focus-visible { outline: 3px solid #90cdf4; outline-offset: -3px; }
+  .switchnote { margin: 0 0 8px; }
+  @media (max-width: 480px) {  /* one row on a phone, so it covers little of the page */
+    .switchbar .lab { display: none; }
+    .seg { flex: 1; }
+    .seg button { flex: 1; padding: 8px 4px; }
+  }
+  body[data-show="two"] [data-v="four"], body[data-show="four"] [data-v="two"] { display: none; }
+  /* Both games shown (or no script): label each game's part. */
+  .mixed [data-v] > h2:first-child::before, .mixed [data-v] > h3:first-child::before,
+  .mixed [data-v] > p:first-child::before, .mixed [data-v]:not(div)::before {
+    font-size: 11px; font-weight: 650; color: #fff; border-radius: 6px; padding: 1px 6px;
+    margin-right: 6px; vertical-align: 1px; white-space: nowrap; }
+  .mixed [data-v="two"] > h2:first-child::before, .mixed [data-v="two"] > h3:first-child::before,
+  .mixed [data-v="two"] > p:first-child::before, .mixed [data-v="two"]:not(div)::before {
+    content: "Two-handed"; background: var(--two); }
+  .mixed [data-v="four"] > h2:first-child::before, .mixed [data-v="four"] > h3:first-child::before,
+  .mixed [data-v="four"] > p:first-child::before, .mixed [data-v="four"]:not(div)::before {
+    content: "Four-handed"; background: var(--four); }
+  .mixed span[data-v] + span[data-v] { margin-left: 4px; }
+  .mixed dd[data-v] { margin-top: 4px; }
+  .only-show { display: none; }
+  body[data-show="two"] .only-show.two, body[data-show="four"] .only-show.four { display: inline; }
 </style>
 </head>
-<body>
+<body class="mixed">
 <!--NAV-->
 <main>
 <h1>Questions and answers</h1>
 <p class="lede">The rules this app plays by, how to use each page, what the numbers in the
-Hint panel and the coach's answers mean, and how they are worked out.</p>
+Hint panel, the review and the coach’s answers mean, and how they are worked out.</p>
+
+<div class="switchbar" id="switchbar" hidden>
+  <span class="lab">Answers for</span>
+  <span class="seg" role="group" aria-label="Which game the answers are for">
+    <button type="button" data-show="two" aria-pressed="false">Two-handed</button>
+    <button type="button" data-show="four" aria-pressed="false">Four-handed</button>
+    <button type="button" data-show="both" aria-pressed="false">Both</button>
+  </span>
+</div>
+<p class="muted switchnote" id="switchnote" hidden>Where the two games differ, only the
+game you pick is shown. Pick <b>Both</b> to search or print every answer.</p>
 
 <section>
 <h2>Contents</h2>
 <ul class="toc">
   <li><a href="#rules">The rules</a></li>
-  <li><a href="#four">Four-handed euchre</a></li>
   <li><a href="#app">Using the app</a></li>
   <li><a href="#terms">Words and numbers</a></li>
   <li><a href="#puzzles">“That number looks wrong”</a></li>
@@ -69,9 +122,14 @@ Hint panel and the coach's answers mean, and how they are worked out.</p>
 <!-- ================================================================= rules -->
 <section id="rules">
 <h2>The rules</h2>
-<p>These are the rules of <b>two-handed</b> euchre. The menu at the top left of the Play
-page switches to <a href="#four">four-handed euchre</a>.</p>
+<p>The menu at the top left of the Play page switches between <b>two-handed</b> and
+<b>four-handed</b> euchre. Each keeps its own match: switching back resumes your hand.
+<span class="only-show two">These are the rules of two-handed euchre; the
+<a href="#four">four-handed rules</a> are a click away.</span>
+<span class="only-show four">These are the rules of four-handed euchre; the
+<a href="#deal">two-handed rules</a> are a click away.</span></p>
 
+<div data-v="two" id="rules-two">
 <h3 id="deal">How is the deal laid out?<a class="self" href="#deal">#</a></h3>
 <p>The deck has 24 cards: 9, 10, J, Q, K and A in each of the four suits. All 24 are dealt,
 12 to each player:</p>
@@ -83,6 +141,20 @@ page switches to <a href="#four">four-handed euchre</a>.</p>
     A face-up card and the card under it make a <b>stack</b>.</li>
 </ul>
 <p>There is no kitty and no turned-up card. The dealer alternates from hand to hand.</p>
+</div>
+
+<div data-v="four" id="four">
+<h3 id="four-table">Who is at the table?<a class="self" href="#four-table">#</a></h3>
+<p>You sit South and your <b>partner</b> (a bot) sits North, across from you; bots West
+and East are the other side. Partners score together: you win or lose every hand as a
+team.</p>
+
+<h3 id="four-deal">How is the deal laid out?<a class="self" href="#four-deal">#</a></h3>
+<p>The deck has 24 cards: 9, 10, J, Q, K and A in each of the four suits. Each player gets
+<b>5 cards</b>. The 4 left over are the <b>kitty</b>: its top card, the <b>upcard</b>, is
+turned face up for everyone to see, and the 3 under it stay hidden all hand. The deal
+passes to the left each hand.</p>
+</div>
 
 <h3 id="ranking">Which cards are trump, and how do they rank?<a class="self" href="#ranking">#</a></h3>
 <p>In the trump suit, from high to low: the <b>right bower</b> (the jack of trump), the
@@ -90,6 +162,7 @@ page switches to <a href="#four">four-handed euchre</a>.</p>
 is a trump for every purpose: with hearts trump, J♦ is a heart, and it follows hearts, not
 diamonds. In the other suits the order is A, K, Q, J, 10, 9.</p>
 
+<div data-v="two">
 <h3 id="bidding">How does bidding work?<a class="self" href="#bidding">#</a></h3>
 <p>There is one round. The <b>non-dealer</b> either names any suit as trump (calls) or
 passes. If they pass, the <b>dealer must call</b> a suit (“stick the dealer”). Whoever
@@ -118,90 +191,64 @@ names trump is the <b>caller</b>; the other player defends.</p>
 <p>The first to 10 points wins the match. Because a euchre costs twice what a make earns,
 calling is a gamble you need to win about two times in three (see
 <a href="#breakeven">below</a>).</p>
-</section>
+</div>
 
-<!-- ================================================================= four-handed -->
-<section id="four">
-<h2>Four-handed euchre</h2>
-
-<h3 id="four-table">Who is at the table?<a class="self" href="#four-table">#</a></h3>
-<p>You sit South and your partner (a bot) sits North; bots West and East are the other
-side. Partners sit across from each other and score together. Switching the menu between
-two-handed and four-handed keeps both matches: going back resumes your hand.</p>
-
-<h3 id="four-rules">How is it played here?<a class="self" href="#four-rules">#</a></h3>
+<div data-v="four">
+<h3 id="four-rules">How does bidding work?<a class="self" href="#four-rules">#</a></h3>
+<p>There are up to two rounds, starting with the player to the dealer’s left.</p>
 <ul>
-  <li><b>The deal:</b> 5 cards each; one of the 4 left over is turned up, the other 3 stay
-    hidden. The deal passes to the left each hand.</li>
-  <li><b>Round one:</b> starting left of the dealer, each player may <b>order up</b> the
-    upcard (its suit becomes trump and the dealer picks it up and discards a card) or pass.</li>
-  <li><b>Round two:</b> if everyone passed, the upcard is turned down and each player may
-    name any other suit, or pass. The dealer cannot pass in round two
-    (<b>stick the dealer</b>).</li>
-  <li><b>Going alone:</b> whoever names trump may go alone; their partner sits the hand
-    out. Defenders cannot go alone.</li>
-  <li><b>Play:</b> left of the dealer leads; follow suit if you can (the left bower is a
-    trump); the winner of each trick leads the next. There are 5 tricks.</li>
-  <li><b>The dealer may not discard the upcard</b> after picking it up: a small
-    simplification that rarely matters.</li>
+  <li><b>Round one:</b> each player in turn may <b>order up</b> the upcard or pass.
+    Ordering up makes the upcard’s suit trump and the <b>dealer picks the upcard up</b>,
+    then discards a card face down. This is true even when an opponent orders it up: the
+    dealer’s side gets the card either way. (As dealer, your button says <b>Pick it
+    up</b>.)</li>
+  <li><b>Round two:</b> if all four pass, the upcard is turned face down and its suit is
+    out for this hand. Each player in turn may <b>name any other suit</b> as trump, or
+    pass.</li>
+  <li><b>Stick the dealer:</b> if the first three pass in round two, the dealer must name a
+    suit. Every hand is played; there are no redeals.</li>
+  <li>Whoever names trump is the <b>maker</b>, and the maker and partner are the
+    <b>makers</b>; the other side defends.</li>
+</ul>
+
+<h3 id="four-alone">What is going alone?<a class="self" href="#four-alone">#</a></h3>
+<p>Whoever names trump (by ordering up, picking up or naming a suit) may <b>go alone</b>:
+their partner puts their cards down and sits the hand out, and the maker plays against
+both defenders. Taking all 5 tricks alone scores 4 instead of 2; anything else scores as
+usual. Defenders cannot go alone. If the dealer’s partner orders up and goes alone, the
+dealer sits out, so nobody picks up the upcard. When your partner goes alone you just
+watch that hand.</p>
+
+<h3 id="four-play">How is a hand played?<a class="self" href="#four-play">#</a></h3>
+<ul>
+  <li>The player to the dealer’s left leads the first trick (or the next player, if that
+    one sits out). After that the winner of each trick leads.</li>
+  <li>You must follow the suit led if you can (the left bower belongs to the trump suit).
+    If you can’t, play anything, including a trump.</li>
+  <li>There are 5 tricks. Your partner’s tricks count as yours.</li>
+  <li>One small house rule: <b>the dealer may not discard the upcard</b> after picking it
+    up, so everyone knows the dealer holds it. It rarely matters.</li>
 </ul>
 
 <h3 id="four-scoring">How is a hand scored?<a class="self" href="#four-scoring">#</a></h3>
 <table>
   <tr><th>Makers take</th><th>Result</th></tr>
-  <tr><td>3 or 4 tricks</td><td>Makers score 1</td></tr>
-  <tr><td>all 5</td><td>A march: 2, or 4 if the maker went alone</td></tr>
-  <tr><td>2 or fewer</td><td>Euchred: the defenders score 2</td></tr>
+  <tr><td>3 or 4 tricks</td><td>Makers <b>make it</b>: score 1</td></tr>
+  <tr><td>all 5</td><td>A <b>march</b>: 2, or 4 if the maker went alone</td></tr>
+  <tr><td>2 or fewer</td><td>Makers are <b>euchred</b>: the defenders score 2</td></tr>
 </table>
-<p>The first side to 10 wins the match.</p>
-
-<h3 id="four-cfr">How do the four-handed bots bid?<a class="self" href="#four-cfr">#</a></h3>
-<p>The PIMC bots (the default) bid with a <b>trained bidder</b>: a strategy learned by
-counterfactual regret minimisation (CFR) from two million practice deals, which groups
-hands by their bowers, trumps, aces and voids. In a 20,000-deal tournament it beat
-point-count bidding by about 0.1 points per hand with the same card play. It
-<b>mixes</b> its bids: with some hands it orders up, say, 70% of the time and passes the
-rest, and the bots draw from those odds. Two caveats: it learned from deals played out
-with every hand known, which favours whoever names trump, and it calls very freely in
-round 2 (three hands in four or more when the bidding reaches a player). It still won in
-real play against point-count bots, where nobody sees the others' cards. The heuristic
-bots still bid by the point count, and <code>cardsim play-web --bidder heuristic</code>
-switches the PIMC bots, the hint and the coach back to it.</p>
-
-<h3 id="four-hint">Do the hint and review work the same way?<a class="self" href="#four-hint">#</a></h3>
-<p>Yes, from your seat only: every option is valued over many deals of the cards you cannot
-see, each played out double-dummy, for <b>your side's</b> expected points. For a bid, the
-<b>recommended bid is the trained bidder's most likely choice</b>, and the panel says how
-often it makes each bid; when the expected points favour another bid in those deals, it
-says so. A pass is valued with the rest of the bidding made the way the bots at the table
-bid (the trained bidder, averaged over its mixed choices). The review marks a bid the
-trained bidder makes at least one time in five as close to best. The deals do not yet use
-what the other players' passes tell you.</p>
-
-<h3 id="four-coach">Does the coach play four-handed too?<a class="self" href="#four-coach">#</a></h3>
-<p>Yes: switching the game menu to Four-handed euchre gives you the four-handed coach (its
-own versions, named 4h-1.1.0 and so on). It answers from your seat, for your side, with
-the same figures as the Hint panel. It recommends the trained bidder’s bid (see
-<a href="#four-cfr">how the bots bid</a>) and teaches it with the point count: 3 per
-trump, 2 more for the right bower and 1 more for the left, 2 per off-suit ace, 1 per
-off-suit void when you hold 2 or more trumps, and in round 1 plus or minus 2 for who gets
-the upcard (2 more when it is the right bower). The count orders up at 12, names a suit in
-round 2 at 11 and goes alone at 17 with the right bower; the trained bidder is a point or
-so lighter in round 1 and much lighter in round 2. For a card it quotes the bots’
-partner-aware rule (lead your best trump when your side made it, an off-suit ace
-otherwise; play low when your partner is winning, else win as cheaply as you can) and
-says when the analysis disagrees. It also reviews your bids, discards, cards and whole
-hands, like the two-handed coach. Each game keeps its own conversation: switching the
-menu clears the chat.</p>
+<p>The first side to 10 points wins the match.</p>
+</div>
 </section>
 
 <!-- ================================================================= app -->
 <section id="app">
 <h2>Using the app</h2>
 
+<div data-v="two">
 <h3 id="board">What am I looking at on the Play page?<a class="self" href="#board">#</a></h3>
 <ul>
-  <li>The header shows the match score, who dealt, the <b>Opponent</b> menu,
+  <li>The header shows the game menu, the match score, who dealt, the <b>Opponent</b> menu,
     <b>Undo</b> and <b>New match</b>.</li>
   <li>On the green board, from the top: the bot’s hand (backs only), the bot’s four stacks,
     the trick in the middle (with a badge showing trump once it is called), your stacks and
@@ -209,7 +256,28 @@ menu clears the chat.</p>
   <li>The bid buttons appear under the board when it is your turn to bid.</li>
   <li>On the right: <b>Hint</b>, <b>Coach</b> and the <b>Log</b> of the hand.</li>
 </ul>
+</div>
 
+<div data-v="four">
+<h3 id="four-board">What am I looking at on the Play page?<a class="self" href="#four-board">#</a></h3>
+<ul>
+  <li>The header shows the game menu, the score for <b>your side</b> and theirs, who dealt,
+    the <b>Bots</b> menu, <b>Undo</b> and <b>New match</b>.</li>
+  <li>On the green board your partner (North) is at the top, West on the left, East on the
+    right and your hand at the bottom. Each seat shows its card backs, a <b>dealer</b> tag,
+    what it bid (“passed”, or the suit it called) and “sits out” when its partner went
+    alone. The seat whose turn it is is highlighted.</li>
+  <li>The middle shows the upcard during the bidding, then the trick, each card labelled
+    with who played it and who led. The last trick stays visible under the board.</li>
+  <li>When it is your turn to bid, buttons appear under the board: <b>Order up</b> (or
+    <b>Pick it up</b> as dealer), <b>Order up alone</b>, then in round two a button per
+    suit and per suit alone, and <b>Pass</b>. As dealer, after picking up you click the
+    card to discard.</li>
+  <li>On the right: <b>Hint</b>, <b>Coach</b> and the <b>Log</b> of the hand.</li>
+</ul>
+</div>
+
+<div data-v="two">
 <h3 id="opponents">Which opponent should I play against?<a class="self" href="#opponents">#</a></h3>
 <ul>
   <li><b>PIMC bot</b> (the default, the strongest): for each card it imagines many
@@ -222,22 +290,74 @@ menu clears the chat.</p>
 <p>All three bid the same way: they call their strongest suit when its
 <a href="#count">point count</a> is 11 or more, and pick their strongest suit when stuck as
 dealer. A change takes effect from the bot’s next move.</p>
+</div>
 
-<h3 id="hint">What does the Hint panel show?<a class="self" href="#hint">#</a></h3>
-<p>On your turn, <b>Hint</b> lists every move you could make (each bid, or each legal card)
-with:</p>
+<div data-v="four">
+<h3 id="four-bots">Which bots should I play with?<a class="self" href="#four-bots">#</a></h3>
+<p>The <b>Bots</b> menu sets all three bots at once (your partner too):</p>
 <ul>
-  <li><b>EV</b>: the points you can expect from this hand if you make that move, on average,
-    with its <a href="#se">± standard error</a>. Higher is better. The best move is at the
-    top and is outlined on the board.</li>
-  <li><b>P(make)</b> and <b>P(euchred)</b>: the chance <b>the caller</b> makes it, and the
-    chance <b>the caller</b> is euchred. For a call that is you. For <b>Pass</b> it is the
-    <b>dealer</b>, because after a pass the dealer becomes the caller. See
-    <a href="#pass-pmake">the most common confusion</a>.</li>
+  <li><b>PIMC bots</b> (the default, the strongest): they play each card the way the
+    two-handed PIMC bot does, imagining many layouts of the cards they can’t see and
+    picking the card that does best on average. They bid with the
+    <a href="#four-cfr">trained bidder</a>. They never peek at anyone’s hand.</li>
+  <li><b>Heuristic bots</b>: bid by the <a href="#four-count">point count</a> and play by
+    simple rules (lead your best trump when your side named trump, an off-suit ace
+    otherwise; play low when your partner is winning the trick, else win as cheaply as
+    you can). Easier, and more predictable as a partner.</li>
 </ul>
+<p>There is no guide-rules bot in four-handed. A change takes effect from the next bot’s
+move.</p>
+
+<h3 id="four-cfr">How do the four-handed bots bid?<a class="self" href="#four-cfr">#</a></h3>
+<p>The PIMC bots bid with a <b>trained bidder</b>. It learned by playing two million
+practice deals against itself and keeping the bids that paid off (a method called
+counterfactual regret minimisation, or CFR). It sorts hands by what matters most: bowers,
+number of trumps, aces, voids, and who gets the upcard. In a 20,000-deal tournament it beat
+point-count bidding by about 0.1 points per hand, with the same card play.</p>
+<ul>
+  <li><b>It mixes its bids.</b> With some hands it orders up, say, 70% of the time and
+    passes the rest, and the bots draw from those odds. So the same bot can bid the same
+    hand differently on different days, and that is by design.</li>
+  <li><b>It bids more freely than most people.</b> It orders up about a point lighter
+    than the point count, and in round two it names a suit three times in four or more
+    when the bidding reaches a player.</li>
+  <li><b>A caveat:</b> it learned from deals played out with every hand known, which
+    flatters whoever names trump. It still won in real play against point-count bots,
+    where nobody sees the others’ cards.</li>
+</ul>
+<p>The heuristic bots bid by the <a href="#four-count">point count</a> instead.</p>
+</div>
+
+<span class="alias" id="four-hint"></span>
+<h3 id="hint">What does the Hint panel show?<a class="self" href="#hint">#</a></h3>
+<p>On your turn, <b>Hint</b> lists every move you could make (each bid<span data-v="four">,
+each discard</span>, or each legal card) with:</p>
+<ul>
+  <li><b>EV</b>: the points <span data-v="two">you</span><span data-v="four">your
+    side</span> can expect from this hand if you make that move, on average, with its
+    <a href="#se">± standard error</a>. Higher is better.</li>
+  <li><b>P(make)</b> and <b>P(euchred)</b>: the chance <b>the caller</b> makes it, and the
+    chance <b>the caller</b> is euchred. <span data-v="two">For a call that is you. For
+    <b>Pass</b> it is the <b>dealer</b>, because after a pass the dealer becomes the
+    caller. See <a href="#pass-pmake">the most common confusion</a>.</span><span
+    data-v="four">Here “the caller” is the <b>makers’ side</b>, which is not always yours:
+    for <b>Pass</b> it is whichever side names trump later, and during play it is the
+    other side when they named trump. See <a href="#four-pass-pmake">reading the
+    Pass row</a>.</span></li>
+</ul>
+<p data-v="two">The best move is at the top and is outlined on the board. “Close call”
+under the table means the top two moves are within about two standard errors of each
+other.</p>
+<div data-v="four" id="four-hint-bids">
+<p>The rows are sorted by EV. For a card or a discard the top row is the advice. For a
+<b>bid</b>, the advice is the <b>trained bidder’s</b> choice (see
+<a href="#four-cfr">how the bots bid</a>): the line under the table names it, says how often
+the bidder makes each bid (“it bids pass 62% · order up 38%”), and says so when the EVs in
+the table favour another bid. A bid the trained bidder makes often is fine too. A pass is
+valued with the rest of the bidding made the way the bots at the table bid.</p>
+</div>
 <p>The menu next to the button sets how many <a href="#worlds">worlds</a> are sampled: more
-is slower but steadier. “Close call” under the table means the top two moves are within
-about two standard errors of each other.</p>
+is slower but steadier.</p>
 
 <h3 id="coach">What can the coach do?<a class="self" href="#coach">#</a></h3>
 <p>The coach is a chat model that reads the hand as you see it and runs the same analysis as
@@ -249,19 +369,56 @@ the Hint panel, so its figures match the hint’s. Ask it things like:</p>
     choice cost.</li>
   <li>“What if I lead the A♣?”</li>
 </ul>
-<p>It can’t see the bot’s hand or any face-down card, and it can’t change the game. The grey
-<code>used: …</code> line above an answer names the tools it ran (for example
-<code>get_advice</code> runs the analysis, <code>show_table</code> reads the board).
-<b>Clear</b> (or typing <code>/clear</code>) starts a fresh conversation about the same
-hand. On the shared site the coach has a daily question allowance, shown next to its
-title.</p>
+<p>It can’t see <span data-v="two">the bot’s hand or any face-down card</span><span
+data-v="four">the other players’ hands or the kitty, your partner’s hand included</span>,
+and it can’t change the game. The grey <code>used: …</code> line above an answer names the
+tools it ran (for example <code>get_advice</code> runs the analysis, <code>show_table</code>
+reads the board). <b>Clear</b> (or typing <code>/clear</code>) starts a fresh conversation
+about the same hand. On the shared site the coach has a daily question allowance, shown
+next to its title.</p>
+<div data-v="four" id="four-coach">
+<p>Four-handed has its own coach (its versions are named 4h-1.1.0 and so on); each game
+keeps its own conversation, so switching the game menu clears the chat. It answers from
+your seat, for your side. For a bid it recommends the trained bidder’s choice and teaches
+it with the <a href="#four-count">point count</a>. For a card it quotes the bots’
+partner-aware rule (lead your best trump when your side named trump, an off-suit ace
+otherwise; play low when your partner is winning, else win as cheaply as you can) and says
+when the analysis disagrees. It also reviews your bids, discards, cards and whole
+hands.</p>
+</div>
+
+<h3 id="review">What does Review game show?<a class="self" href="#review">#</a></h3>
+<p>When a hand ends, <b>Review game</b> (next to <b>Next hand</b>) looks back at every
+decision you made in it, each judged only on what you could see at the time:</p>
+<ul>
+  <li>A summary: whether <span data-v="two">you</span><span data-v="four">your
+    side</span> won the hand, how many of your choices were best or within the noise, and
+    the total expected points given up.</li>
+  <li>A chart of <span data-v="two">your</span><span data-v="four">your side’s</span>
+    chance of winning the hand after every move, with each of your moves marked by its
+    grade.</li>
+  <li>A table of your moves: the best move where yours wasn’t, the
+    <b>points given up</b> (EV lost against the best option) and a grade:
+    <b>Best</b>; <b>Close to best</b> (within about two standard errors);
+    <b>Inaccuracy</b> (a small but clear loss); <b>Mistake</b> (0.15 points or more);
+    <b>Blunder</b> (0.5 or more); <b>Forced</b> (only one legal move).</li>
+</ul>
+<p data-v="four">For a bid, the grade follows the <a href="#four-cfr">trained bidder</a>:
+its first choice is Best, and any bid it makes at least one time in five counts as close
+to best.</p>
+<p>With the coach on, it then writes an assessment in the chat: overall, your best and
+worst moves, the turning point and advice.</p>
 
 <h3 id="undo">How do Undo and the Log work?<a class="self" href="#undo">#</a></h3>
-<p><b>Undo</b> (or ⌘/Ctrl+Z) takes back your last move and the bot’s replies. Click any of
-your moves in the Log to go back to just before it. Undo works until the next hand is dealt,
-so a finished hand’s points come off the score. The bot plays the same way every time, so
-replaying the same moves gives the same hand: try another line and compare.</p>
+<p><b>Undo</b> (or ⌘/Ctrl+Z) takes back your last move and the <span data-v="two">bot’s
+replies</span><span data-v="four">bots’ moves since</span>. Click any of your moves in the
+Log to go back to just before it. Undo works until the next hand is dealt, so a finished
+hand’s points come off the score. <span data-v="two">The bot plays the same way every time,
+so replaying the same moves gives the same hand: try another line and compare.</span><span
+data-v="four">The bots’ card play repeats, but the trained bidder <a href="#four-cfr">mixes
+its bids</a>, so after an undo during the bidding a bot may bid differently.</span></p>
 
+<div data-v="two">
 <h3 id="setup">What is “Set up a deal” for?<a class="self" href="#setup">#</a></h3>
 <p>To practise a particular kind of hand. Pick a row (your hand, your face-up cards, the bot’s
 face-up cards, and optionally the bot’s hand), click cards into it, choose the dealer and
@@ -269,12 +426,41 @@ press <b>Deal it</b>. Anything you leave empty, and every face-down card, is dea
 random. Dealing can take a few seconds; the page shows
 “Dealing…” until it opens. Practice deals are not scored; going back to the match resumes
 the hand you left.</p>
+</div>
 
+<div data-v="four">
+<h3 id="four-setup">What is “Set up a deal” for?<a class="self" href="#four-setup">#</a></h3>
+<p>To practise a particular kind of hand. With the game menu on four-handed, the rows are
+your 5 cards, the upcard, and (optionally) the hands of West, North (your partner) and
+East. Click cards into a row, choose the dealer and press <b>Deal it</b>. Anything you
+leave empty is dealt at random, and the 3 cards under the upcard always are. Practice
+deals are not scored; <b>Same setup again</b> redeals it with new random cards, and going
+back to the match resumes the hand you left.</p>
+</div>
+
+<div data-v="two">
 <h3 id="dashboard">What is the Dashboard?<a class="self" href="#dashboard">#</a></h3>
 <p>The results of the large studies behind the rules of thumb: thousands of deals, each
 bid valued by the same analysis. It shows how often calling is right at each point count,
 the call/pass chart by number of trumps and bowers, and how much each rule gains. See
 <a href="#studies">where the rules of thumb come from</a>.</p>
+</div>
+
+<div data-v="four">
+<h3 id="four-dashboard">What is on the four-handed Dashboard?<a class="self" href="#four-dashboard">#</a></h3>
+<p>The links at the top of the <a href="/dashboard?variant=four_handed">Dashboard</a> switch
+between the two games. The four-handed page shows:</p>
+<ul>
+  <li><b>Bidding studies:</b> for each seat and round, how often the best bid is to call
+    (or go alone) and how often the point-count bot does; what ordering up or calling at
+    each point count is worth; and when going alone beats playing with your partner.</li>
+  <li><b>Methods:</b> a tournament between four ways of playing (M0 to M3, see
+    <a href="#s-four">where the four-handed figures come from</a>), each deal played twice
+    with the teams swapped so the luck of the cards cancels, and how mixing methods as
+    partners works out; and the trained bidder’s training curves and how freely it bids
+    at each point count.</li>
+</ul>
+</div>
 </section>
 
 <!-- ================================================================= terms -->
@@ -282,16 +468,24 @@ the call/pass chart by number of trumps and bowers, and how much each rule gains
 <h2>Words and numbers</h2>
 <dl>
   <dt id="ev">EV (expected value)</dt>
-  <dd>Your average <b>net</b> points for the hand if you make this move: the points you
-    score minus the points the bot scores, averaged over every way the hidden cards could
-    lie. +1.00 means “worth one point to you on average”; −0.50 means you lose half a point
+  <dd><span data-v="two">Your average <b>net</b> points for the hand if you make this move:
+    the points you score minus the points the bot scores, averaged over every way the
+    hidden cards could lie.</span><span data-v="four">Your side’s average <b>net</b> points
+    for the hand if you make this move: the points your side scores minus the points the
+    other side scores, averaged over every way the hidden cards could lie.</span>
+    +1.00 means “worth one point to you on average”; −0.50 means you lose half a point
     on average. It is about this hand only, not the match (see <a href="#limits">limits</a>).
-    A value can be above 1 because a euchre is worth 2.</dd>
+    A value can be above 1 because a euchre is worth 2<span data-v="four"> and a lone
+    march 4</span>.</dd>
 
   <dt id="pmake">P(make), P(euchred), P(march)</dt>
-  <dd>Chances for <b>whoever ends up as caller</b>: making it (7+ tricks), being euchred
-    (6 or fewer), marching (all 12). After you call, the caller is you. After you pass, it is
-    the dealer.</dd>
+  <dd data-v="two">Chances for <b>whoever ends up as caller</b>: making it (7+ tricks),
+    being euchred (6 or fewer), marching (all 12). After you call, the caller is you. After
+    you pass, it is the dealer.</dd>
+  <dd data-v="four">Chances for <b>whichever side ends up naming trump</b>: making it
+    (3+ tricks), being euchred (2 or fewer), marching (all 5). After you call, that is your
+    side. After you pass, it is whoever names trump later: your partner, or an
+    opponent.</dd>
 
   <dt id="se">± (standard error)</dt>
   <dd>How much the EV could move from the luck of which worlds were sampled. About 95% of
@@ -301,28 +495,67 @@ the call/pass chart by number of trumps and bowers, and how much each rule gains
     <i>difference</i> is usually smaller than the two ±’s suggest.)</dd>
 
   <dt id="worlds">World</dt>
-  <dd>One complete guess at where every hidden card is: the bot’s hand and every face-down
-    card, yours included, consistent with everything seen so far. The analysis tries a few
-    hundred of them.</dd>
+  <dd>One complete guess at where every hidden card is, consistent with everything seen so
+    far: <span data-v="two">the bot’s hand and every face-down card, yours
+    included.</span><span data-v="four">the other three hands and the cards in the
+    kitty.</span> The analysis tries a few hundred of them.</dd>
 
-  <dt id="count">Point count</dt>
-  <dd>The rule of thumb for calling. In the suit you would call: <b>3 per trump you can
-    see</b> (in your hand and your face-up cards), <b>+2 for the right bower</b>, <b>+2 per
-    void</b> (a suit you have none of), <b>−2 per trump among the bot’s face-up
+  <dt id="count" data-v="two">Point count</dt>
+  <dd data-v="two">The rule of thumb for calling. In the suit you would call: <b>3 per trump
+    you can see</b> (in your hand and your face-up cards), <b>+2 for the right bower</b>,
+    <b>+2 per void</b> (a suit you have none of), <b>−2 per trump among the bot’s face-up
     cards</b>. As the non-dealer, <b>call at 11 or more</b>. 9 to 11 is the close zone. When
     two suits tie, call the one with the higher cards (bowers first). The count leaves out
     off-suit aces on purpose: they win tricks just as well after a pass, so they barely
     change <i>whether</i> to call.</dd>
 
-  <dt id="stuck">Stuck dealer</dt>
-  <dd>The dealer after a pass, who must call. Even with the best suit a stuck dealer averages
-    about 0 points, so a pass often hands them a bad spot.</dd>
+  <dt id="four-count" data-v="four">Point count</dt>
+  <dd data-v="four">The rule of thumb the heuristic bots bid by, and the coach teaches
+    with. In the suit that would be trump:
+    <ul>
+      <li><b>3 per trump</b>, <b>2 more for the right bower</b> and <b>1 more for the
+        left</b>;</li>
+      <li><b>2 per off-suit ace</b>;</li>
+      <li><b>1 per off-suit void</b> (a suit you have none of), when you hold 2 or more
+        trumps;</li>
+      <li>in round one, <b>+2 when the upcard goes to your side</b> (your partner deals)
+        and <b>−2 when it goes to theirs</b>, 2 more either way when the upcard is the right
+        bower. The dealer counts their hand as it will be after picking up and
+        discarding.</li>
+    </ul>
+    <b>Order up at 12</b>, <b>name a suit in round two at 11</b>, and <b>go alone at 17
+    with the right bower</b>. The trained bidder is a point or so lighter in round one and
+    much lighter in round two.</dd>
 
-  <dt id="strongdealer">Strong dealer</dt>
-  <dd>On a close call-or-pass decision the coach adds a second pass value: what passing is
-    worth if the dealer always picked the best suit, as if they could see every card. A real
-    dealer falls between the two figures. If passing still wins against the strong dealer,
-    passing is safe.</dd>
+  <dt id="stuck">Stuck dealer</dt>
+  <dd><span data-v="two">The dealer after a pass, who must call. Even with the best suit a
+    stuck dealer averages about 0 points, so a pass often hands them a bad
+    spot.</span><span data-v="four">The dealer when the first three players pass in round
+    two: they must name a suit, whatever their hand.</span></dd>
+
+  <dt id="strongdealer" data-v="two">Strong dealer</dt>
+  <dd data-v="two">On a close call-or-pass decision the coach adds a second pass value:
+    what passing is worth if the dealer always picked the best suit, as if they could see
+    every card. A real dealer falls between the two figures. If passing still wins against
+    the strong dealer, passing is safe.</dd>
+
+  <dt id="maker" data-v="four">Maker, makers, defenders</dt>
+  <dd data-v="four">The <b>maker</b> is the player who names trump; the <b>makers</b> are
+    the maker and partner. The other side are the <b>defenders</b>.</dd>
+
+  <dt id="upcard" data-v="four">Upcard, order up, pick it up</dt>
+  <dd data-v="four">The <b>upcard</b> is the kitty’s top card, turned face up. To <b>order
+    up</b> is to make its suit trump in round one, which sends the upcard to the dealer;
+    the dealer doing it is <b>picking it up</b>.</dd>
+
+  <dt id="alone" data-v="four">Going alone, sitting out</dt>
+  <dd data-v="four">The maker playing without their partner, who <b>sits out</b> the hand.
+    A lone march scores 4. See <a href="#four-alone">going alone</a>.</dd>
+
+  <dt id="trained" data-v="four">Trained bidder (CFR), mixed bids</dt>
+  <dd data-v="four">The bidding strategy the PIMC bots, the hint, the review and the coach
+    use. It gives each possible bid a chance (“order up 70%, pass 30%”); a bot draws its bid
+    from those chances. See <a href="#four-cfr">how the bots bid</a>.</dd>
 
   <dt id="times-in">“About 1 time in 6”, “about 9 times in 10”</dt>
   <dd>The coach puts chances in words. “Hands like this one, calling is the better choice
@@ -338,15 +571,16 @@ the call/pass chart by number of trumps and bowers, and how much each rule gains
   <dd>A card nothing you can’t see can beat: the right bower, the left once the right is
     gone, an off-suit ace, a king once its ace has been played.</dd>
 
-  <dt id="covered">Covered stack</dt>
-  <dd>A face-up card that still has its face-down card under it. Playing it turns that card
-    up for both players, and it becomes playable.</dd>
+  <dt id="covered" data-v="two">Covered stack</dt>
+  <dd data-v="two">A face-up card that still has its face-down card under it. Playing it
+    turns that card up for both players, and it becomes playable.</dd>
 
   <dt id="void">Void</dt>
-  <dd>Having no card of a suit among your hand and face-up cards. Voids let you trump in.</dd>
+  <dd>Having no card of a suit among the cards you can play<span data-v="two"> (your hand
+    and face-up cards)</span>. Voids let you trump in.</dd>
 
   <dt id="pimc">PIMC, double-dummy</dt>
-  <dd><b>Double-dummy</b> means solving a hand with every card known, as if both players
+  <dd><b>Double-dummy</b> means solving a hand with every card known, as if every player
     could see everything. <b>PIMC</b> (perfect-information Monte Carlo) is guessing many
     worlds, solving each double-dummy and averaging. See <a href="#method">how the analysis
     works</a>.</dd>
@@ -359,16 +593,17 @@ the call/pass chart by number of trumps and bowers, and how much each rule gains
 <p>Questions that come up when reading the hint or the coach. Most come down to <b>whose</b>
 chance a number is, or to a euchre being worth 2.</p>
 
+<div data-v="two">
 <h3 id="pass-pmake">Pass shows P(make) 5% but the best EV. How can that be right?<a class="self" href="#pass-pmake">#</a></h3>
 <p>Because the 5% is the <b>dealer’s</b> chance, not yours. For <b>Pass</b>, P(make) and
 P(euchred) describe the dealer, who must call after your pass. A low P(make) on the Pass row
 is <b>good</b> for you.</p>
 <p>Take this hint (you are the non-dealer):</p>
-<table class="num">
+<div class="scroll"><table class="num">
   <tr><th>bid</th><th>EV</th><th>P(make)</th><th>P(euchred)</th><th>whose chances</th></tr>
   <tr class="top"><td>pass</td><td>1.87</td><td>5%</td><td>95%</td><td>the dealer’s</td></tr>
   <tr><td>spades</td><td>0.64</td><td>88%</td><td>12%</td><td>yours</td></tr>
-</table>
+</table></div>
 <ul>
   <li><b>Pass:</b> the dealer is euchred about 95% of the time, which scores <b>+2 for
     you</b>, and makes it about 5% of the time, which costs you 1. On average
@@ -396,25 +631,83 @@ call beats pass when  P(you make it) > P(dealer is euchred) + 1/3</div>
 </ul>
 <p>The coach reports both halves: how often the dealer is euchred after a pass, and the make
 chance a call would need.</p>
+</div>
+
+<div data-v="four">
+<h3 id="four-pass-pmake">The Pass row shows P(make) 80%. Is passing a bad idea?<a class="self" href="#four-pass-pmake">#</a></h3>
+<p>Not necessarily: it depends on <b>who</b> would be making it. On the Pass row, P(make)
+and P(euchred) describe <b>whichever side names trump later</b> in the bidding, and that
+can be your partner’s side (good for you) or the opponents’ (bad for you). The row
+doesn’t say which, so read the <b>EV</b> column: it is always your side’s points.</p>
+<ul>
+  <li>Pass with <b>EV +0.4, P(make) 80%</b>: in most deals your <b>partner</b> goes on to
+    name trump and makes it.</li>
+  <li>Pass with <b>EV −0.5, P(make) 80%</b>: in most deals an <b>opponent</b> names trump
+    and makes it.</li>
+</ul>
+<p>The same goes for card play: P(make) is the chance <b>the makers</b> make it. When the
+other side named trump, a <b>low</b> P(make) is what you want; the grey line under the
+table says which side named it.</p>
+
+<h3 id="four-best-not-top">The recommended bid isn’t the top row. Which is right?<a class="self" href="#four-best-not-top">#</a></h3>
+<p>The rows are sorted by EV, worked out over a few hundred deals of the cards you can’t
+see. The recommendation is the <a href="#four-cfr">trained bidder’s</a> choice, learned
+over two million deals. When they disagree, the line under the table says “The expected
+points above favour …”. Both are reasonable; the differences are usually small:</p>
+<ul>
+  <li>The EVs assume everyone plays the rest of the hand seeing all the cards, which
+    flatters calling (see <a href="#limits">limits</a>).</li>
+  <li>The trained bidder only knows broad features of a hand (bowers, trumps, aces,
+    voids), not the exact cards, so on an unusual hand the EV can know better.</li>
+</ul>
+<p>The review counts any bid the trained bidder makes at least one time in five as close
+to best.</p>
+
+<h3 id="four-mixed">My partner bid differently with a hand just like mine. Why?<a class="self" href="#four-mixed">#</a></h3>
+<p>The trained bidder <a href="#four-cfr">mixes its bids</a>: for some hands it orders up
+part of the time and passes the rest, and each bot draws from those odds. Mixing is not a
+mistake; when two bids are worth about the same, either is fine. The Hint panel shows the
+odds (“it bids pass 55% · order up 45%”).</p>
+
+<h3 id="four-order-partner">Why would I order up when my partner is the dealer?<a class="self" href="#four-order-partner">#</a></h3>
+<p>Because the upcard goes to your side: your partner picks it up and discards their worst
+card, so your side gains a trump. That is why the point count adds 2 when the upcard goes
+to your side and takes 2 off when it goes to the other side (2 more either way for the
+right bower). Ordering up an opponent who deals hands them that trump.</p>
+
+<h3 id="four-alone-when">When should I go alone?<a class="self" href="#four-alone-when">#</a></h3>
+<p>When you expect to take all 5 tricks without help: a lone march scores 4 instead of 2,
+but a lone make still scores only 1 and a euchre still costs 2. The point count goes alone
+at 17 or more with the right bower (for example both bowers and the ace of trump plus an
+off-suit ace). The Hint panel values the lone bids too, so compare the “alone” rows with the
+plain ones.</p>
+</div>
 
 <h3 id="ev-over-1">Why is an EV above 1? A hand is only worth 1 point.<a class="self" href="#ev-over-1">#</a></h3>
-<p>A made hand is worth 1, but a euchre is worth 2 to the defender and a march 2 to the
-caller. A pass that leaves the dealer stuck with a hopeless hand can approach +2.</p>
+<p>A made hand is worth 1, but a euchre is worth 2 to the defenders and a march 2 to the
+makers<span data-v="four"> (4 alone)</span>. <span data-v="two">A pass that leaves the
+dealer stuck with a hopeless hand can approach +2.</span><span data-v="four">A lone call
+with a near-certain march can approach +4.</span></p>
 
+<div data-v="two">
 <h3 id="pass-positive">Why is passing worth so much? I don’t score anything by passing.<a class="self" href="#pass-positive">#</a></h3>
 <p>Passing makes the dealer call. They have to pick a trump from their own hand and face-up
 cards, often without enough trumps to make it, and every euchre is +2 for you. Passing is
 not “doing nothing”: it is betting the dealer’s hand is worse than yours would be as
 caller.</p>
+</div>
 
 <h3 id="count-vs-hint">The point count says pass but the hint says call (or the other way round).<a class="self" href="#count-vs-hint">#</a></h3>
 <p>The count is a rule of thumb that fits most hands; the hint plays this exact hand out in
-hundreds of worlds. They disagree most at counts of 9 to 11, where calling is right only
-about half the time. The coach names the facts the count leaves out (the left bower, the
-ace of trump, low trumps, a bower among the bot’s face-up cards) and says which way each
-pushes. When they disagree, trust the hint, and use the count when you play without the
-app.</p>
+hundreds of worlds. <span data-v="two">They disagree most at counts of 9 to 11, where
+calling is right only about half the time. The coach names the facts the count leaves out
+(the left bower, the ace of trump, low trumps, a bower among the bot’s face-up cards) and
+says which way each pushes.</span><span data-v="four">In four-handed the hint’s recommended
+bid comes from the <a href="#four-cfr">trained bidder</a>, which bids lighter than the
+count, so it often says call where the count says pass, most of all in round two.</span>
+When they disagree, trust the hint, and use the count when you play without the app.</p>
 
+<div data-v="two">
 <h3 id="count-ex">How did the coach get “7 in spades”?<a class="self" href="#count-ex">#</a></h3>
 <div class="box quote">“Spades gets +9 for three trumps (TS, JS, AS) and +2 for the right bower, but the
 opponent’s face-up JC and 9S cost you −4.”</div>
@@ -425,29 +718,31 @@ up (J♣ is the left bower, so a spade, and 9♠), −2 each. 9 + 2 − 4 = 7, w
 <p>The one with the higher cards. The coach breaks ties with the bots’ strength score,
 which weighs the bowers most and marks down suits where the bot shows face-up trumps. A tie
 only matters if the count reaches 11; below that, pass.</p>
+</div>
 
 <h3 id="best-lost">I played the best move and still lost. Was the hint wrong?<a class="self" href="#best-lost">#</a></h3>
 <p>Not necessarily. EV is an average over the ways the hidden cards could lie. A call with
 an 88% chance still fails about 1 time in 8. Judge a move by what you could see when you
-made it: ask the coach “was that right?” and it replays the decision with only that
-information.</p>
+made it: ask the coach “was that right?”, or press <a href="#review">Review game</a>, and it
+replays the decision with only that information.</p>
 
 <h3 id="ask-again">Will I get the same numbers if I ask again?<a class="self" href="#ask-again">#</a></h3>
 <p>Yes, for the same position and world count: the worlds are chosen from the position,
-so the Hint panel and the coach give the same figures. Changing the number of worlds draws
-a different set, so figures can move by about their ± amount.</p>
+so the Hint panel, the review and the coach give the same figures. Changing the number of
+worlds draws a different set, so figures can move by about their ± amount.</p>
 
 <h3 id="close">The top two moves are 0.03 apart. Does it matter?<a class="self" href="#close">#</a></h3>
-<p>Rarely. If the gap is smaller than about twice the ±, the hint marks it a close call and
-either move is reasonable. Even a clear gap of 0.05 is about 1 point every 20 hands like
-this.</p>
+<p>Rarely. If the gap is smaller than about twice the ±, it is a close call and either move
+is reasonable. Even a clear gap of 0.05 is about 1 point every 20 hands like this.</p>
 
+<div data-v="two">
 <h3 id="two-pass">Why does the coach quote two values for passing?<a class="self" href="#two-pass">#</a></h3>
 <p>The first assumes the dealer picks their suit from the cards they can see, a fair but
 slightly generous model of a real dealer. The second, the <a href="#strongdealer">strong
 dealer</a>, assumes they always pick the best suit as if they saw every card: the worst
 case for passing. If passing wins in both, pass with confidence. If it wins only in the
 first, it is a judgement call that depends on how good your opponent is.</p>
+</div>
 
 <h3 id="stuck-negative">Every option is negative. What now?<a class="self" href="#stuck-negative">#</a></h3>
 <p>That is normal for a stuck dealer: you must call something, so pick the least bad.
@@ -464,6 +759,7 @@ one legal card) has nothing to compare.</p>
 <h2>How the analysis works</h2>
 
 <h3 id="m-worlds">Step 1: guess where the hidden cards are<a class="self" href="#m-worlds">#</a></h3>
+<div data-v="two">
 <p>At the bid you can’t see 12 cards: the bot’s 4-card hand and all 8 face-down cards,
 your own included. There are about 20 million ways they could lie. The analysis draws a few
 hundred at random (200 by default), each equally likely, keeping only those consistent with
@@ -472,11 +768,23 @@ is set, the worlds for card play are weighted by the bot’s bid, so the bot hol
 many trumps as a player who bid that way really does (see the
 <a href="#limits">limits</a>). Late in a hand, when few layouts are left, it checks every
 one, so the figures are exact (± 0).</p>
+</div>
+<div data-v="four">
+<p>At the bid you can’t see 18 cards: the other three hands of 5 and the 3 kitty cards
+under the upcard. There are about 600 million ways they could lie. The analysis draws a
+few hundred at random (200 by default), each equally likely, keeping only those
+consistent with what has happened: the dealer holds the upcard once they pick it up, and a
+player who failed to follow a suit has none of it. It does not yet read anything into the
+bids: a pass or a call doesn’t change which worlds are drawn. Late in a hand, when few
+layouts are left, it checks every one, so the figures are exact (± 0).</p>
+</div>
 
 <h3 id="m-dd">Step 2: solve each world<a class="self" href="#m-dd">#</a></h3>
 <p>Within one world every card is known, so the hand is a puzzle with a single best answer.
-A fast solver works out how many tricks the caller takes if both sides play perfectly from
-there (a full hand takes a few milliseconds).</p>
+A fast solver works out how many tricks the <span data-v="two">caller</span><span
+data-v="four">makers</span> take if <span data-v="two">both sides</span><span
+data-v="four">all four players</span> play perfectly from there (a full hand takes a few
+milliseconds).</p>
 
 <h3 id="m-avg">Step 3: average<a class="self" href="#m-avg">#</a></h3>
 <p>Each move’s EV, P(make) and so on are averages over the same worlds, scored with the
@@ -484,29 +792,38 @@ house rules. Every move sees the same worlds, so the comparison between moves is
 the ± suggests.</p>
 
 <h3 id="m-pass">How is a pass valued?<a class="self" href="#m-pass">#</a></h3>
-<p>After a pass the dealer must call, so the value of passing depends on which suit they
-pick. By default the analysis assumes they pick the strongest suit by the cards they can see
-(the same strength score the bots use). A sharper dealer would make passing look a little
-worse; the <a href="#strongdealer">strong dealer</a> line shows the worst case. A study that
-let the dealer reason from its own view like the analysis does valued a pass only about
-0.05 lower, so the default is close.</p>
+<p data-v="two">After a pass the dealer must call, so the value of passing depends on which
+suit they pick. By default the analysis assumes they pick the strongest suit by the cards
+they can see (the same strength score the bots use). A sharper dealer would make passing
+look a little worse; the <a href="#strongdealer">strong dealer</a> line shows the worst
+case. A study that let the dealer reason from its own view like the analysis does valued a
+pass only about 0.05 lower, so the default is close.</p>
+<p data-v="four">After your pass the bidding goes on, so in each world the analysis plays
+the rest of the bidding the way the bots at the table bid: the <a href="#four-cfr">trained
+bidder</a>, averaged over its mixed choices (or the point count, with the heuristic
+bidder). Then whoever names trump plays the hand out as in step 2.</p>
 </section>
 
 <!-- ================================================================= limits -->
 <section id="limits">
 <h2>What the analysis does not know</h2>
 <ul>
-  <li><b>It plays each world as if every card were visible.</b> After your move, both
-    players are assumed to play perfectly with full knowledge. Real play is fuzzier, so the
-    figures are a little optimistic, most of all early in the hand and for calls: playing
-    hands out without peeking showed the analysis overstates the gain from calling by about
-    0.06 points per hand, mostly at counts of 9 to 13. That is why the count says call at
-    11, not 10.</li>
-  <li><b>It reads the bot’s bid only for card play, and only as a trump count.</b> When
-    the play-phase worlds are guessed, the bot’s hand is given about as many trumps as a
-    caller (or a player who passed) really holds; apart from that the guess is even, and
-    suits a player has shown out of are respected. The bid analysis itself guesses evenly.
-    The weights come from the bots’ bidding, so they fit the bot better than a person.</li>
+  <li><b>It plays each world as if every card were visible.</b> After your move, every
+    player is assumed to play perfectly with full knowledge. Real play is fuzzier, so the
+    figures are a little optimistic, most of all early in the hand and for calls.<span
+    data-v="two"> Playing hands out without peeking showed the analysis overstates the gain
+    from calling by about 0.06 points per hand, mostly at counts of 9 to 13. That is why the
+    count says call at 11, not 10.</span><span data-v="four"> The trained bidder learned the
+    same way, which is one reason it bids freely.</span></li>
+  <li data-v="two"><b>It reads the bot’s bid only for card play, and only as a trump
+    count.</b> When the play-phase worlds are guessed, the bot’s hand is given about as many
+    trumps as a caller (or a player who passed) really holds; apart from that the guess is
+    even, and suits a player has shown out of are respected. The bid analysis itself
+    guesses evenly. The weights come from the bots’ bidding, so they fit the bot better than
+    a person.</li>
+  <li data-v="four"><b>It doesn’t read the bids.</b> The worlds are guessed evenly: an
+    opponent who ordered up is not given more trumps, and a partner who passed is not
+    given fewer. Only the suits a player has shown out of are respected.</li>
   <li><b>It doesn’t know the match score.</b> EV is for this hand. Near the end of a match
     (needing one point, or one point from losing) a safer or riskier play may be right.</li>
   <li><b>It knows only the house rules</b> listed <a href="#rules">above</a>.</li>
@@ -517,6 +834,7 @@ let the dealer reason from its own view like the analysis does valued a pass onl
 <section id="studies">
 <h2>Where the rules of thumb come from</h2>
 
+<div data-v="two">
 <h3 id="s-bid">The point count<a class="self" href="#s-bid">#</a></h3>
 <p>10,000 random deals were each analysed with 200 worlds per option. Simple rules were then
 fitted to predict when calling beat passing, and checked on deals they were not fitted to.
@@ -541,11 +859,67 @@ points per hand. Three lead rules keep about half of that (+0.35 per hand on 20,
 </ol>
 <p>When following, win as cheaply as you can; if you can’t win, throw your lowest card,
 keeping trumps and bosses. The guide-rules bot plays exactly these rules.</p>
+</div>
+
+<div data-v="four">
+<h3 id="s-four">Where the four-handed figures come from<a class="self" href="#s-four">#</a></h3>
+<p>Four ways of playing were compared in a tournament of 20,000 deals per match, each deal
+played twice with the teams swapped so the luck of the cards cancels:</p>
+<ul>
+  <li><b>M0</b>, the heuristic bots: point-count bids and simple partner-aware play;</li>
+  <li><b>M1</b>: point-count bids, PIMC card play;</li>
+  <li><b>M2</b>: trained-bidder bids, PIMC card play (the PIMC bots in the app);</li>
+  <li><b>M3</b>: M2 with card play that reads the bids.</li>
+</ul>
+<p>Against a pair of heuristic bots, PIMC card play gains about 0.09 points per deal and
+the trained bidder about 0.1 more (M2 gains about 0.19 per deal, winning about two matches
+in three). M3 adds only about 0.01, so the app uses M2. No two methods did worse as
+partners than apart. A first bidding study of 2,000 deals found the point-count bot bids
+about half as often as the solver would; the bots’ hand-set thresholds (12, 11 and 17) are
+not fitted to it.</p>
+</div>
 
 <p class="muted">The full write-ups, tables and caveats are in the project’s
 <code>docs/findings/</code> pages and <code>docs/play_guide.md</code>; the live figures are on
 the <a href="/dashboard">Dashboard</a>.</p>
 </section>
 </main>
+<script>
+// The game switch: ?variant=two_handed|four_handed|both, else the variant of the
+// question the link points at (#four-cfr opens four-handed), else the game the player
+// is on (data-variant, set by the server), else two-handed.
+(function () {
+  const NAMES = {two_handed: "two", four_handed: "four", both: "both"};
+  const PARAM = {two: "two_handed", four: "four_handed", both: "both"};
+  const body = document.body, bar = document.getElementById("switchbar");
+  const buttons = bar.querySelectorAll("button");
+  const variantOf = el => { const b = el && el.closest("[data-v]"); return b ? b.dataset.v : null; };
+  const target = () => { try { return document.getElementById(decodeURIComponent(location.hash.slice(1))); } catch (e) { return null; } };
+  function show(v, keepUrl) {
+    body.dataset.show = v;
+    body.classList.toggle("mixed", v === "both");
+    buttons.forEach(b => b.setAttribute("aria-pressed", String(b.dataset.show === v)));
+    if (!keepUrl) {
+      const u = new URL(location.href);
+      u.searchParams.set("variant", PARAM[v]);
+      history.replaceState(null, "", u);
+    }
+  }
+  function follow(scroll) {  // open the game of the question in the address bar's #anchor
+    const t = target(), v = variantOf(t), cur = body.dataset.show;
+    if (v && cur !== "both" && cur !== v) show(v);
+    if (t && scroll) t.scrollIntoView();
+  }
+  const asked = NAMES[new URLSearchParams(location.search).get("variant")];
+  const first = variantOf(target()) && asked !== "both" ? variantOf(target())
+    : asked || NAMES[body.dataset.variant] || "two";
+  show(first, !asked || first === asked);  // fix the address only when it named another game
+  bar.hidden = false;
+  document.getElementById("switchnote").hidden = false;
+  follow(true);
+  buttons.forEach(b => b.addEventListener("click", () => { show(b.dataset.show); }));
+  window.addEventListener("hashchange", () => follow(true));
+})();
+</script>
 </body>
 </html>

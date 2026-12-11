@@ -1,7 +1,10 @@
 import json
+import re
 import threading
 import urllib.error
 import urllib.request
+from html.parser import HTMLParser
+from importlib import resources
 
 import pytest
 
@@ -389,9 +392,12 @@ def test_http_variant_switch():
     try:
         state = json.loads(call(url + "/api/state")[1])
         assert state["variant"] == "two_handed" and len(state["variants"]) == 2
+        assert b'<body data-variant="two_handed"' in call(url + "/faq")[1]
         status, body = call(url + "/api/variant", {"variant": "four_handed"})
         state = json.loads(body)["state"]
         assert status == 200 and state["variant"] == "four_handed" and state["coach"] is False
+        status, page = call(url + "/faq")  # the FAQ opens on the game being played
+        assert status == 200 and b'<body data-variant="four_handed"' in page
         status, body = call(url + "/api/hint", {"samples": 10})
         assert status == 200 and json.loads(body)["advice"]["decision"] == "bid"
         status, body = call(url + "/api/act", {"move": state["legal_moves"][0]})
@@ -410,3 +416,78 @@ def test_http_variant_switch():
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+class _FaqIds(HTMLParser):
+    """Collect a page's ids, in-page links and the game (``data-v``) each id belongs to."""
+
+    def __init__(self):
+        super().__init__()
+        self.stack, self.ids, self.links, self.variants = [], {}, set(), set()
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        inherited = self.stack[-1] if self.stack else None
+        v = a.get("data-v", inherited)
+        if "data-v" in a:
+            self.variants.add(a["data-v"])
+        if "id" in a:
+            assert a["id"] not in self.ids, f"duplicate id {a['id']}"
+            self.ids[a["id"]] = v
+        if (a.get("href") or "").startswith("#"):
+            self.links.add(a["href"][1:])
+        if tag not in VOID_TAGS:
+            self.stack.append(v)
+
+    def handle_endtag(self, tag):
+        if tag not in VOID_TAGS and self.stack:
+            self.stack.pop()
+
+
+VOID_TAGS = {"meta", "br", "img", "input", "hr", "link"}
+
+# Anchors from before the FAQ served both games: links and bookmarks still use them.
+OLD_FAQ_ANCHORS = str.split(
+    "rules four app terms puzzles method limits studies deal ranking bidding play scoring "
+    "four-table four-rules four-scoring four-cfr four-hint four-coach board opponents hint "
+    "coach undo setup dashboard ev pmake se worlds count stuck strongdealer times-in cost "
+    "boss covered void pimc pass-pmake breakeven ev-over-1 pass-positive count-vs-hint "
+    "count-ex tie best-lost ask-again close two-pass stuck-negative play-ev m-worlds m-dd "
+    "m-avg m-pass s-bid s-play"
+)
+
+
+def test_faq_anchors_and_variants():
+    static = resources.files("cardsim.web").joinpath("static")
+    p = _FaqIds()
+    p.feed(static.joinpath("faq.html").read_text("utf-8"))
+    assert p.variants == {"two", "four"}
+    assert not set(OLD_FAQ_ANCHORS) - set(p.ids), "an old FAQ anchor went missing"
+    assert not p.links - set(p.ids), "an in-page FAQ link points nowhere"
+    # The game page's FAQ links (static ones and faqLink("...") calls) all land.
+    game = static.joinpath("index.html").read_text("utf-8")
+    used = set(re.findall(r'/faq[^"#\s]*#([\w-]+)', game))
+    used |= {
+        a for pair in re.findall(r'faqLink\(IS4\(\) \? "([\w-]+)" : "([\w-]+)"', game) for a in pair
+    }
+    used |= set(re.findall(r'faqLink\("([\w-]+)"', game))
+    assert {"hint", "four-hint", "four-cfr", "pass-pmake", "four-pass-pmake"} <= used
+    assert not used - set(p.ids), f"game page links to missing FAQ anchors {used - set(p.ids)}"
+    # Four-handed links open the four-handed answers (the page follows an anchor's game).
+    four_only = ("four", "four-hint-bids", "four-cfr", "four-pass-pmake", "four-coach")
+    for anchor in (*four_only, "four-count"):
+        assert p.ids[anchor] == "four", anchor
+    for anchor in ("pass-pmake", "deal", "count", "strongdealer", "s-bid"):
+        assert p.ids[anchor] == "two", anchor
+    for anchor in ("hint", "four-hint", "coach", "review", "ranking", "undo", "ev", "rules"):
+        assert p.ids[anchor] is None, f"{anchor} is shared by both games"
+
+
+def test_faq_page_variant_default():
+    from cardsim.web.server import NAV, _dashboard_nav, _faq_page
+
+    assert b'<body data-variant="two_handed"' in _faq_page()
+    page = _faq_page(NAV, "four_handed")
+    assert b'<body data-variant="four_handed" class="mixed">' in page
+    assert b'href="/faq" class="active"' in page and b"<!--NAV-->" not in page
+    assert 'href="/faq?variant=four_handed"' in _dashboard_nav("four_handed")

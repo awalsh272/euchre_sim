@@ -34,6 +34,26 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-11)
 
+On `develop`, not released (since 0.9.0):
+
+- `feature/faq-four-handed`: the FAQ serves both games. One page with a **Two-handed /
+  Four-handed / Both** switch: answers that differ sit in `data-v="two"` / `data-v="four"`
+  blocks and only the chosen game's show; shared answers (trump ranking, Hint, coach,
+  Review game, Undo, ±, method steps) appear once. The game shown is `?variant=`, else the
+  game of the question a `#anchor` names (`/faq#four-cfr` opens four-handed), else the
+  session's current variant (set by the server as `data-variant`, as `/dashboard` does).
+  The Hint panel's links carry the variant; the four-handed dashboard's nav links to the
+  four-handed FAQ. New four-handed answers: the deal, bidding rounds, going alone (dealer
+  sits out when partner goes alone), the board, the Bots menu, the Hint table (the Pass
+  row's P(make) is whichever side names trump later), recommended bid vs top EV, mixed
+  bids, ordering up your partner, when to go alone, setup, the 4h dashboard, worlds and
+  limits (no reading of bids), M0 to M3; plus a Review game answer for both games. Every
+  old anchor still exists (`test_faq_anchors_and_variants`). Rejected: one long page
+  with both games (two-handed words like "face-down card" confuse four-handed readers
+  and the page doubles), separate pages (shared answers duplicated, old anchors and
+  links split), tabs per section (more clicks, no Ctrl-F). Without the script every
+  answer shows, labelled by game; **Both** is there for search and print.
+
 Released and deployed **0.9.0** (tag `v0.9.0`, deployed 2026-12-11; the live log shows `hand log: /data/hand_logs (player ids: invite names)`; smoke-tested the same day by Claude's own invite `overlord_claudius`: a hand of each variant with a hint, an undo, a coach question and Review game, all four records in `/data/hand_logs` with `environment: production`, graded by `cardsim players`; the owner chose to keep 0.9.0 rather than call it 1.0.0): four-handed euchre in the web app (variant menu,
 four-seat board, CFR bidding by default for bots, hints, reviews and the 4h coach line),
 the four-handed studies and methods tournament, the **hand log** (every match hand logged,
@@ -827,7 +847,9 @@ Left:
   "1 time in 6" wording), worked puzzles (Pass's P(make) is the dealer's; call beats pass
   when P(make) > P(dealer euchred) + 1/3), method and limits. Its figures are written by
   hand: update it when the rules of thumb, the bots or the coach's wording change. Add
-  questions friends actually ask.
+  questions friends actually ask. Since `feature/faq-four-handed` it covers both games
+  (see "Current state"): put an answer that differs by game in a `data-v` block, keep
+  shared answers outside them, and never rename an anchor (the test lists the old ones).
 - Done on `feature/dealing-indicator` (2026-12-06): **Deal it** on the Set up a deal
   page shows a spinner and "Dealing…", locks Deal it and Clear, and shows a note that
   setting up takes a few seconds, until the hand opens (or an error shows).

@@ -136,7 +136,9 @@ One local app with four pages:
 - **Dashboard:** the study dashboard for `results/`.
 - **FAQ:** the rules, how to use the app, what the Hint and coach figures mean (whose
   P(make) the Pass row shows, why a pass can be worth more than an 88% call), and the
-  method and its limits, in plain words. The Hint panel links to it.
+  method and its limits, in plain words, for both games: a switch at the top shows the
+  two-handed or four-handed answers (or both), opening on the game you are playing.
+  The Hint panel links to it.
 
 The server runs locally, and any model key stays in the server process.
 

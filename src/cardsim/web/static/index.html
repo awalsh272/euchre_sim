@@ -794,8 +794,16 @@ $("setupdeal").onclick = async () => {
   }
 };
 
+// A link into the FAQ, opening on the current game's answers (the page's own switch
+// changes it); a four-handed-only question opens four-handed whatever the variant.
+function faqLink(anchor, text) {
+  const v = IS4() ? "four_handed" : "two_handed";
+  return `<a href="/faq?variant=${v}#${anchor}" target="_blank" rel="noopener">${text}</a>`;
+}
+
 function clearHint() {
-  $("hint").innerHTML = '<div class="note">Ask for a hint on your turn: every option\'s expected points and odds, from your view of the table. <a href="/faq#hint" target="_blank" rel="noopener">What do the numbers mean?</a></div>';
+  $("hint").innerHTML = '<div class="note">Ask for a hint on your turn: every option\'s expected points and odds, from your view of the table. '
+    + faqLink("hint", "What do the numbers mean?") + '</div>';
 }
 
 function pct(x) { return Math.round(100 * x) + "%"; }
@@ -820,9 +828,9 @@ async function hint() {
       const mix = Object.entries(a.cfr.probs).map(([n, p]) => `${n} ${pct(p)}`).join(" · ");
       h += `<div class="note">Recommended bid: <b>${a.best}</b>, the trained bidder's most likely choice (it bids ${mix}${a.cfr.fallback ? "; a rare hand, so the point count decided" : ""}).` +
            (a.best_ev !== a.best ? ` The expected points above favour <b>${a.best_ev}</b> in these deals.` : "") +
-           ` ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}. <a href="/faq#four-cfr" target="_blank" rel="noopener">How the bots bid</a></div>`;
+           ` ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}. ${faqLink("four-hint", "Reading the table")} · ${faqLink("four-cfr", "How the bots bid")}</div>`;
     } else {
-      h += `<div class="note">Best: <b>${a.best}</b>${close ? " (close call)" : ""} · ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}. <a href="/faq#pass-pmake" target="_blank" rel="noopener">Reading the table</a></div>`;
+      h += `<div class="note">Best: <b>${a.best}</b>${close ? " (close call)" : ""} · ${a.n_worlds} worlds (${a.world_mode}). ${a.perspective}. ${faqLink(IS4() ? "four-pass-pmake" : "pass-pmake", "Reading the table")}</div>`;
     }
     $("hint").innerHTML = h;
   } catch (e) {
