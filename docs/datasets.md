@@ -1,0 +1,164 @@
+# Decision datasets: schema 1
+
+One set of tables holds every decision, whoever made it: people in the web app, bots,
+and the solver's self-play. The solver's labels (PIMC values of every legal move) train
+a policy and value network; the same tables feed analytics (player stats, bot
+comparisons) in DuckDB, pandas or Polars. Code: `src/cardsim/data/` (`schemas.py` is
+the authority; this page explains it). Needs the `data` extra:
+`uv sync --extra data` (pydantic, pyarrow).
+
+```bash
+uv run cardsim data check results/datasets/2h-mix/v1   # a dataset version
+uv run cardsim data check /path/to/hand_logs           # raw web hand logs
+```
+
+## Layers
+
+| Layer | What | Format |
+|---|---|---|
+| raw | web hand logs, one JSON line per hand (`cardsim.web.hand_log`, `schema` 1 or 2) | JSONL, as written |
+| canonical | `deals`, `decisions`, `reference` tables, one schema for every source | Parquet, validated by `cardsim data check` |
+| derived | training shards (tensors), analytics marts, `players.json` | rebuilt from canonical, never edited |
+
+The canonical tables are lossless and replayable: a deal row holds the whole deal and
+every action, so a position is rebuilt by replaying `actions[:at]`, and a new feature
+encoding or a new label never needs new games. Training-specific encodings (one-hot
+planes, padded histories, dense label vectors) belong in the derived layer, versioned
+with the model code that reads them.
+
+## Why Parquet, and these types
+
+- **Columnar and typed**: queries read only the columns they need; DuckDB, pandas,
+  Polars, Spark, Hugging Face `datasets` and PyTorch data loaders (via pyarrow) read it
+  directly, with no export step.
+- **Hive partitions**: `decisions/split=train/kind=play/part-00000.parquet`. A training
+  job reads one split and kind; DuckDB's `read_parquet(..., hive_partitioning=true)`
+  exposes `split` and `kind` as columns.
+- **Fixed-shape view**: `infoset` is an Arrow struct of int8 card ids, int32 card
+  bitmasks and fixed-size lists, so a batch converts to dense numpy arrays without
+  parsing (`tests/test_data.py::test_infoset_reads_as_dense_arrays`).
+- **Dense action space** per variant (`N_ACTIONS`: two-handed 29). Labels are lists
+  aligned with `legal` (compact, no padding); scatter them into a 29-vector with a
+  legal-move mask for training.
+- **Immutable, hashed versions**: every file's SHA-256 is in the card and
+  `MANIFEST.sha256`; a version is never rewritten, a new one names its `parent`.
+
+Cards are ids 0–23, suit-major (`EUCHRE_SPEC`: suits `C D H S`, ranks `9 T J Q K A`,
+`card = suit * 6 + rank`), -1 for none; a set of cards is a bitmask of ids. Two-handed
+actions: 0–23 play a card, 24–27 call clubs/diamonds/hearts/spades, 28 pass.
+
+## Dataset layout
+
+```
+generated/<dataset>/<version>/            (local mirror: results/datasets/<dataset>/<version>/)
+  card.json            the dataset card (DatasetCard)
+  README.md            the card, rendered
+  MANIFEST.sha256      "<sha256>  <path>" for every other file
+  deals/split=<s>/part-NNNNN.parquet
+  decisions/split=<s>/kind=<k>/part-NNNNN.parquet
+  reference/part-NNNNN.parquet
+```
+
+## `deals`
+
+| Column | Type | Meaning |
+|---|---|---|
+| `deal_id` | string | `<dataset>/<version>:<deal_seed>`; the hand log's `hand_id` for human hands |
+| `variant` | string | `two_handed` or `four_handed` |
+| `source` | string | `solver`, `bot` or `human` |
+| `rules` | JSON text | the game's config fields; `rules_hash` is its SHA-256 |
+| `deal_seed` | int64 | seed the deal was dealt from (`numpy.random.default_rng(deal_seed)`), null for human hands |
+| `dealer` | int8 | dealer seat |
+| `deal` | JSON text | every card, as `deal_record` writes it (two-handed: `hands`, `up`, `down`) |
+| `actions` | list of [seat, action] | every action of the hand |
+| `complete` | bool | the actions end the hand |
+| `policy` | list of string | policy per seat |
+| `points` | list of float | points per seat (`game.returns`) |
+| `tricks` | list of int16 | `state.tricks_won` |
+| `split` | string | `train` / `val` / `test`, null for human hands |
+| `cardsim_version`, `git_sha`, `environment`, `created_at` | string | provenance |
+
+## `decisions`
+
+| Column | Type | Meaning |
+|---|---|---|
+| `decision_id` | string | SHA-256 of `deal_id\|line\|line_no\|at`: the join key |
+| `variant`, `deal_id`, `deal_seed` | | the deal |
+| `at` | int16 | index of the decision in the line's actions |
+| `seat` | int8 | seat to act |
+| `kind` | string | `bid`, `discard` or `play` |
+| `round` | int8 | bidding round (bids only) |
+| `trick` | int8 | trick number, 0-based (plays only) |
+| `line`, `line_no` | string, int16 | `selfplay`; for people `final`, `first` or `undone` (several undone lines: `line_no`) |
+| `split` | string | the deal's split |
+| `source`, `policy`, `actor` | string | who decided: source, the seat's policy, the player id for people |
+| `infoset` | struct | the decider's view only (below) |
+| `infoset_key` | string | SHA-256 of the infoset's canonical JSON: same view, same key |
+| `legal`, `legal_names` | list | legal action ids (sorted) and their names |
+| `action`, `action_name` | int16, string | the move made |
+| `forced` | bool | one legal move |
+| `ev`, `ev_se`, `ev_std` | list of float | per legal move: mean net points for the decider over worlds, its standard error, its standard deviation |
+| `tricks`, `p_make` | list of float | per legal move: expected tricks, chance the caller makes it |
+| `label_engine`, `n_worlds`, `world_mode`, `worlds`, `pass_mode`, `suit_rule`, `label_seed`, `label_git_sha`, `label_version` | | label provenance |
+| `pimc_action`, `value` | int16, float | argmax `ev` (ties as `PIMCAgent`) and `max(ev)`: policy and value targets |
+| `ev_lost`, `grade`, `close_call` | | the move made, graded as the review does |
+| `seat_role`, `point_count`, `alone`, `play_type` | | analytics features, as the player stats use them |
+| `cardsim_version`, `git_sha`, `environment`, `created_at` | string | provenance |
+
+`ev` is in the decider's net points for the hand (as the review's `ev`); a two-handed
+`|ev|` is at most 2. Unlabelled rows (forced moves, unlabelled sources) have null labels.
+
+### Two-handed `infoset` (version 1)
+
+Seats are relative to the decider: 0 the decider, 1 the opponent.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `am_dealer` | bool | the decider dealt |
+| `phase` | int8 | 0 non-dealer bids, 1 dealer bids, 2 play |
+| `trump` | int8 | suit 0–3 or -1 |
+| `caller` | int8 | -1, 0 or 1 |
+| `hand` | int32 | the decider's hand (bitmask) |
+| `my_up`, `opp_up` | int8[4] | face-up card per stack, -1 for none |
+| `my_covered`, `opp_covered` | bool[4] | a face-down card still under that stack |
+| `opp_hand_size` | int8 | |
+| `trick_lead` | int8 | card led to this trick when the decider follows, else -1 |
+| `leader` | int8 | who leads this trick (-1 while bidding) |
+| `tricks_won` | int8[2] | decider, opponent |
+| `played` | int32 | every card played (bitmask) |
+| `shown_out` | int8[2] | 4-bit masks of suits each failed to follow |
+| `hist_seat`, `hist_action` | list of int8 | every action so far (all public) |
+
+`cardsim data check` proves each stored infoset equals the one derived from its replayed
+position, and a test proves that resampling every card the decider cannot see leaves it
+unchanged. Four-handed has no infoset layout yet (its own version when four-handed data
+is generated).
+
+## `reference`
+
+Independent labels for test decisions, joined by `decision_id`: `ref_ev`, `ref_ev_se`
+(aligned with the decision's `legal`), `ref_n_worlds`, `ref_worlds`, `ref_seed` (a seed
+stream apart from the label's), `label_git_sha`, `label_version`, `created_at`. Measuring
+a model's regret against these, not against the labels that chose PIMC's move, avoids the
+winner's curse.
+
+## Splits and seeds
+
+`split_for(variant, deal_seed)`: SHA-256 of `"<variant>:<deal_seed>"`, buckets 0–89
+train, 90–94 val, 95–99 test. Splits are by deal, so no deal straddles two; any seed
+range yields all three, and a later version over more seeds extends each split. Opening
+positions can repeat across splits (same view, different deals); the check reports the
+`infoset_key` overlap. Generated deal seeds start at 1,000,000; 0–9,999 (the bid studies
+the rule bots were fitted on) and 200,000–299,999 (evaluation tournaments) are never
+used. The card's `gate` is a frozen list of unforced test decisions for the evaluation
+gate.
+
+## What `cardsim data check` checks
+
+Raw logs: JSON, the record schema, and that every hand rebuilds. Tables: every row's
+types and invariants (`action` in `legal`, labels aligned with `legal`, finite EVs within
+the variant's bound, `ev_se >= 0`, `value == max(ev)`, `pimc_action` best), every deal
+replays to its outcome, every self-play or final decision matches its replayed position
+(seat, move, legal moves, kind, round, trick, infoset), unique ids, one split per deal,
+Hive folders match rows, no human rows in generated data. Datasets: the card, file
+hashes and manifest, counts, gate, and reference rows (test decisions only).
