@@ -7,8 +7,8 @@
 #                      label and traces go there (the CMD runs `--trace both`;
 #                      without the keys only the JSONL files are written)
 #   CARDSIM_TRACE_SALT optional; salt for hashed player ids (else /data/trace_salt)
-#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_ENDPOINT_URL_S3, AWS_REGION, BUCKET_NAME
-#                      optional; set by `fly storage create`, for the hand-log backups
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, BUCKET_NAME
+#                      optional; the S3 key scripts/aws_storage.py stages, for the backups
 #                      that CARDSIM_SHIP_LOGS=1 turns on (docs/deploy.md)
 # Invites are not a secret: they live in /data/access/invites.txt on the volume, edited
 # on the machine with `cardsim invite NAME` (via `fly ssh console`), and the server

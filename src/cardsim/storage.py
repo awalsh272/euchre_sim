@@ -10,7 +10,7 @@ Stores
 :class:`ObjectStore` is the little the shipper needs: ``put``, ``get``, ``head``,
 ``list``; never ``delete`` (the app's key cannot delete). :class:`LocalStore` keeps
 objects as files under a folder (tests, dry runs, the laptop mirror);
-:class:`S3Store` talks to any S3-compatible bucket (Tigris on Fly) through boto3 (the
+:class:`S3Store` talks to an S3 bucket (AWS, or any S3-compatible store) through boto3 (the
 ``storage`` extra). :func:`open_store` picks one from a URL: ``s3://bucket/prefix``, or
 a path.
 
@@ -222,11 +222,11 @@ class LocalStore:
 
 
 class S3Store:
-    """An S3-compatible bucket (Tigris on Fly), through boto3.
+    """An S3 bucket (AWS, or any S3-compatible store), through boto3.
 
     Credentials and endpoint come from the environment as boto3 reads them
-    (``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``, ``AWS_ENDPOINT_URL_S3``,
-    ``AWS_REGION``), which ``fly storage create`` sets as app secrets.
+    (``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``, ``AWS_REGION``; plus
+    ``AWS_ENDPOINT_URL_S3`` for a non-AWS store), as ``scripts/aws_storage.py`` sets them.
 
     Parameters
     ----------
@@ -308,8 +308,7 @@ def open_store(url: str | None = None) -> ObjectStore:
     Parameters
     ----------
     url : str, optional
-        Where. Default: ``$CARDSIM_STORE``, else ``s3://$BUCKET_NAME`` (the variable
-        ``fly storage create`` sets).
+        Where. Default: ``$CARDSIM_STORE``, else ``s3://$BUCKET_NAME``.
 
     Returns
     -------

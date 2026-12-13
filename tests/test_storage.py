@@ -351,3 +351,48 @@ def test_cli_pull_and_restore(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     main(["data", "restore", "--from", str(tmp_path / "m"), "--to", str(tmp_path / "r")])
     assert "wrote 3 day file(s)" in capsys.readouterr().out
     assert (tmp_path / "r" / "2026-12-11.jsonl").read_bytes() == DAYS["2026-12-11"]
+
+
+# ------------------------------------------------------------------ AWS setup script
+def _aws_script() -> Any:
+    import importlib.util
+
+    path = Path(__file__).parent.parent / "scripts" / "aws_storage.py"
+    spec = importlib.util.spec_from_file_location("aws_storage", path)
+    mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
+    spec.loader.exec_module(mod)  # type: ignore[union-attr]
+    return mod
+
+
+def test_aws_policies_never_allow_delete() -> None:
+    aws = _aws_script()
+    for policy in (aws.shipper_policy("b"), aws.laptop_policy("b")):
+        actions = [a for st in policy["Statement"] for a in
+                   ([st["Action"]] if isinstance(st["Action"], str) else st["Action"])]  # fmt: skip
+        assert not [a for a in actions if "Delete" in a or a.endswith("*")]
+    shipper = aws.shipper_policy("b")["Statement"]
+    assert {r for st in shipper for r in [st["Resource"]]} == {
+        "arn:aws:s3:::b",
+        "arn:aws:s3:::b/raw/*",
+    }
+
+
+def test_aws_env_file_keeps_other_lines(tmp_path: Path) -> None:
+    aws = _aws_script()
+    env = tmp_path / ".env"
+    env.write_text("ANTHROPIC_API_KEY=x\nexport AWS_ACCESS_KEY_ID=old\n"
+                   "AWS_ENDPOINT_URL_S3=https://fly.storage.tigris.dev\n# note\n")  # fmt: skip
+    aws.write_env_file(env, aws.env_lines({"id": "AKIA1", "secret": "s"}, "bkt"))
+    lines = env.read_text().splitlines()
+    assert lines[:2] == ["ANTHROPIC_API_KEY=x", "# note"]
+    assert "AWS_ACCESS_KEY_ID=AKIA1" in lines and "BUCKET_NAME=bkt" in lines
+    assert "AWS_REGION=us-east-1" in lines
+    assert not [x for x in lines if "old" in x or "ENDPOINT" in x]
+    assert env.stat().st_mode & 0o777 == 0o600
+
+
+def test_aws_script_refuses_a_sourced_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    aws = _aws_script()
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA1")
+    with pytest.raises(SystemExit, match="clean shell"):
+        aws.main(["--bucket", "b"])

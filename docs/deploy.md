@@ -278,8 +278,9 @@ Dashboard page says there are no runs.
 ## Hand-log backups (object storage)
 
 The hand logs live on one volume. With shipping on, the server keeps a second copy in a
-Tigris bucket (Fly's S3-compatible storage), and `cardsim data pull` keeps a third on
-the laptop. Code: `cardsim.storage`, `cardsim.web.log_shipper`; needs the `storage`
+private AWS S3 bucket (us-east-1, next to Fly's `iad`), and `cardsim data pull` keeps a
+third on the laptop. The game stays on Fly; only the data goes to AWS (Tigris, Fly's own
+storage, needs Fly's paid plan). It costs cents a month at this size. Code: `cardsim.storage`, `cardsim.web.log_shipper`; needs the `storage`
 extra (boto3, in the image).
 
 - **What is uploaded:** each closed day once, gzip'd, to
@@ -295,27 +296,43 @@ extra (boto3, in the image).
 
 ### Turning it on (the owner, once)
 
-1. **Create the bucket** from a checkout of `main` (this sets the app secrets
-   `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and
-   `BUCKET_NAME`, and restarts the machine on the current image):
+1. **An AWS account** (aws.amazon.com; turn on MFA for the root user), and the AWS CLI on
+   the laptop. Sign in from a terminal; this opens the browser and leaves short-lived
+   credentials, so no admin key is ever stored:
 
    ```bash
-   fly storage create -a cardsim-euchre -n cardsim-data
+   brew install awscli
+   aws login
    ```
 
-   Keep the bucket private (the default). If the Tigris console offers scoped access
-   keys, give the app one that can write but not delete, and make a separate read-only
-   key for the laptop; otherwise the app's key is the only one.
-   The first time, Tigris asks you to accept its terms of service: run it in a terminal
-   and answer the prompt (`--yes` accepts them for you).
-2. **Shipping is on** in `fly.toml` (`CARDSIM_SHIP_LOGS = '1'` under `[env]`) from the
-   release that brought it. Without the bucket's secrets the server prints
-   `ship logs: off (...)` and plays on. After the deploy, `fly logs` shows `ship logs: /data/hand_logs -> S3Store(...)`
-   at start and `log shipper: sealed ...` for each closed day.
-3. **The laptop's copy:** put the laptop key in a gitignored `.env` (never the repo or a
-   chat): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
-   `AWS_ENDPOINT_URL_S3=https://fly.storage.tigris.dev`, `AWS_REGION=auto`,
-   `BUCKET_NAME=cardsim-data`. Then, now and then:
+2. **The bucket and its two users**, from a checkout with `fly` logged in and **without**
+   `.env` sourced (its laptop key would win over the `aws login` session):
+
+   ```bash
+   uv run --extra storage python scripts/aws_storage.py --bucket cardsim-euchre-data \
+       --fly-app cardsim-euchre --env-file .env --check
+   ```
+
+   It creates (or updates; it is idempotent) the bucket: private, TLS only, encrypted,
+   versioned (an overwrite keeps the old version), with a lifecycle (today's snapshots
+   expire after 30 days). And two IAM users with one inline policy each, neither able to
+   delete:
+
+   | User | Can | Key goes to |
+   |---|---|---|
+   | `cardsim-shipper` | list; read and write `raw/` only | the app's Fly secrets, staged (live at the next deploy, nothing restarts now) |
+   | `cardsim-laptop` | read everything, old versions too; write `derived/` and `generated/` | `.env` (gitignored, mode 600) |
+
+   The variables are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`,
+   `BUCKET_NAME`. Secrets are never printed. `--check` tries each new key against what it
+   should and should not do. `--rotate` replaces the keys; `--dry-run` prints the
+   policies. Deleting (`cardsim data forget`, later) runs under your own `aws login`.
+3. **Shipping is on** in `fly.toml` (`CARDSIM_SHIP_LOGS = '1'` under `[env]`) from the
+   release that brought it. Without the secrets the server prints `ship logs: off (...)`
+   and plays on. After the deploy, `fly logs` shows
+   `ship logs: /data/hand_logs -> S3Store(...)` at start and `log shipper: sealed ...` for
+   each closed day.
+4. **The laptop's copy**, now and then:
 
    ```bash
    uv sync --extra storage
@@ -330,7 +347,7 @@ or the laptop mirror: each sealed day comes back byte for byte, plus any lines o
 conflict copy or today's snapshot holds.
 
 ```bash
-uv run cardsim data restore --from data/mirror --to restored/hand_logs     # or --from s3://cardsim-data
+uv run cardsim data restore --from data/mirror --to restored/hand_logs     # or --from s3://cardsim-euchre-data
 uv run cardsim data restore --from data/mirror --to restored/hand_logs --day 2026-12-12
 ```
 
@@ -343,7 +360,7 @@ today's file aside in both (it is newer on the volume), then compare the files a
 stats built from each (`generated`, the build time, is the one field that differs):
 
 ```bash
-uv run cardsim data restore --from s3://cardsim-data --to restored/hand_logs
+uv run cardsim data restore --from s3://cardsim-euchre-data --to restored/hand_logs
 rm -f restored/hand_logs/$(date -u +%F).jsonl hand_logs/$(date -u +%F).jsonl
 diff -r restored/hand_logs hand_logs && echo "files identical"
 uv run cardsim players restored/hand_logs --out results/players-restored --no-grade --json > a.json

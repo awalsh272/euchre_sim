@@ -1,0 +1,391 @@
+"""Set up the AWS side of the hand-log backups: one S3 bucket and two scoped IAM users.
+
+Run once by the owner, signed in with ``aws login`` (short-lived credentials; no admin
+access key is ever stored). It is idempotent: running it again changes only what
+differs. It creates or updates
+
+- the bucket (us-east-1, next to Fly's ``iad``): private (public access blocked),
+  TLS only, SSE-S3 encryption, versioning on (an overwrite keeps the old version), and a
+  lifecycle (today's snapshots expire after 30 days, their old versions after 7, old
+  versions under ``derived/`` after 30; unfinished multipart uploads after 7);
+- ``cardsim-shipper``, the app's user: list the bucket, read and write ``raw/`` only, no
+  delete. Its key goes to the Fly app's secrets (``--fly-app``);
+- ``cardsim-laptop``, the owner's laptop: read everything (old versions too), write
+  ``derived/`` and ``generated/``, no delete. Its key goes in a gitignored ``.env``
+  (``--env-file``).
+
+Deletes (``cardsim data forget``, later) run under the owner's ``aws login`` session, so
+no stored key can delete anything. A key is created only for a user that has none, and is
+written straight to its destination; secrets are never printed. ``--rotate`` replaces a
+user's key. ``--check`` then proves each new key can do what it should and nothing more.
+
+Usage::
+
+    aws login
+    uv run --extra storage python scripts/aws_storage.py --bucket NAME \
+        [--fly-app cardsim-euchre] [--env-file ../../.env] [--check] [--rotate] [--dry-run]
+
+Do not source ``.env`` first: its laptop key would win over the ``aws login`` session.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+REGION = "us-east-1"
+SHIPPER = "cardsim-shipper"
+LAPTOP = "cardsim-laptop"
+IAM_PATH = "/cardsim/"
+TAGS = [{"Key": "project", "Value": "cardsim"}]
+ENV_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "BUCKET_NAME")
+
+
+# ---------------------------------------------------------------------------- policies
+def bucket_policy(bucket: str) -> dict[str, Any]:
+    """Refuse any request that is not over TLS."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "TLSOnly",
+                "Effect": "Deny",
+                "Principal": "*",
+                "Action": "s3:*",
+                "Resource": [f"arn:aws:s3:::{bucket}", f"arn:aws:s3:::{bucket}/*"],
+                "Condition": {"Bool": {"aws:SecureTransport": "false"}},
+            }
+        ],
+    }
+
+
+def shipper_policy(bucket: str) -> dict[str, Any]:
+    """The app: list (so a missing key reads as 404), read and write ``raw/``; no delete."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "List",
+                "Effect": "Allow",
+                "Action": "s3:ListBucket",
+                "Resource": f"arn:aws:s3:::{bucket}",
+            },
+            {
+                "Sid": "RawReadWrite",
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:PutObject"],
+                "Resource": f"arn:aws:s3:::{bucket}/raw/*",
+            },
+        ],
+    }
+
+
+def laptop_policy(bucket: str) -> dict[str, Any]:
+    """The laptop: read everything, write ``derived/`` and ``generated/``; no delete."""
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "List",
+                "Effect": "Allow",
+                "Action": ["s3:ListBucket", "s3:ListBucketVersions"],
+                "Resource": f"arn:aws:s3:::{bucket}",
+            },
+            {
+                "Sid": "ReadAll",
+                "Effect": "Allow",
+                "Action": ["s3:GetObject", "s3:GetObjectVersion"],
+                "Resource": f"arn:aws:s3:::{bucket}/*",
+            },
+            {
+                "Sid": "WriteDerived",
+                "Effect": "Allow",
+                "Action": "s3:PutObject",
+                "Resource": [
+                    f"arn:aws:s3:::{bucket}/derived/*",
+                    f"arn:aws:s3:::{bucket}/generated/*",
+                ],
+            },
+        ],
+    }
+
+
+LIFECYCLE = {
+    "Rules": [
+        {
+            "ID": "today-snapshots",
+            "Status": "Enabled",
+            "Filter": {"Prefix": "raw/hand_logs_today/"},
+            "Expiration": {"Days": 30},
+            "NoncurrentVersionExpiration": {"NoncurrentDays": 7},
+        },
+        {
+            "ID": "derived-old-versions",
+            "Status": "Enabled",
+            "Filter": {"Prefix": "derived/"},
+            "NoncurrentVersionExpiration": {"NoncurrentDays": 30},
+        },
+        {
+            "ID": "abort-multipart",
+            "Status": "Enabled",
+            "Filter": {"Prefix": ""},
+            "AbortIncompleteMultipartUpload": {"DaysAfterInitiation": 7},
+        },
+    ]
+}
+
+
+# ---------------------------------------------------------------------------- the bucket
+def ensure_bucket(s3: Any, bucket: str) -> None:
+    """Create the bucket if needed, then apply every setting (idempotent)."""
+    from botocore.exceptions import ClientError
+
+    try:
+        s3.create_bucket(Bucket=bucket)  # us-east-1 takes no LocationConstraint
+        print(f"bucket {bucket}: created")
+    except ClientError as exc:
+        code = exc.response["Error"]["Code"]
+        if code == "BucketAlreadyOwnedByYou":
+            print(f"bucket {bucket}: exists (yours)")
+        elif code == "BucketAlreadyExists":
+            sys.exit(f"bucket name {bucket!r} is taken by another account; pick another")
+        else:
+            raise
+    s3.get_waiter("bucket_exists").wait(Bucket=bucket)
+    s3.put_public_access_block(
+        Bucket=bucket,
+        PublicAccessBlockConfiguration={
+            "BlockPublicAcls": True,
+            "IgnorePublicAcls": True,
+            "BlockPublicPolicy": True,
+            "RestrictPublicBuckets": True,
+        },
+    )
+    s3.put_bucket_ownership_controls(
+        Bucket=bucket, OwnershipControls={"Rules": [{"ObjectOwnership": "BucketOwnerEnforced"}]}
+    )
+    s3.put_bucket_encryption(
+        Bucket=bucket,
+        ServerSideEncryptionConfiguration={
+            "Rules": [
+                {
+                    "ApplyServerSideEncryptionByDefault": {"SSEAlgorithm": "AES256"},
+                    "BucketKeyEnabled": True,
+                }
+            ]
+        },
+    )
+    s3.put_bucket_versioning(Bucket=bucket, VersioningConfiguration={"Status": "Enabled"})
+    s3.put_bucket_lifecycle_configuration(Bucket=bucket, LifecycleConfiguration=LIFECYCLE)
+    s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(bucket_policy(bucket)))
+    s3.put_bucket_tagging(Bucket=bucket, Tagging={"TagSet": TAGS})
+    print(f"bucket {bucket}: private, TLS only, encrypted, versioned, lifecycle set")
+
+
+# ---------------------------------------------------------------------------- users, keys
+def ensure_user(iam: Any, user: str, policy: dict[str, Any]) -> None:
+    """Create the IAM user if needed and set its one inline policy."""
+    try:
+        iam.create_user(UserName=user, Path=IAM_PATH, Tags=TAGS)
+        print(f"user {user}: created")
+    except iam.exceptions.EntityAlreadyExistsException:
+        print(f"user {user}: exists")
+    iam.put_user_policy(UserName=user, PolicyName="cardsim-bucket",
+                        PolicyDocument=json.dumps(policy))  # fmt: skip
+    print(f"user {user}: policy set")
+
+
+def new_key(iam: Any, user: str, rotate: bool) -> tuple[dict[str, str] | None, list[str]]:
+    """Create an access key for ``user`` unless it has one (or ``rotate``).
+
+    Returns
+    -------
+    key : dict or None
+        ``{"id", "secret"}`` of the new key, or ``None`` if none was made.
+    old : list of str
+        Ids of the user's earlier keys, to delete once the new one is in place.
+    """
+    old = [k["AccessKeyId"] for k in iam.list_access_keys(UserName=user)["AccessKeyMetadata"]]
+    if old and not rotate:
+        print(f"user {user}: already has a key (pass --rotate to replace it)")
+        return None, []
+    if len(old) >= 2:
+        sys.exit(f"user {user} has two keys; delete one in the IAM console first")
+    out = iam.create_access_key(UserName=user)["AccessKey"]
+    print(f"user {user}: new access key {out['AccessKeyId'][:8]}...")
+    return {"id": out["AccessKeyId"], "secret": out["SecretAccessKey"]}, old
+
+
+def env_lines(key: dict[str, str], bucket: str) -> dict[str, str]:
+    """The variables ``cardsim.storage`` reads, for one key."""
+    return {"AWS_ACCESS_KEY_ID": key["id"], "AWS_SECRET_ACCESS_KEY": key["secret"],
+            "AWS_REGION": REGION, "BUCKET_NAME": bucket}  # fmt: skip
+
+
+def write_env_file(path: Path, values: dict[str, str]) -> None:
+    """Set ``values`` in a dotenv file, keeping its other lines; mode 600.
+
+    A Tigris endpoint left from an earlier setup (``AWS_ENDPOINT_URL_S3``) is removed.
+    """
+    drop = (*values, "AWS_ENDPOINT_URL_S3")
+    keep = []
+    if path.exists():
+        for line in path.read_text().splitlines():
+            name = re.match(r"\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
+            if not (name and name.group(1) in drop):
+                keep.append(line)
+    keep += [f"{k}={v}" for k, v in values.items()]
+    path.touch(mode=0o600, exist_ok=True)
+    os.chmod(path, 0o600)
+    path.write_text("\n".join(keep) + "\n")
+    print(f"{path}: {', '.join(values)} set")
+
+
+def set_fly_secrets(app: str, values: dict[str, str]) -> None:
+    """Stage the app's secrets (they apply at the next deploy, so nothing restarts now)."""
+    body = "".join(f"{k}={v}\n" for k, v in values.items())
+    run = subprocess.run(["fly", "secrets", "import", "--stage", "-a", app], input=body,
+                         text=True, capture_output=True, check=False)  # fmt: skip
+    if run.returncode:
+        raise RuntimeError(f"fly secrets import failed: {run.stderr.strip()[-300:]}")
+    print(f"fly app {app}: {', '.join(values)} staged (live at the next deploy)")
+
+
+# ---------------------------------------------------------------------------- the check
+def _allowed(call: Any) -> bool:
+    from botocore.exceptions import ClientError
+
+    try:
+        call()
+    except ClientError as exc:
+        if exc.response["Error"]["Code"] in ("AccessDenied", "403"):
+            return False
+        raise
+    return True
+
+
+def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
+    """Prove each new key can do what it should and nothing more; clean up after."""
+    import boto3
+
+    from cardsim.storage import S3Store
+
+    probe = f"raw/_setup_check/{int(time.time())}.txt"
+    derived = f"derived/_setup_check/{int(time.time())}.txt"
+    admin_s3.put_object(Bucket=bucket, Key=derived, Body=b"probe")
+    ok = True
+    expect = {
+        SHIPPER: [
+            ("put raw/", True, lambda c: c.put_object(Bucket=bucket, Key=probe, Body=b"probe")),
+            ("read raw/", True, lambda c: c.get_object(Bucket=bucket, Key=probe)),
+            (
+                "head a missing raw/ key (404, not 403)",
+                True,
+                lambda c: S3Store(bucket, client=c).head("raw/_setup_check/missing"),
+            ),
+            ("read derived/", False, lambda c: c.get_object(Bucket=bucket, Key=derived)),
+            ("put derived/", False, lambda c: c.put_object(Bucket=bucket, Key=derived, Body=b"x")),
+            ("delete raw/", False, lambda c: c.delete_object(Bucket=bucket, Key=probe)),
+        ],
+        LAPTOP: [
+            ("list", True, lambda c: c.list_objects_v2(Bucket=bucket, Prefix="raw/")),
+            ("read derived/", True, lambda c: c.get_object(Bucket=bucket, Key=derived)),
+            ("put derived/", True, lambda c: c.put_object(Bucket=bucket, Key=derived, Body=b"y")),
+            ("put raw/", False, lambda c: c.put_object(Bucket=bucket, Key=probe, Body=b"z")),
+            ("delete derived/", False, lambda c: c.delete_object(Bucket=bucket, Key=derived)),
+        ],
+    }
+    for user, key in keys.items():
+        client = boto3.client("s3", region_name=REGION, aws_access_key_id=key["id"],
+                              aws_secret_access_key=key["secret"])  # fmt: skip
+        for _ in range(30):  # a new IAM key takes a few seconds to work
+            if _allowed(lambda c=client: c.list_objects_v2(Bucket=bucket, MaxKeys=1)):
+                break
+            time.sleep(2)
+        for what, want, call in expect[user]:
+            got = _allowed(lambda call=call, c=client: call(c))
+            mark = "ok " if got == want else "BAD"
+            ok &= got == want
+            print(f"  [{mark}] {user}: {what}: {'allowed' if got else 'denied'}")
+    for prefix in ("raw/_setup_check/", "derived/_setup_check/"):  # every version
+        vs = admin_s3.list_object_versions(Bucket=bucket, Prefix=prefix)
+        for v in vs.get("Versions", []) + vs.get("DeleteMarkers", []):
+            admin_s3.delete_object(Bucket=bucket, Key=v["Key"], VersionId=v["VersionId"])
+    return ok
+
+
+# ---------------------------------------------------------------------------- main
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    ap.add_argument("--bucket", required=True, help="bucket name (globally unique)")
+    ap.add_argument("--fly-app", help="stage the shipper key as this Fly app's secrets")
+    ap.add_argument("--env-file", type=Path, help="write the laptop key to this .env")
+    ap.add_argument("--rotate", action="store_true", help="replace existing keys")
+    ap.add_argument("--check", action="store_true", help="test the new keys' permissions")
+    ap.add_argument("--dry-run", action="store_true", help="print the policies; change nothing")
+    args = ap.parse_args(argv)
+
+    if args.dry_run:
+        for name, doc in (
+            ("bucket", bucket_policy(args.bucket)),
+            (SHIPPER, shipper_policy(args.bucket)),
+            (LAPTOP, laptop_policy(args.bucket)),
+            ("lifecycle", LIFECYCLE),
+        ):
+            print(f"# {name}\n{json.dumps(doc, indent=2)}")
+        return 0
+    if os.environ.get("AWS_ACCESS_KEY_ID"):
+        sys.exit(
+            "AWS_ACCESS_KEY_ID is set (a sourced .env?); run in a clean shell after `aws login`"
+        )
+
+    import boto3
+
+    session = boto3.Session(region_name=REGION)
+    who = session.client("sts").get_caller_identity()["Arn"]
+    print(f"signed in as {who.split(':')[-1]}")
+    s3, iam = session.client("s3"), session.client("iam")
+
+    ensure_bucket(s3, args.bucket)
+    ensure_user(iam, SHIPPER, shipper_policy(args.bucket))
+    ensure_user(iam, LAPTOP, laptop_policy(args.bucket))
+
+    made: dict[str, dict[str, str]] = {}
+    plans = (
+        (SHIPPER, args.fly_app, lambda v: set_fly_secrets(args.fly_app, v)),
+        (LAPTOP, args.env_file, lambda v: write_env_file(args.env_file, v)),
+    )
+    for user, dest, deliver in plans:
+        if not dest:
+            continue
+        key, old = new_key(iam, user, args.rotate)
+        if key is None:
+            continue
+        try:
+            deliver(env_lines(key, args.bucket))
+        except Exception:
+            iam.delete_access_key(UserName=user, AccessKeyId=key["id"])  # never strand a key
+            raise
+        for kid in old:
+            iam.delete_access_key(UserName=user, AccessKeyId=kid)
+            print(f"user {user}: old key {kid[:8]}... deleted")
+        made[user] = key
+
+    if args.check and made:
+        print("checking the new keys:")
+        if not check(s3, args.bucket, made):
+            print("a permission is not as intended; see BAD above")
+            return 1
+    print("done")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
