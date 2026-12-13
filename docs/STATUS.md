@@ -34,8 +34,11 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-13)
 
-Releasing **0.10.1** (tag `v0.10.1`): the log shipper's snapshot gap in wall-clock time
-(PR #90). In 0.10.1:
+Released and deployed **0.10.1** (tag `v0.10.1`, deployed 2026-12-13, run 49163207265):
+the log shipper's snapshot gap in wall-clock time (PR #90), and a deterministic
+`data check` replay test (it flaked on the release PR's CI). After the deploy, `fly logs`
+showed `log shipper: snapshot raw/hand_logs_today/env=production/2026-12-13.jsonl` and
+the bucket's copy matched the volume's SHA-256, including the live test hand. In 0.10.1:
 
 - `feature/shipper-wall-clock`: the live test on 0.10.0 (a hand by `overlord_claudius`,
   2026-12-13, logged with its hints and undo, passing `data check`) showed today's
