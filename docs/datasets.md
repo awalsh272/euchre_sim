@@ -59,6 +59,9 @@ generated/<dataset>/<version>/            (local mirror: results/datasets/<datas
   reference/part-NNNNN.parquet
 ```
 
+Work files of a run in progress (chunks, the run's config) live beside the version, in
+`<dataset>/_work/<version>/`, so a version folder only ever holds what is published.
+
 ## `deals`
 
 | Column | Type | Meaning |
@@ -141,6 +144,40 @@ Independent labels for test decisions, joined by `decision_id`: `ref_ev`, `ref_e
 stream apart from the label's), `label_git_sha`, `label_version`, `created_at`. Measuring
 a model's regret against these, not against the labels that chose PIMC's move, avoids the
 winner's curse.
+
+## Generating a version (`2h-mix`)
+
+```bash
+uv sync --extra data
+uv run cardsim data generate --version v1 --seeds 1000000:1056000 --workers 7 \
+    --out results/datasets            # resumable: rerun the same command after a stop
+uv run cardsim data check results/datasets/2h-mix/v1
+uv run --extra storage cardsim data push results/datasets/2h-mix/v1   # with .env loaded
+```
+
+`cardsim.data.generate` plays each deal with one matchup drawn per deal (`policy_mix`):
+PIMC against PIMC, against the heuristic bot or against the guide-rules bot, PIMC's seat
+drawn too. With chance `epsilon` (0.1) a card play is a random legal card, so the data
+holds positions good play never reaches. Bids come from each seat's policy (PIMC bids as
+the heuristic does).
+
+Every card play with a choice, of both seats, is labelled by PIMC: `n_worlds` (100)
+sampled deals of the hidden cards, weighted by the opponent's bid (`worlds="bid"`, as the
+Hint panel, coach and grader), each solved double-dummy; positions with few enough
+consistent worlds are enumerated exactly (`world_mode="exhaustive"`). The PIMC seat plays
+its own label's best card, so one solve serves both. Labelled test plays also get a
+`reference` label at 400 worlds from another seed stream. Bids and forced moves are kept
+unlabelled in v1. Everything is seeded (deal, matchup and exploration, each label by
+`label_seed(deal_seed, at, stream)`), so a version rebuilds from its card.
+
+Deals run in chunks of consecutive seeds (`--chunk`, 200) on worker processes; a chunk
+counts as done once its `done.json` is written, so a stopped run resumes. A rerun with
+another config is refused. `assemble` (run at the end, or `cardsim data assemble`)
+streams the chunks into the partitioned tables (≤ 100k rows a file), picks the gate (the
+2,000 lowest unforced test `decision_id`s), and writes the card, its rendered README and
+the manifest. An assembled version is immutable: `generate` and `assemble` refuse it, and
+`data push` refuses to replace a different object in the bucket (it uploads the manifest
+and card last, so a reader that waits for `card.json` sees a whole version).
 
 ## Splits and seeds
 

@@ -34,6 +34,27 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-13)
 
+On `develop`, not released yet (for the next release after 0.10.1):
+
+- `feature/decision-datasets` (ML data step D1): `cardsim.data.generate` and
+  `cardsim data generate` / `assemble` / `push`: the `2h-mix` self-play generator (PIMC
+  against PIMC, heuristic or guide-rules bots, ε = 0.1 random card plays), PIMC labels
+  on every card play with a choice (100 worlds, `worlds="bid"`, the owner's open
+  question settled on the plan's default), 400-world `reference` labels on test,
+  chunked and resumable on worker processes, assembled into the schema-1 tables with
+  card, README and manifest; `data push` uploads a version to `generated/` without
+  replacing anything. Bids stay unlabelled in v1. A 40-deal run passes `data check`
+  (1,024 decisions replayed, 67 reference labels; two thirds of labelled plays
+  enumerated exactly). **Pilot** (2026-12-13, seeds 1,000,000–1,000,999, the first
+  chunks of v1): 25,482 decisions, 18.0 labelled plays a deal, 3.3 core-s a deal
+  (2.8 labels, 0.5 reference), 6 MB; assembled (a copy) it passes `data check`. Mean
+  `ev_lost` of each policy's own plays by the labels: PIMC 0.018 (its ε moves), guide
+  rules 0.059, heuristic 0.089; the label's best card is the 400-world reference's in
+  77.5% of test plays, at a mean reference regret of 0.003 points (p95 0.015). **v1 is
+  running** on the owner's laptop (seeds 1,000,000–1,055,599, about 1M labelled plays,
+  ~7 h on 7 workers, from commit `96d3cf3`, log `results/datasets/2h-mix/v1-run.log`);
+  then `cardsim data assemble`, `data check`, `data push`.
+
 Released and deployed **0.10.1** (tag `v0.10.1`, deployed 2026-12-13, run 49163207265):
 the log shipper's snapshot gap in wall-clock time (PR #90), and a deterministic
 `data check` replay test (it flaked on the release PR's CI). After the deploy, `fly logs`
@@ -1028,11 +1049,11 @@ since 0.10.0); S3
 human rows and `cardsim players` on the decision table (parity with today's
 `players.json`); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
-400-world reference labels on test) and a v1 pilot of 1M plays (~5.5 h on 7 workers);
+400-world reference labels on test; built, `feature/decision-datasets`) and v1, 1M
+plays (~55k deals);
 D2 ≥ 2M plays, then bids. Open questions for the owner: ship coach traces too; names or
-salted hashes in `derived/`; ship local `development` logs; play labels with
-`worlds="bid"` (as the coach and grader) or `"uniform"` (as `PIMCAgent`); bids in v1 or
-later. Four-handed needs its own infoset layout before it has decision rows.
+salted hashes in `derived/`; ship local `development` logs; bids in v1 or later
+(v1 has none). Play labels use `worlds="bid"`, the plan's default. Four-handed needs its own infoset layout before it has decision rows.
 
 ## Key numbers
 
