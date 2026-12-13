@@ -34,7 +34,8 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-13)
 
-On `develop`, not released yet (for the next release after 0.10.0):
+Releasing **0.10.1** (tag `v0.10.1`): the log shipper's snapshot gap in wall-clock time
+(PR #90). In 0.10.1:
 
 - `feature/shipper-wall-clock`: the live test on 0.10.0 (a hand by `overlord_claudius`,
   2026-12-13, logged with its hints and undo, passing `data check`) showed today's
