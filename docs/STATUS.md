@@ -34,12 +34,23 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-13)
 
-Releasing **0.10.0** (tag `v0.10.0`): hand-log backups to AWS S3 (`--ship-logs`, on in
+Releasing **0.10.1** (tag `v0.10.1`): the log shipper's snapshot gap in wall-clock time
+(PR #90). In 0.10.1:
+
+- `feature/shipper-wall-clock`: the live test on 0.10.0 (a hand by `overlord_claudius`,
+  2026-12-13, logged with its hints and undo, passing `data check`) showed today's
+  snapshot waiting: the 15-minute gap used `time.monotonic`, which stops while the Fly
+  machine is suspended (uptime 545 s, 19 min after boot). The gap is now wall-clock
+  time, so the first hand after an idle spell uploads; snapshots are logged
+  (`log shipper: snapshot ...`).
+
+Released and deployed **0.10.0** (tag `v0.10.0`, deployed 2026-12-13 by the `Deploy`
+Action, run 49158370521; the live log shows `ship logs: /data/hand_logs ->
+S3Store(s3://cardsim-euchre-data/) (env=production)` and `2026-12-11` sealed at start;
+a restore from the bucket with the laptop key matched both volume files' SHA-256): hand-log backups to AWS S3 (`--ship-logs`, on in
 `fly.toml`; bucket and keys set up 2026-12-13), `cardsim data pull` / `restore`, the
 decision-dataset schemas and `cardsim data check`, the coach's Review game write-up as
-its own trace event, and the FAQ for both games (PRs #81 to #86, listed below). After
-the deploy, `fly logs` should show `ship logs: /data/hand_logs -> S3Store(...)` and the
-volume's closed days sealing. In 0.10.0:
+its own trace event, and the FAQ for both games (PRs #81 to #86, listed below). In 0.10.0:
 
 - `feature/log-shipping` (ML data step S2, stacked on `feature/data-schemas`): a second
   copy of the hand logs in object storage. `play-web --ship-logs` (off by default;
@@ -61,8 +72,7 @@ volume's closed days sealing. In 0.10.0:
   `--check` passed (each key allowed and denied as intended, no deletes); a real
   ship, pull and restore of 20 synthetic days round-tripped byte for byte (test objects
   removed). The app's key is staged as Fly secrets (live at the next deploy), the laptop
-  key is in `.env`. **Left:** merge, release; after it, `fly logs` should show
-  `ship logs: ... -> S3Store(...)` and the first day sealing.
+  key is in `.env`. Live since 0.10.0 (see above).
 - `feature/data-schemas` (ML data step S1 of the data plan): `cardsim.data`, schema 1 of
   the decision datasets ([docs/datasets.md](datasets.md)): `deals`, `decisions` and
   `reference` Parquet tables and the dataset card as pydantic models plus Arrow schemas,
@@ -1010,8 +1020,8 @@ config, deploy guide, study data on the volume. Left:
 
 The plan (local to the owner, 2026-12-10): S1 schemas and `data check` (done), S2 log
 shipping with `play-web --ship-logs`, pull and restore (done), S2b the bucket on AWS S3
-instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; bucket
-and keys set up, live with the next release); S3
+instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; live
+since 0.10.0); S3
 human rows and `cardsim players` on the decision table (parity with today's
 `players.json`); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,

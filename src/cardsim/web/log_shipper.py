@@ -10,7 +10,9 @@ With ``play-web --ship-logs`` (off by default; ``CARDSIM_SHIP_LOGS=1`` turns it 
   version goes beside it as ``.conflict-<n>`` and a warning is logged.
 * **Today's snapshot.** Today's file is uploaded to
   ``raw/hand_logs_today/env=<env>/<day>.jsonl`` (overwritten), at most every
-  ``snapshot_every`` seconds, after a hand is written.
+  ``snapshot_every`` seconds, after a hand is written. The gap is wall-clock time, not
+  ``time.monotonic``: a suspended Fly machine's monotonic clock stops, so the first
+  hand after a long idle spell would otherwise wait for 15 more awake minutes.
 
 The hosted machine suspends when idle, so there are no timers: one background thread
 ships at start (sealing any day not sealed yet), when a hand is written
@@ -88,7 +90,7 @@ class LogShipper:
 
         Returns at once (only sets a flag); never raises.
         """
-        if time.monotonic() - self._last_snapshot >= self.snapshot_every:
+        if time.time() - self._last_snapshot >= self.snapshot_every:
             self._wake.set()
 
     def close(self, timeout: float = 10.0) -> bool:
@@ -153,7 +155,7 @@ class LogShipper:
         except Exception as exc:
             self.errors += 1
             log.warning("log shipper: sealing failed (%s: %s)", type(exc).__name__, exc)
-        if force or time.monotonic() - self._last_snapshot >= self.snapshot_every:
+        if force or time.time() - self._last_snapshot >= self.snapshot_every:
             try:
                 self._snapshot_today()
             except Exception as exc:
@@ -210,7 +212,7 @@ class LogShipper:
     def _snapshot_today(self) -> None:
         today = self._today()
         path = self.folder / f"{today}.jsonl"
-        self._last_snapshot = time.monotonic()
+        self._last_snapshot = time.time()
         if not path.is_file():
             return
         data = path.read_bytes()
@@ -219,3 +221,5 @@ class LogShipper:
             return
         self.store.put(snapshot_key(self.environment, today), data)
         self._snapshot = (today, digest)
+        log.info("log shipper: snapshot %s (%d bytes)", snapshot_key(self.environment, today),
+                 len(data))  # fmt: skip

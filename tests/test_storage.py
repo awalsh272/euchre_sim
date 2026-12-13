@@ -396,3 +396,27 @@ def test_aws_script_refuses_a_sourced_env(monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "AKIA1")
     with pytest.raises(SystemExit, match="clean shell"):
         aws.main(["--bucket", "b"])
+
+
+def test_snapshot_gap_counts_wall_clock_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A suspended Fly machine's monotonic clock stops; the gap must count suspended time.
+    import cardsim.web.log_shipper as ls
+
+    folder = _folder(tmp_path)
+    store = CountingStore(tmp_path / "bucket")
+    sh = _shipper(store, folder, snapshot_every=900)
+    sh.start()
+    assert sh.wait_idle()
+    snap = snapshot_key("production", TODAY)
+    (folder / f"{TODAY}.jsonl").write_bytes(DAYS[TODAY] * 2)
+    now = time.time()
+    monkeypatch.setattr(ls.time, "time", lambda: now + 1000)  # 16+ minutes of wall time later
+    monkeypatch.setattr(ls.time, "monotonic", lambda: 0.0)  # ... none of it awake
+    sh.notify()
+    assert sh.wait_idle()
+    assert store.puts.count(snap) == 2
+    assert store.get(snap) == DAYS[TODAY] * 2
+    monkeypatch.undo()
+    assert sh.close()
