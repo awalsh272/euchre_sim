@@ -17,9 +17,11 @@ A record holds everything needed to rebuild and re-grade the hand offline (see
 * ``settings``: the bots, the bidder and ``pass_mode`` the review uses, the hint's world
   count.
 * ``moves`` (every move the human chose, with the time, including ones later taken
-  back), ``undos`` (each undo with the events it discarded), ``hints``, ``reviews`` and
-  ``coach`` (the event index and time each was asked for): first choices before an undo
-  are where the mistakes are, and help asked for changes what a decision says.
+  back), ``undos`` (each undo with the events it discarded), ``hints``, ``reviews``
+  (Review game clicks), ``coach`` (questions the player typed) and ``coach_reviews``
+  (the coach write-up the page asks for after Review game), each the event index and
+  time it was asked for: first choices before an undo are where the mistakes are, and
+  help asked for changes what a decision says.
 * ``player`` (the invite name, or its salted hash, as for the coach traces), the match
   and hand ids, scores before and after, ``cardsim`` version and git sha, the
   ``environment`` (``production`` hosted, ``development`` locally), timestamps.
@@ -48,10 +50,17 @@ __all__ = ["SCHEMA", "HandLog", "HandRecorder", "git_sha"]
 
 log = logging.getLogger(__name__)
 
-SCHEMA = 1
-"""int: Version of the record layout (bump on an incompatible change)."""
+SCHEMA = 2
+"""int: Version of the record layout (bump on an incompatible change).
 
-_LISTS = ("moves", "undos", "hints", "reviews", "coach")
+2 (after 0.9.0): ``coach`` holds only typed questions; review write-ups go in
+``coach_reviews``. In schema 1 ``coach`` held both (see
+:func:`cardsim.analysis.hand_logs.help_events`).
+"""
+
+_LISTS = ("moves", "undos", "hints", "reviews", "coach", "coach_reviews")
+_HELP_KEYS = {"hint": "hints", "review": "reviews", "coach": "coach",
+              "coach_review": "coach_reviews"}  # fmt: skip
 _SHA: list[str | None] = []
 
 
@@ -102,11 +111,15 @@ class HandLog:
         Written on every record: ``production`` for the hosted app, ``development``
         for local play. Default: :func:`~cardsim.assistant.tracing.langfuse_environment`
         (``$LANGFUSE_TRACING_ENVIRONMENT``, else ``development``), as for coach traces.
+    on_write : callable, optional
+        Called with no arguments after each record is written (the log shipper's
+        :meth:`~cardsim.web.log_shipper.LogShipper.notify`); its errors are logged and
+        ignored.
     """
 
     def __init__(self, folder: str | Path, *, salt: str | None = None, names: bool = False,
-                 retention_days: int | None = None,
-                 environment: str | None = None) -> None:  # fmt: skip
+                 retention_days: int | None = None, environment: str | None = None,
+                 on_write: Any = None) -> None:  # fmt: skip
         self.folder = Path(folder)
         self.environment = environment or langfuse_environment()
         self.salt = salt or secrets.token_hex(16)
@@ -114,6 +127,7 @@ class HandLog:
         self.retention_days = retention_days
         self._lock = threading.Lock()
         self._pruned = ""
+        self.on_write = on_write
 
     def player_id(self, name: str) -> str:
         """Return the id written for a player name (the name itself, or its hash)."""
@@ -146,10 +160,15 @@ class HandLog:
                 if self._pruned != today:
                     self._pruned = today
                     self.prune()
-            return True
         except Exception as exc:  # logging must never break a game
             log.warning("hand log: cannot write a record (%s)", exc)
             return False
+        if self.on_write is not None:
+            try:
+                self.on_write()
+            except Exception as exc:
+                log.warning("hand log: on_write failed (%s)", exc)
+        return True
 
     def prune(self, now: datetime | None = None) -> list[Path]:
         """Delete files older than ``retention_days`` (none if it is unset)."""
@@ -173,10 +192,10 @@ class HandRecorder:
 
     The game calls :meth:`_log_hand_start` once a match hand is dealt (before any
     move), :meth:`_log_move` for each human move, :meth:`_log_undo` before an undo,
-    :meth:`_log_help` for a hint, review or coach question and :meth:`_log_hand_end`
-    when the hand is over. It provides ``_deal_record(state)``, ``_score_view(scores)``
-    and ``_log_settings()`` for its variant. Without a :class:`HandLog` every call is a
-    no-op.
+    :meth:`_log_help` for a hint, review, coach question or review write-up and
+    :meth:`_log_hand_end` when the hand is over. It provides ``_deal_record(state)``,
+    ``_score_view(scores)`` and ``_log_settings()`` for its variant. Without a
+    :class:`HandLog` every call is a no-op.
     """
 
     variant: str
@@ -232,6 +251,7 @@ class HandRecorder:
             "hints": [],
             "reviews": [],
             "coach": [],
+            "coach_reviews": [],
             "seq": 0,
             "dirty": False,
         }
@@ -245,9 +265,9 @@ class HandRecorder:
             self._rec["dirty"] = True
 
     def _log_help(self, kind: str) -> None:
-        """Note a ``"hint"``, ``"review"`` or ``"coach"`` question at this point."""
+        """Note a ``"hint"``, ``"review"``, ``"coach"`` or ``"coach_review"`` here."""
         if self._rec is not None:
-            key = {"hint": "hints", "review": "reviews", "coach": "coach"}[kind]
+            key = _HELP_KEYS[kind]
             self._rec[key].append({"at": len(self._events()), "t": _now()})
             self._rec["dirty"] = True
 

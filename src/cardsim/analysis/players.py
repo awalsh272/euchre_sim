@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cardsim.analysis.hand_logs import lines, load_hands, rebuild, review_record
+from cardsim.analysis.hand_logs import help_events, lines, load_hands, rebuild, review_record
 from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
 from cardsim.games.euchre.two_handed.tracker import parse_card
 
@@ -437,7 +437,10 @@ def player_stats(
     -------
     dict
         ``generated``, ``min_decisions``, ``min_hands`` and ``players``: one entry per
-        (player, variant) with ``hands``, ``abandoned``, ``base`` and, with grades,
+        (player, variant) with ``hands``, ``abandoned``, ``base``, ``help`` (counts
+        of ``hints``, ``reviews`` (Review game clicks), ``coach`` (typed questions) and
+        ``coach_reviews`` (the coach's review write-ups) over every record, abandoned
+        ones too; see :func:`~cardsim.analysis.hand_logs.help_events`) and, with grades,
         ``graded_hands``, ``n_samples``, ``first`` and ``final`` (per decision kind:
         ``ev_lost``, ``agree``, ``grades``), ``lost_per_hand``, ``leaks``, ``calls``,
         ``undo`` (positions changed by an undo and the points it saved), ``luck`` and
@@ -479,8 +482,12 @@ def player_stats(
             )
         else:
             base["call_rate"] = _rate([f["i_called"] for f in fs], MIN_HANDS)
+        helps = [help_events(r) for r in recs]
         entry: dict[str, Any] = {"player": player, "variant": variant, "hands": n,
-                                 "abandoned": len(recs) - n, "base": base}  # fmt: skip
+                                 "abandoned": len(recs) - n, "base": base,
+                                 "help": {k: sum(len(h[k]) for h in helps)
+                                          for k in ("hints", "reviews", "coach",
+                                                    "coach_reviews")}}  # fmt: skip
         if graded:
             g_recs = [(r, graded[r["hand_id"]]) for r in recs if r["hand_id"] in graded]
             rows = [{**p, "month": _month(r)} for r, g in g_recs for p in g["positions"]]

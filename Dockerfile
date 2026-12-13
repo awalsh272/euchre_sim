@@ -7,6 +7,9 @@
 #                      label and traces go there (the CMD runs `--trace both`;
 #                      without the keys only the JSONL files are written)
 #   CARDSIM_TRACE_SALT optional; salt for hashed player ids (else /data/trace_salt)
+#   AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, BUCKET_NAME
+#                      optional; the S3 key scripts/aws_storage.py stages, for the backups
+#                      that CARDSIM_SHIP_LOGS=1 turns on (docs/deploy.md)
 # Invites are not a secret: they live in /data/access/invites.txt on the volume, edited
 # on the machine with `cardsim invite NAME` (via `fly ssh console`), and the server
 # re-reads the file when it changes.
@@ -20,10 +23,10 @@ WORKDIR /app
 
 # Dependencies first (cached until uv.lock changes), then the project itself.
 COPY pyproject.toml uv.lock README.md ./
-RUN uv sync --frozen --no-dev --extra agent --extra trace --no-install-project
+RUN uv sync --frozen --no-dev --extra agent --extra trace --extra storage --no-install-project
 COPY src ./src
 COPY configs ./configs
-RUN uv sync --frozen --no-dev --extra agent --extra trace
+RUN uv sync --frozen --no-dev --extra agent --extra trace --extra storage
 
 # The server runs as an unprivileged user (uid 1000). The entrypoint starts as root only
 # to give that user the /data volume, which keeps the coach's daily spending across

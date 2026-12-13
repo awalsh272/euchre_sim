@@ -216,7 +216,10 @@ Dashboard page says there are no runs.
   bundled in the deployed release can run; anything else falls back to the default,
   and `fly logs` says why ("coach: using the bundled ...").
 - **Coach traces:** on. The `CMD` runs `--trace both`: one record per question in
-  `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and a trace in Langfuse. The owner
+  `/data/coach_traces/YYYY-MM-DD.jsonl` (90 days) and a trace in Langfuse (typed
+  questions are `coach question` traces tagged `kind:question`; the write-up after
+  Review game is a `coach review` trace tagged `kind:review`, `kind` in the JSONL;
+  0.9.0's traces have no kind and are all `coach question`). The owner
   turned this on before the coach panel's logging notice (coach eval plan, PR 3) because
   the invites are family; add the notice before inviting anyone else. `fly.toml` sets
   `CARDSIM_TRACE_NAMES=1`, so traces and the Langfuse Users page show the invite name
@@ -224,10 +227,17 @@ Dashboard page says there are no runs.
   hosted traces sit apart from local ones (`development`) and eval uploads
   (`sdk-experiment`) in Langfuse's environment filter. Copy the files with
   `fly ssh sftp get` (read-only); `--trace off` in the `CMD` turns it off.
+- **Test player:** `overlord_claudius` is Claude's own invite, for smoke tests after a
+  release (owner's decision, 2026-12-11). Its hands are real `production` records under
+  that name; leave them out of family stats. Review game also asks the coach for a
+  write-up automatically: from schema 2 on it is logged in `coach_reviews`, apart from
+  typed questions in `coach` (in 0.9.0's schema 1 records a coach event right after a
+  review is that write-up; `help_events` splits them).
 - **Hand log:** on. The `CMD` runs `--hand-log`: one JSON line per match hand played
   (practice deals are not logged), in `/data/hand_logs/YYYY-MM-DD.jsonl` beside the
   coach traces, kept indefinitely (a few kB a hand). It holds the deal, every move
-  (including ones undone), hints, reviews and coach questions, and the player's invite
+  (including ones undone), hints, reviews, typed coach questions, the coach's review
+  write-ups, and the player's invite
   name (`CARDSIM_TRACE_NAMES=1`, as for the traces). Records carry
   `environment: production` (`LANGFUSE_TRACING_ENVIRONMENT` in `fly.toml`); local play
   logs too, as `development`, under `.cardsim-state/hand_logs/`. Nothing is graded on
@@ -264,6 +274,104 @@ Dashboard page says there are no runs.
   cost and the day's total; the Console shows the workspace's spend.
 - **Check what exists (and could bill):** `fly status`, `fly machines list` and
   `fly volumes list`.
+
+## Hand-log backups (object storage)
+
+The hand logs live on one volume. With shipping on, the server keeps a second copy in a
+private AWS S3 bucket (us-east-1, next to Fly's `iad`), and `cardsim data pull` keeps a
+third on the laptop. The game stays on Fly; only the data goes to AWS (Tigris, Fly's own
+storage, needs Fly's paid plan). It costs cents a month at this size. Code: `cardsim.storage`, `cardsim.web.log_shipper`; needs the `storage`
+extra (boto3, in the image).
+
+- **What is uploaded:** each closed day once, gzip'd, to
+  `raw/hand_logs/env=production/<yyyy>/<day>.jsonl.gz` (checked by reading it back; never
+  overwritten: a day that changed after sealing goes beside it as `.conflict-<n>`), and
+  today's file to `raw/hand_logs_today/env=production/<day>.jsonl`, at most every 15
+  minutes of play and at every shutdown. The machine suspends when idle, so a closed day
+  is sealed the next time the server starts or a hand ends. At most about 15 minutes of
+  play exist only on the volume.
+- **It cannot hurt the game:** uploads run in one background thread; a down or hanging
+  bucket is logged (`log shipper: ...` in `fly logs`) and retried at the next hand, and
+  shutdown waits at most 10 s for it. Local files are never changed or deleted.
+
+### Turning it on (the owner, once)
+
+1. **An AWS account** (aws.amazon.com; turn on MFA for the root user), and the AWS CLI on
+   the laptop. Sign in from a terminal; this opens the browser and leaves short-lived
+   credentials, so no admin key is ever stored:
+
+   ```bash
+   brew install awscli
+   aws login
+   ```
+
+2. **The bucket and its two users**, from a checkout with `fly` logged in and **without**
+   `.env` sourced (its laptop key would win over the `aws login` session):
+
+   ```bash
+   uv run --extra storage --with "botocore[crt]" python scripts/aws_storage.py \
+       --bucket cardsim-euchre-data \
+       --fly-app cardsim-euchre --env-file .env --check
+   ```
+
+   It creates (or updates; it is idempotent) the bucket: private, TLS only, encrypted,
+   versioned (an overwrite keeps the old version), with a lifecycle (today's snapshots
+   expire after 30 days). And two IAM users with one inline policy each, neither able to
+   delete:
+
+   | User | Can | Key goes to |
+   |---|---|---|
+   | `cardsim-shipper` | list; read and write `raw/` only | the app's Fly secrets, staged (live at the next deploy, nothing restarts now) |
+   | `cardsim-laptop` | read everything, old versions too; write `derived/` and `generated/` | `.env` (gitignored, mode 600) |
+
+   The variables are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`,
+   `BUCKET_NAME`. Secrets are never printed. `--check` tries each new key against what it
+   should and should not do. `--rotate` replaces the keys; `--dry-run` prints the
+   policies. Deleting (`cardsim data forget`, later) runs under your own `aws login`.
+   (`botocore[crt]` lets boto3 use `aws login`'s credentials. If `aws login` sends the
+   browser to a "projects" page instead of the approval page, `aws login --remote` and
+   pasting the code works.) **Done 2026-12-13:** the bucket `cardsim-euchre-data` and both
+   users exist, `--check` passed, and the app's key is staged on Fly.
+3. **Shipping is on** in `fly.toml` (`CARDSIM_SHIP_LOGS = '1'` under `[env]`) from the
+   release that brought it. Without the secrets the server prints `ship logs: off (...)`
+   and plays on. After the deploy, `fly logs` shows
+   `ship logs: /data/hand_logs -> S3Store(...)` at start and `log shipper: sealed ...` for
+   each closed day.
+4. **The laptop's copy**, now and then:
+
+   ```bash
+   uv sync --extra storage
+   set -a; source .env; set +a
+   uv run cardsim data pull --to data/mirror
+   ```
+
+### Restoring
+
+`cardsim data restore` rebuilds a hand-log folder (`YYYY-MM-DD.jsonl`) from the bucket
+or the laptop mirror: each sealed day comes back byte for byte, plus any lines only a
+conflict copy or today's snapshot holds.
+
+```bash
+uv run cardsim data restore --from data/mirror --to restored/hand_logs     # or --from s3://cardsim-euchre-data
+uv run cardsim data restore --from data/mirror --to restored/hand_logs --day 2026-12-12
+```
+
+To put a lost volume back, restore to a folder, then copy it to the new volume's
+`/data/hand_logs` with `fly ssh sftp shell` (`put`).
+
+**Restore drill** (worth doing once after turning it on, and after changing storage
+code): restore from the bucket, copy the volume's files as in "Hand log" above, set
+today's file aside in both (it is newer on the volume), then compare the files and the
+stats built from each (`generated`, the build time, is the one field that differs):
+
+```bash
+uv run cardsim data restore --from s3://cardsim-euchre-data --to restored/hand_logs
+rm -f restored/hand_logs/$(date -u +%F).jsonl hand_logs/$(date -u +%F).jsonl
+diff -r restored/hand_logs hand_logs && echo "files identical"
+uv run cardsim players restored/hand_logs --out results/players-restored --no-grade --json > a.json
+uv run cardsim players hand_logs --out results/players-volume --no-grade --json > b.json
+uv run python -c "import json; a, b = (json.load(open(f)) for f in ('a.json', 'b.json')); a.pop('generated'); b.pop('generated'); print('stats identical' if a == b else 'STATS DIFFER')"
+```
 
 ## Pausing so nothing bills
 

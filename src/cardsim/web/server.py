@@ -12,7 +12,9 @@ path                  method  body / result
 ``/``, ``/setup``     GET     the game page (play, or set up a practice deal)
 ``/dashboard``        GET     the study dashboard, built from ``results_dir``; ``?variant=``
                               picks the variant (default: the session's current one)
-``/faq``              GET     questions and answers: rules, the app, terms, method
+``/faq``              GET     questions and answers: rules, the app, terms, method;
+                              ``?variant=`` (else the session's current variant) picks
+                              the game whose answers show first
 ``/api/state``        GET     :meth:`WebGame.view` (with ``variant`` and ``variants``
                               when the game is a :class:`VariantGames`)
 ``/api/new``          POST    start the next hand (``{"reset": true}``: new match;
@@ -27,9 +29,11 @@ path                  method  body / result
                               that variant's match (each keeps its own hand and
                               score) -> ``{"state"}``
 ``/api/hint``         POST    ``{"samples": n}`` -> ``advise`` (the hand's analysis)
-``/api/chat``         POST    ``{"message": text, "effort": "low", "samples": n}``
-                              (effort and samples optional)
-                              -> ``{"reply", "tools"}``
+``/api/chat``         POST    ``{"message": text, "kind": "question", "effort": "low",
+                              "samples": n}`` (all but message optional; ``kind``
+                              ``"review"`` is the write-up after Review game, logged
+                              and traced apart from typed questions and not counted
+                              against a friend's questions) -> ``{"reply", "tools"}``
 ``/api/chat/clear``   POST    forget the coach conversation (the hand is kept)
                               -> ``{"state"}``
 ``/api/review``       POST    ``{"samples": n}`` -> ``{"review"}``: every decision of
@@ -67,6 +71,7 @@ from urllib.parse import parse_qs, urlsplit
 from cardsim import __version__
 from cardsim.analysis.dashboard import dashboard_data, render_html
 from cardsim.variants import DEFAULT_VARIANT, VARIANTS
+from cardsim.web.coach import CHAT_KINDS
 from cardsim.web.hosting import HostConfig, SessionStore
 from cardsim.web.two_handed import WebGame, warm_up
 from cardsim.web.variants import VariantGames
@@ -110,8 +115,14 @@ def _plain_nav(active: str, nav: str = NAV) -> str:
     return nav.replace(" data-spa", "")  # plain links: this page has no router
 
 
-def _faq_page(nav: str = NAV) -> bytes:
+def _faq_page(nav: str = NAV, variant: str = DEFAULT_VARIANT) -> bytes:
+    """Return the FAQ page, opening on ``variant``'s answers unless the URL asks otherwise.
+
+    The page's script picks the game to show from ``?variant=``, then the game of the
+    question a ``#anchor`` points at, then ``data-variant`` on ``<body>`` (set here).
+    """
     page = resources.files("cardsim.web").joinpath("static/faq.html").read_text("utf-8")
+    page = page.replace("<body ", f'<body data-variant="{html.escape(variant)}" ', 1)
     return page.replace("<!--NAV-->", _plain_nav("/faq", nav)).encode()
 
 
@@ -163,8 +174,10 @@ def _dashboard_nav(variant: str, nav: str = NAV) -> str:
         f"{html.escape(VARIANTS[n].label)}</a>"
         for n in dashboard_variants()
     )
-    return _plain_nav("/dashboard", nav).replace(
-        "</nav>", f'<span style="color:#718096;margin:0 4px">|</span>{links}</nav>'
+    return (
+        _plain_nav("/dashboard", nav)
+        .replace('href="/faq"', f'href="/faq?variant={variant}"')
+        .replace("</nav>", f'<span style="color:#718096;margin:0 4px">|</span>{links}</nav>')
     )
 
 
@@ -423,7 +436,8 @@ def make_server(
             if path in ("/", "/index.html", "/setup"):
                 self._send(200, _page(nav), "text/html; charset=utf-8")
             elif path == "/faq":
-                self._send(200, _faq_page(nav), "text/html; charset=utf-8")
+                variant = getattr(self._game(), "variant", DEFAULT_VARIANT)
+                self._send(200, _faq_page(nav, variant), "text/html; charset=utf-8")
             elif path == "/players" and players is not None:
                 try:
                     self._send(200, players.page(), "text/html; charset=utf-8")
@@ -496,7 +510,8 @@ def make_server(
                         g.session.max_samples = hosting.max_hint_samples
                         samples = body.get("samples")
                         out = self._chat(g, str(body.get("message", "")), body.get("effort"),
-                                         int(samples) if samples else None)  # fmt: skip
+                                         int(samples) if samples else None,
+                                         str(body.get("kind") or "question"))  # fmt: skip
                         if out is None:
                             return
                     elif path == "/api/chat/clear":  # no model call: no quota or compute slot
@@ -532,18 +547,20 @@ def make_server(
             return v
 
         def _chat(
-            self, g: WebGame, message: str, effort: Any, samples: int | None
+            self, g: WebGame, message: str, effort: Any, samples: int | None, kind: str
         ) -> dict[str, Any] | None:
             if guard is None:
-                return g.chat(message, effort, self._who(), samples)
+                return g.chat(message, effort, self._who(), samples, kind)
             who = self._who()
-            refused = guard.admit(who, message)
+            if kind not in CHAT_KINDS:  # before the guard counts it
+                raise ValueError(f"unknown chat kind {kind!r}; choose from {CHAT_KINDS}")
+            refused = guard.admit(who, message, kind=kind)
             if refused is not None:
                 self._json({"error": refused, "coach_quota": guard.status(who)},
                            HTTPStatus.TOO_MANY_REQUESTS)  # fmt: skip
                 return None
             try:
-                out = g.chat(message, effort, who, samples)
+                out = g.chat(message, effort, who, samples, kind)
             finally:
                 guard.charge(who, g.last_chat_cost)
             out["coach_quota"] = guard.status(who)

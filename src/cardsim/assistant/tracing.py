@@ -14,7 +14,9 @@ sinks:
   holds enough to replay the question exactly.
 * :class:`LangfuseTracer`: the same through the Langfuse SDK (built on OpenTelemetry):
   a trace per question, a generation per model call, a tool span per tool call, tagged
-  with the coach version, fingerprint, model, effort and read-only flag; the session id
+  with the coach version, fingerprint, model, effort, read-only flag and kind (the
+  trace is named ``coach question`` for a typed question, ``coach review`` for the web
+  app's write-up after Review game, tagged ``kind:question`` / ``kind:review``); the session id
   groups a conversation, and generations link to the Langfuse prompt version when the
   coach came from the registry (see :mod:`cardsim.assistant.registry`).
 * :class:`CombinedTracer`: several at once (``--trace both``).
@@ -383,6 +385,7 @@ class Tracer:
             "session": f"{player}-{ctx['conversation']}" if ctx.get("conversation") else None,
             "hand": ctx.get("hand"),
             "prompt": ctx.get("prompt"),
+            "kind": str(ctx.get("kind") or "question"),
             "table_before": tracker.to_dict() if tracker is not None else None,
             "message": message,
         }
@@ -555,13 +558,15 @@ class _LangfuseSink(_Sink):
     def _open(self, tracer: LangfuseTracer) -> None:
         info = self.info
         client = tracer.client
+        kind = info.get("kind", "question")
+        name = "coach review" if kind == "review" else "coach question"
         self.root = self.stack.enter_context(
             client.start_as_current_observation(
                 trace_context={"trace_id": info["id"]},
-                name="coach question",
+                name=name,
                 as_type="agent",
                 input={"message": info["message"]},
-                metadata={"table_before": info["table_before"], "hand": info["hand"]},
+                metadata={"table_before": info["table_before"], "hand": info["hand"], "kind": kind},
                 version=info["coach_version"],
             )
         )
@@ -573,13 +578,14 @@ class _LangfuseSink(_Sink):
                 f"model:{info['model']}",
                 f"effort:{info['effort']}",
                 "read_only" if info["read_only"] else "recording",
+                f"kind:{kind}",
             ],
             "metadata": {
-                k: _short(info[k])
-                for k in ("coach_version", "fingerprint", "model", "effort", "read_only")
+                k: _short(info.get(k, kind))
+                for k in ("coach_version", "fingerprint", "model", "effort", "read_only", "kind")
             },
             "version": info["coach_version"],
-            "trace_name": "coach question",
+            "trace_name": name,
         }
         if info.get("session"):
             attrs["session_id"] = info["session"]

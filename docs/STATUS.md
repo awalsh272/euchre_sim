@@ -32,9 +32,79 @@ that changes it. For commands, the architecture map and conventions see
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-11)
+## Current state (2026-12-13)
 
-Releasing **0.9.0** (tag `v0.9.0`): four-handed euchre in the web app (variant menu,
+Releasing **0.10.0** (tag `v0.10.0`): hand-log backups to AWS S3 (`--ship-logs`, on in
+`fly.toml`; bucket and keys set up 2026-12-13), `cardsim data pull` / `restore`, the
+decision-dataset schemas and `cardsim data check`, the coach's Review game write-up as
+its own trace event, and the FAQ for both games (PRs #81 to #86, listed below). After
+the deploy, `fly logs` should show `ship logs: /data/hand_logs -> S3Store(...)` and the
+volume's closed days sealing. In 0.10.0:
+
+- `feature/log-shipping` (ML data step S2, stacked on `feature/data-schemas`): a second
+  copy of the hand logs in object storage. `play-web --ship-logs` (off by default;
+  `CARDSIM_SHIP_LOGS=1`) starts `web.log_shipper.LogShipper`: closed days sealed once,
+  gzip'd, to `raw/hand_logs/env=<env>/<yyyy>/<day>.jsonl.gz` (checked by reading back,
+  never overwritten), today's file every 15 minutes of play and at shutdown; one
+  background thread that never blocks or breaks the game. `cardsim.storage` (local and
+  S3 stores; `storage` extra, boto3, now in the image), `cardsim data pull` (laptop
+  mirror) and `cardsim data restore` (a hand-log folder back, byte for byte).
+  [docs/deploy.md](deploy.md), "Hand-log backups", has the owner's steps and the restore
+  drill. The bucket is **AWS S3** (us-east-1), not Tigris (Tigris needs Fly's paid plan;
+  the game stays on Fly). `scripts/aws_storage.py` (boto3, idempotent, run once under the
+  owner's `aws login`) creates it private, TLS only, versioned, with a lifecycle, plus two
+  IAM users that cannot delete: `cardsim-shipper` (read and write `raw/`; key staged as
+  the app's Fly secrets) and `cardsim-laptop` (read all, write `derived/` and
+  `generated/`; key in the gitignored `.env`); `--check` tests both keys. `fly.toml` sets
+  `CARDSIM_SHIP_LOGS = '1'`, so shipping is on from the release that ships this.
+  **Set up 2026-12-13:** bucket `cardsim-euchre-data` (us-east-1) and both users exist;
+  `--check` passed (each key allowed and denied as intended, no deletes); a real
+  ship, pull and restore of 20 synthetic days round-tripped byte for byte (test objects
+  removed). The app's key is staged as Fly secrets (live at the next deploy), the laptop
+  key is in `.env`. **Left:** merge, release; after it, `fly logs` should show
+  `ship logs: ... -> S3Store(...)` and the first day sealing.
+- `feature/data-schemas` (ML data step S1 of the data plan): `cardsim.data`, schema 1 of
+  the decision datasets ([docs/datasets.md](datasets.md)): `deals`, `decisions` and
+  `reference` Parquet tables and the dataset card as pydantic models plus Arrow schemas,
+  and `cardsim data check` (raw hand logs of both schemas and variants, tables, dataset
+  folders). Built for both training and analytics: the decider's view (`infoset`) is a
+  typed, fixed-shape Arrow struct (two-handed, version 1), action ids are dense (29),
+  analytics features are plain columns; tables are the canonical layer, tensors and
+  marts are derived from them. Nothing in the game imports it; the `data` extra
+  (pydantic, pyarrow) is not in the Docker image.
+- `feature/review-coach-events`: the coach's write-up that Review game asks for
+  automatically is its own kind of event, apart from typed questions. The page sends
+  `kind: "review"` on `/api/chat`; the server asks its own `REVIEW_PROMPT` (the message
+  is ignored) and allows one write-up per Review game click. Hand log `SCHEMA` 2:
+  write-ups go in `coach_reviews`, `coach` holds only typed questions, `reviews` (the
+  click) is unchanged; `analysis.hand_logs.help_events` reads both schemas (schema 1
+  write-ups told apart by timing: same event index as a review, within 120 s), and
+  `player_stats` gains `help` counts. Coach traces carry `kind` (`question` or
+  `review`): JSONL field, Langfuse trace name `coach review` and tag `kind:review`.
+  **Decision (2026-12-10):** a write-up does not count against the friend's daily or
+  per-minute question limits (the page sends it, not the player, and it needs a Review
+  game click), but it still needs the coach on and the day's budget open, and its cost
+  counts towards the dollar budget.
+- `feature/faq-four-handed`: the FAQ serves both games. One page with a **Two-handed /
+  Four-handed / Both** switch: answers that differ sit in `data-v="two"` / `data-v="four"`
+  blocks and only the chosen game's show; shared answers (trump ranking, Hint, coach,
+  Review game, Undo, ±, method steps) appear once. The game shown is `?variant=`, else the
+  game of the question a `#anchor` names (`/faq#four-cfr` opens four-handed), else the
+  session's current variant (set by the server as `data-variant`, as `/dashboard` does).
+  The Hint panel's and the review panel's links carry the variant (the review links to
+  its grades answer); the four-handed dashboard's nav links to the four-handed FAQ. A
+  click on the switch keeps the reader's place. New four-handed answers: the deal, bidding rounds, going alone (dealer
+  sits out when partner goes alone), the board, the Bots menu, the Hint table (the Pass
+  row's P(make) is whichever side names trump later), recommended bid vs top EV, mixed
+  bids, ordering up your partner, when to go alone, setup, the 4h dashboard, worlds and
+  limits (no reading of bids), M0 to M3; plus a Review game answer for both games. Every
+  old anchor still exists (`test_faq_anchors_and_variants`). Rejected: one long page
+  with both games (two-handed words like "face-down card" confuse four-handed readers
+  and the page doubles), separate pages (shared answers duplicated, old anchors and
+  links split), tabs per section (more clicks, no Ctrl-F). Without the script every
+  answer shows, labelled by game; **Both** is there for search and print.
+
+Released and deployed **0.9.0** (tag `v0.9.0`, deployed 2026-12-11; the live log shows `hand log: /data/hand_logs (player ids: invite names)`; smoke-tested the same day by Claude's own invite `overlord_claudius`: a hand of each variant with a hint, an undo, a coach question and Review game, all four records in `/data/hand_logs` with `environment: production`, graded by `cardsim players`; the owner chose to keep 0.9.0 rather than call it 1.0.0): four-handed euchre in the web app (variant menu,
 four-seat board, CFR bidding by default for bots, hints, reviews and the 4h coach line),
 the four-handed studies and methods tournament, the **hand log** (every match hand logged,
 locally too, tagged `environment`), and `cardsim players` with the local Players page
@@ -827,7 +897,9 @@ Left:
   "1 time in 6" wording), worked puzzles (Pass's P(make) is the dealer's; call beats pass
   when P(make) > P(dealer euchred) + 1/3), method and limits. Its figures are written by
   hand: update it when the rules of thumb, the bots or the coach's wording change. Add
-  questions friends actually ask.
+  questions friends actually ask. Since `feature/faq-four-handed` it covers both games
+  (see "Current state"): put an answer that differs by game in a `data-v` block, keep
+  shared answers outside them, and never rename an anchor (the test lists the old ones).
 - Done on `feature/dealing-indicator` (2026-12-06): **Deal it** on the Set up a deal
   page shows a spinner and "Dealing…", locks Deal it and Clear, and shows a note that
   setting up takes a few seconds, until the hand opens (or an error shows).
@@ -933,6 +1005,21 @@ config, deploy guide, study data on the volume. Left:
   larger probe, M2/M3 against a stronger field (the web bots now bid by CFR, M2),
   M3's bid-weighted worlds for the web bots, score-aware bidding with `match_win_table`, and DMC self-play);
   3-handed euchre and other decks via `DeckSpec` are not planned.
+
+### Decision datasets (ML data plan)
+
+The plan (local to the owner, 2026-12-10): S1 schemas and `data check` (done), S2 log
+shipping with `play-web --ship-logs`, pull and restore (done), S2b the bucket on AWS S3
+instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; bucket
+and keys set up, live with the next release); S3
+human rows and `cardsim players` on the decision table (parity with today's
+`players.json`); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
+self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
+400-world reference labels on test) and a v1 pilot of 1M plays (~5.5 h on 7 workers);
+D2 ≥ 2M plays, then bids. Open questions for the owner: ship coach traces too; names or
+salted hashes in `derived/`; ship local `development` logs; play labels with
+`worlds="bid"` (as the coach and grader) or `"uniform"` (as `PIMCAgent`); bids in v1 or
+later. Four-handed needs its own infoset layout before it has decision rows.
 
 ## Key numbers
 

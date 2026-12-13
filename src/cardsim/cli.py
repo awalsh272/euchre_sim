@@ -546,6 +546,91 @@ def _hand_log(args: argparse.Namespace) -> Any:
     return HandLog(folder, salt=load_salt(args.state_dir), names=names)
 
 
+def _log_shipper(args: argparse.Namespace, hand_log: Any) -> Any:
+    """Start the ``--ship-logs`` uploader for the hand log, or return ``None``.
+
+    Off unless asked for. Without the ``storage`` extra, a store or credentials it says
+    why and the server runs without shipping: shipping must never stop the game.
+    """
+    if not args.ship_logs:
+        return None
+    if hand_log is None:
+        print("ship logs: off (no hand log)", flush=True)
+        return None
+    try:
+        from cardsim.storage import open_store
+        from cardsim.web.log_shipper import LogShipper
+
+        store = open_store(args.ship_to)
+        shipper = LogShipper(store, hand_log.folder, hand_log.environment)
+    except Exception as exc:
+        print(f"ship logs: off ({type(exc).__name__}: {exc})", flush=True)
+        return None
+    hand_log.on_write = shipper.notify
+    shipper.start()
+    print(f"ship logs: {hand_log.folder} -> {store!r} (env={hand_log.environment})", flush=True)
+    return shipper
+
+
+def _close_shipper(shipper: Any) -> None:
+    if shipper is not None:
+        shipper.close()
+
+
+def cmd_data_pull(args: argparse.Namespace) -> None:
+    """Run ``data pull``: mirror the bucket's ``raw/`` to a local folder.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.storage import open_store, pull
+
+    copied = pull(open_store(args.source), args.to)
+    print(f"copied {len(copied)} object(s) to {args.to}")
+
+
+def cmd_data_restore(args: argparse.Namespace) -> None:
+    """Run ``data restore``: rebuild a hand-log folder from the bucket or a mirror.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.storage import open_store, restore
+
+    files = restore(open_store(args.source), args.to, environment=args.env, day=args.day)
+    print(f"wrote {len(files)} day file(s) to {args.to}")
+
+
+def cmd_data_check(args: argparse.Namespace) -> None:
+    """Run ``data check``: validate data files; exit 1 if anything fails.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    try:
+        from cardsim.data.check import check_paths
+    except ImportError as exc:
+        raise SystemExit(
+            f"cardsim data needs the data extra (uv sync --extra data): {exc}"
+        ) from None
+    report = check_paths(args.paths)
+    for issue in report.issues[: args.show]:
+        print(issue)
+    if len(report.issues) > args.show:
+        print(f"... and {report.counts['issues'] - args.show} more")
+    for note in report.notes:
+        print(f"note: {note}")
+    print(report.summary())
+    if not report.ok:
+        raise SystemExit(1)
+
+
 def cmd_players(args: argparse.Namespace) -> None:
     """Run ``players``: grade logged hands (cached) and write the Player stats page.
 
@@ -644,6 +729,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     if hand_log is not None:
         print(f"hand log: {hand_log.folder} (player ids: "
               f"{'invite names' if hand_log.names else 'salted hashes'})", flush=True)  # fmt: skip
+    shipper = _log_shipper(args, hand_log)
 
     def two_handed() -> WebGame:
         return WebGame(rules, human=args.seat, seed=args.seed, samples=args.samples,
@@ -675,6 +761,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
                   players_dir=players_dir)  # fmt: skip
         finally:
             games.close_hand_log()
+            _close_shipper(shipper)
             tracer.close()
         return
     from cardsim.web.hosting import CoachGuard, HostConfig, InviteFile, Invites, SessionStore
@@ -724,6 +811,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
               players_dir=players_dir if args.players_public else None)  # fmt: skip
     finally:
         store.close()
+        _close_shipper(shipper)
         tracer.close()
 
 
@@ -970,6 +1058,17 @@ def build_parser() -> argparse.ArgumentParser:
                          "off by default)")  # fmt: skip
     sp.add_argument("--hand-log-dir",
                     help="hand log folder (default <state-dir>/hand_logs)")  # fmt: skip
+    sp.add_argument(
+        "--ship-logs",
+        action=argparse.BooleanOptionalAction,
+        default=os.environ.get("CARDSIM_SHIP_LOGS", "").strip().lower() in ("1", "true", "yes"),
+        help="upload the hand logs to object storage in the background: closed days once, "
+        "today's file every 15 minutes of play and at shutdown (needs the storage extra; "
+        "off by default, $CARDSIM_SHIP_LOGS=1 turns it on)",
+    )
+    sp.add_argument("--ship-to",
+                    help="where --ship-logs uploads: s3://bucket[/prefix] or a folder "
+                         "(default $CARDSIM_STORE, else s3://$BUCKET_NAME)")  # fmt: skip
     sp.add_argument("--results-dir", default="results")
     sp.add_argument("--no-browser", action="store_true", help="do not open a browser")
     sp.add_argument(
@@ -1044,6 +1143,31 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-grade", action="store_true", help="base stats only (fast)")
     sp.add_argument("--json", action="store_true", help="print the stats as JSON")
     sp.set_defaults(func=cmd_players)
+
+    sp = sub.add_parser("data", help="hand-log storage and decision datasets")
+    data_sub = sp.add_subparsers(dest="data_command", required=True)
+    dp = data_sub.add_parser("check", help="check hand logs, dataset tables and cards "
+                                           "against schema 1")  # fmt: skip
+    dp.add_argument("paths", nargs="+",
+                    help="hand-log .jsonl files, .parquet table files, card.json, or "
+                         "folders of them")  # fmt: skip
+    dp.add_argument("--show", type=int, default=20, help="problems to print (default 20)")
+    dp.set_defaults(func=cmd_data_check)
+    dp = data_sub.add_parser("pull", help="mirror the bucket's raw/ to a folder (a second copy)")
+    dp.add_argument("--from", dest="source",
+                    help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "
+                         "s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument("--to", default="data/mirror", help="mirror folder (default data/mirror)")
+    dp.set_defaults(func=cmd_data_pull)
+    dp = data_sub.add_parser("restore", help="rebuild a hand-log folder from the bucket or a "
+                                             "pulled mirror")  # fmt: skip
+    dp.add_argument("--from", dest="source",
+                    help="s3://bucket[/prefix] or a mirror folder (default $CARDSIM_STORE, "
+                         "else s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument("--to", required=True, help="folder for the YYYY-MM-DD.jsonl files")
+    dp.add_argument("--env", default="production", help="environment (default production)")
+    dp.add_argument("--day", help="only this day (YYYY-MM-DD)")
+    dp.set_defaults(func=cmd_data_restore)
     return p
 
 
