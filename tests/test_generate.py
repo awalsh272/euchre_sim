@@ -81,3 +81,28 @@ def test_generate_resume_assemble_check_push(tmp_path: Path) -> None:
     with pytest.raises(FileExistsError, match="immutable"):
         push_folder(store, folder, "generated/2h-test/v1")
     assert json.loads(store.get("generated/2h-test/v1/card.json"))["dataset"] == "2h-test"
+
+
+def test_a_failing_chunk_does_not_stop_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import cardsim.data.generate as G
+
+    real = G.generate_deal
+
+    def flaky(seed: int, cfg: GenConfig, **kw: object) -> object:
+        if seed == SEED + 1:
+            raise ValueError("boom")
+        return real(seed, cfg, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(G, "generate_deal", flaky)
+    cfg = _cfg(chunk=2)
+    with pytest.raises(
+        RuntimeError, match=r"(?s)1 chunk\(s\) failed.*deal 1000001: ValueError: boom"
+    ):
+        generate(tmp_path, cfg, range(SEED, SEED + 6), progress=False)
+    work = tmp_path / "2h-test" / "_work" / "v1"
+    assert len(list(work.glob("*/done.json"))) == 2  # the other chunks finished
+    monkeypatch.setattr(G, "generate_deal", real)
+    generate(tmp_path, cfg, range(SEED, SEED + 6), progress=False)  # a rerun retries it
+    assert len(list(work.glob("*/done.json"))) == 3

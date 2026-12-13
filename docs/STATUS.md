@@ -50,10 +50,15 @@ On `develop`, not released yet (for the next release after 0.10.1):
   (2.8 labels, 0.5 reference), 6 MB; assembled (a copy) it passes `data check`. Mean
   `ev_lost` of each policy's own plays by the labels: PIMC 0.018 (its ε moves), guide
   rules 0.059, heuristic 0.089; the label's best card is the 400-world reference's in
-  77.5% of test plays, at a mean reference regret of 0.003 points (p95 0.015). **v1 is
-  running** on the owner's laptop (seeds 1,000,000–1,055,599, about 1M labelled plays,
-  ~7 h on 7 workers, from commit `96d3cf3`, log `results/datasets/2h-mix/v1-run.log`);
-  then `cardsim data assemble`, `data check`, `data push`.
+  77.5% of test plays, at a mean reference regret of 0.003 points (p95 0.015). **v1** (seeds
+  1,000,000–1,055,599, about 1M labelled plays, ~7 h on 7 workers, on the owner's
+  laptop): the first run stopped after 19 of 278 chunks on a label whose expected tricks
+  was −2e-15 (a bid-weighted mean of 12s computed as 12.000000000000002).
+  `feature/d1-robust-run` clamps `tricks` to [0, total] and `p_make` to [0, 1] (a no-op
+  for every value in range, so the 19 finished chunks stand; their rows carry commit
+  `96d3cf3`, the rest the fix's) and lets the other chunks finish when one fails,
+  listing the failures for a rerun. Then `cardsim data assemble`, `data check`,
+  `data push`.
 
 Released and deployed **0.10.1** (tag `v0.10.1`, deployed 2026-12-13, run 49163207265):
 the log shipper's snapshot gap in wall-clock time (PR #90), and a deterministic

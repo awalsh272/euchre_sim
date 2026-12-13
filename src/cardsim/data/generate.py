@@ -42,7 +42,7 @@ import shutil
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -184,8 +184,9 @@ def label_play(game: Any, state: Any, *, n_worlds: int, worlds: str, seed: int) 
         "ev": [by_card[a]["ev"].mean for a in legal],
         "ev_se": [by_card[a]["ev"].std_err for a in legal],
         "ev_std": [by_card[a]["ev"].std for a in legal],
-        "tricks": [mine(by_card[a]) for a in legal],
-        "p_make": [by_card[a]["make"].mean for a in legal],
+        # weighted means drift by ~1e-15 past their bounds (e.g. 12.000000000000002 tricks)
+        "tricks": [min(max(mine(by_card[a]), 0.0), float(total)) for a in legal],
+        "p_make": [min(max(by_card[a]["make"].mean, 0.0), 1.0) for a in legal],
         "world_mode": rec.result.mode,
         "n_worlds": rec.result.n_worlds,
     }
@@ -351,7 +352,10 @@ def _run_chunk(job: tuple[str, list[int], dict[str, Any]]) -> dict[str, Any]:
     deals, decisions, refs = [], [], []
     secs: Counter[str] = Counter()
     for seed in seeds:
-        d, rows, rr, s = generate_deal(seed, cfg, agents=agents)
+        try:
+            d, rows, rr, s = generate_deal(seed, cfg, agents=agents)
+        except Exception as exc:
+            raise RuntimeError(f"deal {seed}: {type(exc).__name__}: {exc}") from None
         deals.append(d)
         decisions += rows
         refs += rr
@@ -421,23 +425,42 @@ def generate(
               f"({sum(map(len, todo))} deals, {workers} workers)", flush=True)  # fmt: skip
     jobs = [(str(_chunk_dir(work, c)), list(c), asdict(cfg)) for c in todo]
     t0 = time.perf_counter()
+    failed: list[str] = []
     if workers <= 1:
-        results: Iterable[dict[str, Any]] = map(_run_chunk, jobs)
-        _drain(results, len(jobs), t0, progress)
+        for i, job in enumerate(jobs, 1):
+            try:
+                _report(_run_chunk(job), i, len(jobs), t0, progress)
+            except Exception as exc:
+                failed.append(_failure(job, exc, progress))
     else:
         with ProcessPoolExecutor(workers) as pool:
-            _drain(pool.map(_run_chunk, jobs, chunksize=1), len(jobs), t0, progress)
+            futures = {pool.submit(_run_chunk, job): job for job in jobs}
+            for i, fut in enumerate(as_completed(futures), 1):
+                try:
+                    _report(fut.result(), i, len(jobs), t0, progress)
+                except Exception as exc:  # one bad chunk must not stop the others
+                    failed.append(_failure(futures[fut], exc, progress))
+    if failed:
+        raise RuntimeError(f"{len(failed)} chunk(s) failed (rerun to retry them):\n"
+                           + "\n".join(failed))  # fmt: skip
     return folder
 
 
-def _drain(results: Iterable[dict[str, Any]], n: int, t0: float, progress: bool) -> None:
-    for i, r in enumerate(results, 1):
-        if progress:
-            el = time.perf_counter() - t0
-            print(f"chunk {r['seeds'][0]}-{r['seeds'][1]}: {r['deals']} deals, "
-                  f"{r['labelled']} labelled plays in {r['wall_s']:.0f} s; {i}/{n}, "
-                  f"{el / 60:.1f} min elapsed, ~{el / i * (n - i) / 60:.0f} min left",
-                  flush=True)  # fmt: skip
+def _failure(job: tuple[str, list[int], dict[str, Any]], exc: BaseException,
+             progress: bool) -> str:  # fmt: skip
+    msg = f"chunk {job[1][0]}-{job[1][-1]}: {str(exc).splitlines()[0][:300]}"
+    if progress:
+        print(f"FAILED {msg}", flush=True)
+    return msg
+
+
+def _report(r: dict[str, Any], i: int, n: int, t0: float, progress: bool) -> None:
+    if progress:
+        el = time.perf_counter() - t0
+        print(f"chunk {r['seeds'][0]}-{r['seeds'][1]}: {r['deals']} deals, "
+              f"{r['labelled']} labelled plays in {r['wall_s']:.0f} s; {i}/{n}, "
+              f"{el / 60:.1f} min elapsed, ~{el / i * (n - i) / 60:.0f} min left",
+              flush=True)  # fmt: skip
 
 
 # ---------------------------------------------------------------------------- assemble
