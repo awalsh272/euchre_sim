@@ -36,6 +36,15 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.9.0):
 
+- `feature/data-schemas` (ML data step S1 of the data plan): `cardsim.data`, schema 1 of
+  the decision datasets ([docs/datasets.md](datasets.md)): `deals`, `decisions` and
+  `reference` Parquet tables and the dataset card as pydantic models plus Arrow schemas,
+  and `cardsim data check` (raw hand logs of both schemas and variants, tables, dataset
+  folders). Built for both training and analytics: the decider's view (`infoset`) is a
+  typed, fixed-shape Arrow struct (two-handed, version 1), action ids are dense (29),
+  analytics features are plain columns; tables are the canonical layer, tensors and
+  marts are derived from them. Nothing in the game imports it; the `data` extra
+  (pydantic, pyarrow) is not in the Docker image.
 - `feature/review-coach-events`: the coach's write-up that Review game asks for
   automatically is its own kind of event, apart from typed questions. The page sends
   `kind: "review"` on `/api/chat`; the server asks its own `REVIEW_PROMPT` (the message
@@ -969,6 +978,19 @@ config, deploy guide, study data on the volume. Left:
   larger probe, M2/M3 against a stronger field (the web bots now bid by CFR, M2),
   M3's bid-weighted worlds for the web bots, score-aware bidding with `match_win_table`, and DMC self-play);
   3-handed euchre and other decks via `DeckSpec` are not planned.
+
+### Decision datasets (ML data plan)
+
+The plan (local to the owner, 2026-12-10): S1 schemas and `data check` (done), S2 log
+shipping to Tigris with `play-web --ship-logs` (off by default), pull and restore; S3
+human rows and `cardsim players` on the decision table (parity with today's
+`players.json`); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
+self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
+400-world reference labels on test) and a v1 pilot of 1M plays (~5.5 h on 7 workers);
+D2 ≥ 2M plays, then bids. Open questions for the owner: ship coach traces too; names or
+salted hashes in `derived/`; ship local `development` logs; play labels with
+`worlds="bid"` (as the coach and grader) or `"uniform"` (as `PIMCAgent`); bids in v1 or
+later. Four-handed needs its own infoset layout before it has decision rows.
 
 ## Key numbers
 

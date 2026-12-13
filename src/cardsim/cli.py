@@ -546,6 +546,32 @@ def _hand_log(args: argparse.Namespace) -> Any:
     return HandLog(folder, salt=load_salt(args.state_dir), names=names)
 
 
+def cmd_data_check(args: argparse.Namespace) -> None:
+    """Run ``data check``: validate data files; exit 1 if anything fails.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    try:
+        from cardsim.data.check import check_paths
+    except ImportError as exc:
+        raise SystemExit(
+            f"cardsim data needs the data extra (uv sync --extra data): {exc}"
+        ) from None
+    report = check_paths(args.paths)
+    for issue in report.issues[: args.show]:
+        print(issue)
+    if len(report.issues) > args.show:
+        print(f"... and {report.counts['issues'] - args.show} more")
+    for note in report.notes:
+        print(f"note: {note}")
+    print(report.summary())
+    if not report.ok:
+        raise SystemExit(1)
+
+
 def cmd_players(args: argparse.Namespace) -> None:
     """Run ``players``: grade logged hands (cached) and write the Player stats page.
 
@@ -1044,6 +1070,16 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--no-grade", action="store_true", help="base stats only (fast)")
     sp.add_argument("--json", action="store_true", help="print the stats as JSON")
     sp.set_defaults(func=cmd_players)
+
+    sp = sub.add_parser("data", help="decision datasets (needs the data extra)")
+    data_sub = sp.add_subparsers(dest="data_command", required=True)
+    dp = data_sub.add_parser("check", help="check hand logs, dataset tables and cards "
+                                           "against schema 1")  # fmt: skip
+    dp.add_argument("paths", nargs="+",
+                    help="hand-log .jsonl files, .parquet table files, card.json, or "
+                         "folders of them")  # fmt: skip
+    dp.add_argument("--show", type=int, default=20, help="problems to print (default 20)")
+    dp.set_defaults(func=cmd_data_check)
     return p
 
 

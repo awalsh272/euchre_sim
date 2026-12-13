@@ -24,6 +24,10 @@ agent = [
 trace = [
     "langfuse>=5.3.0",
 ]
+data = [
+    "pyarrow>=26.0.1",
+    "pydantic>=2.13",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]
