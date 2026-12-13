@@ -45,9 +45,10 @@ On `develop`, not released yet (for the next release after 0.9.0):
   S3 stores; `storage` extra, boto3, now in the image), `cardsim data pull` (laptop
   mirror) and `cardsim data restore` (a hand-log folder back, byte for byte).
   [docs/deploy.md](deploy.md), "Hand-log backups", has the owner's steps and the restore
-  drill. **Not on yet:** the owner creates the bucket (`fly storage create -a
-  cardsim-euchre -n cardsim-data`), then a release adds `CARDSIM_SHIP_LOGS = '1'` to
-  `fly.toml`. Tigris's support for create-only puts (`If-None-Match`) and scoped keys is
+  drill. `fly.toml` sets `CARDSIM_SHIP_LOGS = '1'`, so it is on from the
+  release that ships this. **Waiting on the owner:** accept Tigris's terms and create the
+  bucket (`fly storage create -a cardsim-euchre -n cardsim-data`); its keys go in the
+  gitignored `.env` for `data pull`. Tigris's support for create-only puts (`If-None-Match`) and scoped keys is
   unverified; the shipper needs neither (one writer: head, then put).
 - `feature/data-schemas` (ML data step S1 of the data plan): `cardsim.data`, schema 1 of
   the decision datasets ([docs/datasets.md](datasets.md)): `deals`, `decisions` and

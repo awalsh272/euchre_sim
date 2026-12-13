@@ -306,8 +306,11 @@ extra (boto3, in the image).
    Keep the bucket private (the default). If the Tigris console offers scoped access
    keys, give the app one that can write but not delete, and make a separate read-only
    key for the laptop; otherwise the app's key is the only one.
-2. **Turn shipping on** in a release: add `CARDSIM_SHIP_LOGS = '1'` under `[env]` in
-   `fly.toml`. After the deploy, `fly logs` shows `ship logs: /data/hand_logs -> S3Store(...)`
+   The first time, Tigris asks you to accept its terms of service: run it in a terminal
+   and answer the prompt (`--yes` accepts them for you).
+2. **Shipping is on** in `fly.toml` (`CARDSIM_SHIP_LOGS = '1'` under `[env]`) from the
+   release that brought it. Without the bucket's secrets the server prints
+   `ship logs: off (...)` and plays on. After the deploy, `fly logs` shows `ship logs: /data/hand_logs -> S3Store(...)`
    at start and `log shipper: sealed ...` for each closed day.
 3. **The laptop's copy:** put the laptop key in a gitignored `.env` (never the repo or a
    chat): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
