@@ -28,6 +28,9 @@ data = [
     "pyarrow>=26.0.1",
     "pydantic>=2.13",
 ]
+storage = [
+    "boto3>=1.44.23",
+]
 
 [build-system]
 requires = ["uv_build>=0.13.7,<0.14.0"]

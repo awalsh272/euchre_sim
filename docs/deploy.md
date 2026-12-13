@@ -275,6 +275,79 @@ Dashboard page says there are no runs.
 - **Check what exists (and could bill):** `fly status`, `fly machines list` and
   `fly volumes list`.
 
+## Hand-log backups (object storage)
+
+The hand logs live on one volume. With shipping on, the server keeps a second copy in a
+Tigris bucket (Fly's S3-compatible storage), and `cardsim data pull` keeps a third on
+the laptop. Code: `cardsim.storage`, `cardsim.web.log_shipper`; needs the `storage`
+extra (boto3, in the image).
+
+- **What is uploaded:** each closed day once, gzip'd, to
+  `raw/hand_logs/env=production/<yyyy>/<day>.jsonl.gz` (checked by reading it back; never
+  overwritten: a day that changed after sealing goes beside it as `.conflict-<n>`), and
+  today's file to `raw/hand_logs_today/env=production/<day>.jsonl`, at most every 15
+  minutes of play and at every shutdown. The machine suspends when idle, so a closed day
+  is sealed the next time the server starts or a hand ends. At most about 15 minutes of
+  play exist only on the volume.
+- **It cannot hurt the game:** uploads run in one background thread; a down or hanging
+  bucket is logged (`log shipper: ...` in `fly logs`) and retried at the next hand, and
+  shutdown waits at most 10 s for it. Local files are never changed or deleted.
+
+### Turning it on (the owner, once)
+
+1. **Create the bucket** from a checkout of `main` (this sets the app secrets
+   `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT_URL_S3`, `AWS_REGION` and
+   `BUCKET_NAME`, and restarts the machine on the current image):
+
+   ```bash
+   fly storage create -a cardsim-euchre -n cardsim-data
+   ```
+
+   Keep the bucket private (the default). If the Tigris console offers scoped access
+   keys, give the app one that can write but not delete, and make a separate read-only
+   key for the laptop; otherwise the app's key is the only one.
+2. **Turn shipping on** in a release: add `CARDSIM_SHIP_LOGS = '1'` under `[env]` in
+   `fly.toml`. After the deploy, `fly logs` shows `ship logs: /data/hand_logs -> S3Store(...)`
+   at start and `log shipper: sealed ...` for each closed day.
+3. **The laptop's copy:** put the laptop key in a gitignored `.env` (never the repo or a
+   chat): `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
+   `AWS_ENDPOINT_URL_S3=https://fly.storage.tigris.dev`, `AWS_REGION=auto`,
+   `BUCKET_NAME=cardsim-data`. Then, now and then:
+
+   ```bash
+   uv sync --extra storage
+   set -a; source .env; set +a
+   uv run cardsim data pull --to data/mirror
+   ```
+
+### Restoring
+
+`cardsim data restore` rebuilds a hand-log folder (`YYYY-MM-DD.jsonl`) from the bucket
+or the laptop mirror: each sealed day comes back byte for byte, plus any lines only a
+conflict copy or today's snapshot holds.
+
+```bash
+uv run cardsim data restore --from data/mirror --to restored/hand_logs     # or --from s3://cardsim-data
+uv run cardsim data restore --from data/mirror --to restored/hand_logs --day 2026-12-12
+```
+
+To put a lost volume back, restore to a folder, then copy it to the new volume's
+`/data/hand_logs` with `fly ssh sftp shell` (`put`).
+
+**Restore drill** (worth doing once after turning it on, and after changing storage
+code): restore from the bucket, copy the volume's files as in "Hand log" above, set
+today's file aside in both (it is newer on the volume), then compare the files and the
+stats built from each (`generated`, the build time, is the one field that differs):
+
+```bash
+uv run cardsim data restore --from s3://cardsim-data --to restored/hand_logs
+rm -f restored/hand_logs/$(date -u +%F).jsonl hand_logs/$(date -u +%F).jsonl
+diff -r restored/hand_logs hand_logs && echo "files identical"
+uv run cardsim players restored/hand_logs --out results/players-restored --no-grade --json > a.json
+uv run cardsim players hand_logs --out results/players-volume --no-grade --json > b.json
+uv run python -c "import json; a, b = (json.load(open(f)) for f in ('a.json', 'b.json')); a.pop('generated'); b.pop('generated'); print('stats identical' if a == b else 'STATS DIFFER')"
+```
+
 ## Pausing so nothing bills
 
 Delete the machine and the volume; the app itself (and its name) costs nothing:
