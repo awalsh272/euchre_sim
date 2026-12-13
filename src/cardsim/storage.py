@@ -1,0 +1,422 @@
+"""Object storage for the hand logs: a second copy off the server, and getting it back.
+
+The hosted app writes its hand logs to one Fly volume. :class:`~cardsim.web.log_shipper.LogShipper`
+(``play-web --ship-logs``) uploads them to a bucket; ``cardsim data pull`` mirrors the
+bucket's ``raw/`` to a laptop, and ``cardsim data restore`` rebuilds a hand-log folder
+from either. This module holds the stores and the layout.
+
+Stores
+------
+:class:`ObjectStore` is the little the shipper needs: ``put``, ``get``, ``head``,
+``list``; never ``delete`` (the app's key cannot delete). :class:`LocalStore` keeps
+objects as files under a folder (tests, dry runs, the laptop mirror);
+:class:`S3Store` talks to an S3 bucket (AWS, or any S3-compatible store) through boto3 (the
+``storage`` extra). :func:`open_store` picks one from a URL: ``s3://bucket/prefix``, or
+a path.
+
+Every object carries its content's SHA-256 in its metadata (``sha256``), so an upload is
+verified by reading it back with ``head``, whatever the store's ETag means.
+
+Layout
+------
+::
+
+    raw/hand_logs/env=<env>/<yyyy>/<yyyy-mm-dd>.jsonl.gz   a sealed (closed) day, written once
+    raw/hand_logs/env=<env>/<yyyy>/<day>.jsonl.gz.conflict-<n>   a sealed day that changed later
+    raw/hand_logs_today/env=<env>/<yyyy-mm-dd>.jsonl       today's file so far, overwritten
+
+Sealed days are gzip'd with a fixed header (no time or name), so the same file always
+gives the same bytes; ``raw_sha256`` in their metadata is the uncompressed file's hash.
+"""
+
+from __future__ import annotations
+
+import gzip
+import hashlib
+import io
+import os
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Protocol
+
+__all__ = [
+    "LocalStore",
+    "ObjectInfo",
+    "ObjectStore",
+    "S3Store",
+    "gzip_bytes",
+    "open_store",
+    "pull",
+    "restore",
+    "sealed_key",
+    "sha256",
+    "snapshot_key",
+]
+
+SEALED_PREFIX = "raw/hand_logs"
+SNAPSHOT_PREFIX = "raw/hand_logs_today"
+_DAY = re.compile(r"(\d{4}-\d{2}-\d{2})\.jsonl")
+
+
+def sha256(data: bytes) -> str:
+    """Return the hex SHA-256 of ``data``."""
+    return hashlib.sha256(data).hexdigest()
+
+
+def gzip_bytes(data: bytes) -> bytes:
+    """Gzip ``data`` deterministically (no time or file name in the header).
+
+    Parameters
+    ----------
+    data : bytes
+        The content.
+
+    Returns
+    -------
+    bytes
+        The same bytes for the same content, every time.
+    """
+    buf = io.BytesIO()
+    with gzip.GzipFile(fileobj=buf, mode="wb", mtime=0, filename="") as gz:
+        gz.write(data)
+    return buf.getvalue()
+
+
+def sealed_key(environment: str, day: str) -> str:
+    """Return the key of a sealed day's hand log.
+
+    Parameters
+    ----------
+    environment : str
+        ``production`` or ``development``.
+    day : str
+        ``YYYY-MM-DD`` (UTC).
+
+    Returns
+    -------
+    str
+        ``raw/hand_logs/env=<env>/<yyyy>/<day>.jsonl.gz``.
+    """
+    return f"{SEALED_PREFIX}/env={environment}/{day[:4]}/{day}.jsonl.gz"
+
+
+def snapshot_key(environment: str, day: str) -> str:
+    """Return the key of today's hand-log snapshot.
+
+    Parameters
+    ----------
+    environment : str
+        ``production`` or ``development``.
+    day : str
+        ``YYYY-MM-DD`` (UTC).
+
+    Returns
+    -------
+    str
+        ``raw/hand_logs_today/env=<env>/<day>.jsonl``.
+    """
+    return f"{SNAPSHOT_PREFIX}/env={environment}/{day}.jsonl"
+
+
+@dataclass(frozen=True)
+class ObjectInfo:
+    """What a store knows about one object.
+
+    Attributes
+    ----------
+    key : str
+        The object's key.
+    size : int
+        Bytes.
+    meta : dict
+        User metadata (``sha256``, and ``raw_sha256`` for sealed days).
+    """
+
+    key: str
+    size: int
+    meta: dict[str, str]
+
+
+class ObjectStore(Protocol):
+    """The operations the shipper, pull and restore use (no delete)."""
+
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+        """Write an object (replacing one of the same key)."""
+        ...
+
+    def get(self, key: str) -> bytes:
+        """Read an object (``KeyError`` if missing)."""
+        ...
+
+    def head(self, key: str) -> ObjectInfo | None:
+        """Return an object's info, or ``None`` if it does not exist."""
+        ...
+
+    def list(self, prefix: str) -> Iterator[ObjectInfo]:
+        """Yield every object whose key starts with ``prefix``, in key order."""
+        ...
+
+
+class LocalStore:
+    """Objects as files under a folder; metadata in a ``.meta`` sidecar per object.
+
+    Parameters
+    ----------
+    root : str or Path
+        The folder (made on first write).
+    """
+
+    def __init__(self, root: str | Path) -> None:
+        self.root = Path(root)
+
+    def __repr__(self) -> str:
+        return f"LocalStore({str(self.root)!r})"
+
+    def _path(self, key: str) -> Path:
+        if key.startswith("/") or ".." in key.split("/"):
+            raise ValueError(f"bad key {key!r}")
+        return self.root / key
+
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+        """Write an object (replacing one of the same key)."""
+        p = self._path(key)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_name(p.name + ".part")
+        tmp.write_bytes(data)
+        tmp.replace(p)
+        side = p.with_name(p.name + ".meta")
+        meta = {**(meta or {}), "sha256": sha256(data)}
+        side.write_text("".join(f"{k}={v}\n" for k, v in sorted(meta.items())))
+
+    def get(self, key: str) -> bytes:
+        """Read an object (``KeyError`` if missing)."""
+        p = self._path(key)
+        if not p.is_file():
+            raise KeyError(key)
+        return p.read_bytes()
+
+    def head(self, key: str) -> ObjectInfo | None:
+        """Return an object's info, or ``None`` if it does not exist."""
+        p = self._path(key)
+        if not p.is_file():
+            return None
+        side = p.with_name(p.name + ".meta")
+        meta = {}
+        if side.is_file():
+            meta = dict(line.split("=", 1) for line in side.read_text().splitlines() if "=" in line)
+        return ObjectInfo(key, p.stat().st_size, meta)
+
+    def list(self, prefix: str) -> Iterator[ObjectInfo]:
+        """Yield every object whose key starts with ``prefix``, in key order."""
+        if not self.root.is_dir():
+            return
+        keys = sorted(p.relative_to(self.root).as_posix() for p in self.root.rglob("*")
+                      if p.is_file() and not p.name.endswith((".meta", ".part")))  # fmt: skip
+        for key in keys:
+            if key.startswith(prefix):
+                info = self.head(key)
+                if info is not None:
+                    yield info
+
+
+class S3Store:
+    """An S3 bucket (AWS, or any S3-compatible store), through boto3.
+
+    Credentials and endpoint come from the environment as boto3 reads them
+    (``AWS_ACCESS_KEY_ID``, ``AWS_SECRET_ACCESS_KEY``, ``AWS_REGION``; plus
+    ``AWS_ENDPOINT_URL_S3`` for a non-AWS store), as ``scripts/aws_storage.py`` sets them.
+
+    Parameters
+    ----------
+    bucket : str
+        Bucket name.
+    prefix : str, default ""
+        Key prefix inside the bucket (no leading or trailing slash).
+    client : optional
+        A boto3 S3 client (default: ``boto3.client("s3")``, with short timeouts and
+        few retries, so a slow bucket cannot hold the shipper long).
+    """
+
+    def __init__(self, bucket: str, prefix: str = "", client: Any = None) -> None:
+        self.bucket = bucket
+        self.prefix = prefix.strip("/")
+        if client is None:
+            import boto3
+            from botocore.config import Config
+
+            cfg = Config(connect_timeout=5, read_timeout=30, retries={"max_attempts": 3})
+            client = boto3.client("s3", config=cfg)
+        self.client = client
+
+    def __repr__(self) -> str:
+        return f"S3Store(s3://{self.bucket}/{self.prefix})"
+
+    def _key(self, key: str) -> str:
+        return f"{self.prefix}/{key}" if self.prefix else key
+
+    def _unkey(self, key: str) -> str:
+        return key[len(self.prefix) + 1 :] if self.prefix else key
+
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+        """Write an object (replacing one of the same key); the body's MD5 is checked."""
+        import base64
+
+        md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
+        self.client.put_object(Bucket=self.bucket, Key=self._key(key), Body=data, ContentMD5=md5,
+                               Metadata={**(meta or {}), "sha256": sha256(data)})  # fmt: skip
+
+    def get(self, key: str) -> bytes:
+        """Read an object (``KeyError`` if missing)."""
+        try:
+            out = self.client.get_object(Bucket=self.bucket, Key=self._key(key))
+        except self.client.exceptions.NoSuchKey:
+            raise KeyError(key) from None
+        return out["Body"].read()  # type: ignore[no-any-return]
+
+    def head(self, key: str) -> ObjectInfo | None:
+        """Return an object's info, or ``None`` if it does not exist."""
+        from botocore.exceptions import ClientError
+
+        try:
+            out = self.client.head_object(Bucket=self.bucket, Key=self._key(key))
+        except ClientError as exc:
+            if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
+                return None
+            raise
+        return ObjectInfo(key, int(out["ContentLength"]), dict(out.get("Metadata", {})))
+
+    def list(self, prefix: str) -> Iterator[ObjectInfo]:
+        """Yield every object whose key starts with ``prefix``, in key order.
+
+        ``meta`` is empty here (listing does not return metadata); use :meth:`head`.
+        """
+        kwargs = {"Bucket": self.bucket, "Prefix": self._key(prefix)}
+        while True:
+            out = self.client.list_objects_v2(**kwargs)
+            for obj in out.get("Contents", []):
+                yield ObjectInfo(self._unkey(obj["Key"]), int(obj["Size"]), {})
+            if not out.get("IsTruncated"):
+                return
+            kwargs["ContinuationToken"] = out["NextContinuationToken"]
+
+
+def open_store(url: str | None = None) -> ObjectStore:
+    """Open a store from a URL: ``s3://bucket[/prefix]``, ``file://path`` or a path.
+
+    Parameters
+    ----------
+    url : str, optional
+        Where. Default: ``$CARDSIM_STORE``, else ``s3://$BUCKET_NAME``.
+
+    Returns
+    -------
+    ObjectStore
+        The store.
+
+    Raises
+    ------
+    ValueError
+        If no URL is given and neither variable is set.
+    """
+    url = url or os.environ.get("CARDSIM_STORE") or (
+        f"s3://{os.environ['BUCKET_NAME']}" if os.environ.get("BUCKET_NAME") else None)  # fmt: skip
+    if not url:
+        raise ValueError("no store: pass a URL, or set CARDSIM_STORE or BUCKET_NAME")
+    if url.startswith("s3://"):
+        bucket, _, prefix = url[5:].partition("/")
+        return S3Store(bucket, prefix)
+    return LocalStore(url.removeprefix("file://"))
+
+
+# ---------------------------------------------------------------------- pull and restore
+def pull(store: ObjectStore, to: str | Path, prefix: str = "raw/") -> list[str]:
+    """Mirror a store's objects under ``prefix`` into a local folder (a :class:`LocalStore`).
+
+    Objects already there with the same SHA-256 are skipped, so repeated pulls are cheap.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        The bucket.
+    to : str or Path
+        The mirror folder.
+    prefix : str, default "raw/"
+        What to copy.
+
+    Returns
+    -------
+    list of str
+        Keys copied.
+    """
+    mirror = LocalStore(to)
+    copied = []
+    for info in store.list(prefix):
+        mine = mirror.head(info.key)
+        theirs = store.head(info.key)
+        if theirs is None:
+            continue
+        if mine is not None and mine.meta.get("sha256") == theirs.meta.get("sha256"):
+            continue
+        data = store.get(info.key)
+        if theirs.meta.get("sha256") not in (None, sha256(data)):
+            raise ValueError(f"{info.key}: downloaded bytes do not match its sha256")
+        mirror.put(info.key, data, {k: v for k, v in theirs.meta.items() if k != "sha256"})
+        copied.append(info.key)
+    return copied
+
+
+def restore(store: ObjectStore, to: str | Path, *, environment: str = "production",
+            day: str | None = None) -> list[Path]:  # fmt: skip
+    """Rebuild a hand-log folder (``YYYY-MM-DD.jsonl`` files) from a store.
+
+    Each day is its sealed file, plus any lines that only its conflict copies or a
+    snapshot hold (a hand written to a day after it was sealed), deduplicated line by
+    line in that order; a day never sealed comes from its snapshot. A day with only a
+    sealed file comes back byte for byte.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        The bucket or a pulled mirror.
+    to : str or Path
+        The folder to write (``cardsim players`` reads it).
+    environment : str, default "production"
+        Whose logs.
+    day : str, optional
+        Only this day (``YYYY-MM-DD``).
+
+    Returns
+    -------
+    list of Path
+        Files written.
+    """
+    parts: dict[str, list[tuple[int, str]]] = {}
+    for prefix, rank in ((f"{SEALED_PREFIX}/env={environment}/", 0),
+                         (f"{SNAPSHOT_PREFIX}/env={environment}/", 2)):  # fmt: skip
+        for info in store.list(prefix):
+            m = _DAY.search(info.key.rsplit("/", 1)[-1])
+            if not m or (day and m.group(1) != day):
+                continue
+            r = 1 if ".conflict-" in info.key else rank
+            parts.setdefault(m.group(1), []).append((r, info.key))
+    out = Path(to)
+    out.mkdir(parents=True, exist_ok=True)
+    written = []
+    for d, keys in sorted(parts.items()):
+        seen: set[bytes] = set()
+        lines: list[bytes] = []
+        for _, key in sorted(keys):
+            data = store.get(key)
+            if key.endswith(".gz") or ".gz.conflict-" in key:
+                data = gzip.decompress(data)
+            for line in data.splitlines(keepends=True):
+                body = line.rstrip(b"\n")
+                if body and body not in seen:
+                    seen.add(body)
+                    lines.append(line if line.endswith(b"\n") else line + b"\n")
+        path = out / f"{d}.jsonl"
+        path.write_bytes(b"".join(lines))
+        written.append(path)
+    return written

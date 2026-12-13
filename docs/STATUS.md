@@ -36,6 +36,28 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.9.0):
 
+- `feature/log-shipping` (ML data step S2, stacked on `feature/data-schemas`): a second
+  copy of the hand logs in object storage. `play-web --ship-logs` (off by default;
+  `CARDSIM_SHIP_LOGS=1`) starts `web.log_shipper.LogShipper`: closed days sealed once,
+  gzip'd, to `raw/hand_logs/env=<env>/<yyyy>/<day>.jsonl.gz` (checked by reading back,
+  never overwritten), today's file every 15 minutes of play and at shutdown; one
+  background thread that never blocks or breaks the game. `cardsim.storage` (local and
+  S3 stores; `storage` extra, boto3, now in the image), `cardsim data pull` (laptop
+  mirror) and `cardsim data restore` (a hand-log folder back, byte for byte).
+  [docs/deploy.md](deploy.md), "Hand-log backups", has the owner's steps and the restore
+  drill. The bucket is **AWS S3** (us-east-1), not Tigris (Tigris needs Fly's paid plan;
+  the game stays on Fly). `scripts/aws_storage.py` (boto3, idempotent, run once under the
+  owner's `aws login`) creates it private, TLS only, versioned, with a lifecycle, plus two
+  IAM users that cannot delete: `cardsim-shipper` (read and write `raw/`; key staged as
+  the app's Fly secrets) and `cardsim-laptop` (read all, write `derived/` and
+  `generated/`; key in the gitignored `.env`); `--check` tests both keys. `fly.toml` sets
+  `CARDSIM_SHIP_LOGS = '1'`, so shipping is on from the release that ships this.
+  **Set up 2026-12-13:** bucket `cardsim-euchre-data` (us-east-1) and both users exist;
+  `--check` passed (each key allowed and denied as intended, no deletes); a real
+  ship, pull and restore of 20 synthetic days round-tripped byte for byte (test objects
+  removed). The app's key is staged as Fly secrets (live at the next deploy), the laptop
+  key is in `.env`. **Left:** merge, release; after it, `fly logs` should show
+  `ship logs: ... -> S3Store(...)` and the first day sealing.
 - `feature/data-schemas` (ML data step S1 of the data plan): `cardsim.data`, schema 1 of
   the decision datasets ([docs/datasets.md](datasets.md)): `deals`, `decisions` and
   `reference` Parquet tables and the dataset card as pydantic models plus Arrow schemas,
@@ -982,7 +1004,9 @@ config, deploy guide, study data on the volume. Left:
 ### Decision datasets (ML data plan)
 
 The plan (local to the owner, 2026-12-10): S1 schemas and `data check` (done), S2 log
-shipping to Tigris with `play-web --ship-logs` (off by default), pull and restore; S3
+shipping with `play-web --ship-logs`, pull and restore (done), S2b the bucket on AWS S3
+instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; bucket
+and keys set up, live with the next release); S3
 human rows and `cardsim players` on the decision table (parity with today's
 `players.json`); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,

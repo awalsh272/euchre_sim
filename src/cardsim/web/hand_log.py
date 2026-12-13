@@ -111,11 +111,15 @@ class HandLog:
         Written on every record: ``production`` for the hosted app, ``development``
         for local play. Default: :func:`~cardsim.assistant.tracing.langfuse_environment`
         (``$LANGFUSE_TRACING_ENVIRONMENT``, else ``development``), as for coach traces.
+    on_write : callable, optional
+        Called with no arguments after each record is written (the log shipper's
+        :meth:`~cardsim.web.log_shipper.LogShipper.notify`); its errors are logged and
+        ignored.
     """
 
     def __init__(self, folder: str | Path, *, salt: str | None = None, names: bool = False,
-                 retention_days: int | None = None,
-                 environment: str | None = None) -> None:  # fmt: skip
+                 retention_days: int | None = None, environment: str | None = None,
+                 on_write: Any = None) -> None:  # fmt: skip
         self.folder = Path(folder)
         self.environment = environment or langfuse_environment()
         self.salt = salt or secrets.token_hex(16)
@@ -123,6 +127,7 @@ class HandLog:
         self.retention_days = retention_days
         self._lock = threading.Lock()
         self._pruned = ""
+        self.on_write = on_write
 
     def player_id(self, name: str) -> str:
         """Return the id written for a player name (the name itself, or its hash)."""
@@ -155,10 +160,15 @@ class HandLog:
                 if self._pruned != today:
                     self._pruned = today
                     self.prune()
-            return True
         except Exception as exc:  # logging must never break a game
             log.warning("hand log: cannot write a record (%s)", exc)
             return False
+        if self.on_write is not None:
+            try:
+                self.on_write()
+            except Exception as exc:
+                log.warning("hand log: on_write failed (%s)", exc)
+        return True
 
     def prune(self, now: datetime | None = None) -> list[Path]:
         """Delete files older than ``retention_days`` (none if it is unset)."""
