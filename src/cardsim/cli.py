@@ -624,7 +624,10 @@ def cmd_data_generate(args: argparse.Namespace) -> None:
                     chunk=args.chunk)  # fmt: skip
     folder = generate(args.out, cfg, range(int(lo), int(hi)), workers=args.workers)
     if args.no_assemble:
-        print(f"chunks in {folder / '_chunks'}; assemble with --assemble-only")
+        print(
+            f"chunks in {folder.parent / '_work' / folder.name}; when all are done: "
+            f"cardsim data assemble {folder}"
+        )
         return
     assemble(folder, parent=args.parent)
     print(f"assembled {folder}; check it with: cardsim data check {folder}")
