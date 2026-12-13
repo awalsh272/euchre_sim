@@ -286,10 +286,12 @@ extra (boto3, in the image).
 - **What is uploaded:** each closed day once, gzip'd, to
   `raw/hand_logs/env=production/<yyyy>/<day>.jsonl.gz` (checked by reading it back; never
   overwritten: a day that changed after sealing goes beside it as `.conflict-<n>`), and
-  today's file to `raw/hand_logs_today/env=production/<day>.jsonl`, at most every 15
-  minutes of play and at every shutdown. The machine suspends when idle, so a closed day
-  is sealed the next time the server starts or a hand ends. At most about 15 minutes of
-  play exist only on the volume.
+  today's file to `raw/hand_logs_today/env=production/<day>.jsonl`, after a hand ends
+  if the last upload is 15 minutes old or more (wall-clock time, so the first hand after
+  an idle spell always uploads), and at every shutdown (`fly logs`: `log shipper:
+  snapshot ...`). The machine suspends when idle, so a closed day is sealed the next time
+  the server starts or a hand ends. At most about 15 minutes of play exist only on the
+  volume.
 - **It cannot hurt the game:** uploads run in one background thread; a down or hanging
   bucket is logged (`log shipper: ...` in `fly logs`) and retried at the next hand, and
   shutdown waits at most 10 s for it. Local files are never changed or deleted.

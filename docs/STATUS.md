@@ -34,6 +34,15 @@ that changes it. For commands, the architecture map and conventions see
 
 ## Current state (2026-12-13)
 
+On `develop`, not released yet (for the next release after 0.10.0):
+
+- `feature/shipper-wall-clock`: the live test on 0.10.0 (a hand by `overlord_claudius`,
+  2026-12-13, logged with its hints and undo, passing `data check`) showed today's
+  snapshot waiting: the 15-minute gap used `time.monotonic`, which stops while the Fly
+  machine is suspended (uptime 545 s, 19 min after boot). The gap is now wall-clock
+  time, so the first hand after an idle spell uploads; snapshots are logged
+  (`log shipper: snapshot ...`).
+
 Released and deployed **0.10.0** (tag `v0.10.0`, deployed 2026-12-13 by the `Deploy`
 Action, run 49158370521; the live log shows `ship logs: /data/hand_logs ->
 S3Store(s3://cardsim-euchre-data/) (env=production)` and `2026-12-11` sealed at start;
