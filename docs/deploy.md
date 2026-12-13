@@ -309,7 +309,8 @@ extra (boto3, in the image).
    `.env` sourced (its laptop key would win over the `aws login` session):
 
    ```bash
-   uv run --extra storage python scripts/aws_storage.py --bucket cardsim-euchre-data \
+   uv run --extra storage --with "botocore[crt]" python scripts/aws_storage.py \
+       --bucket cardsim-euchre-data \
        --fly-app cardsim-euchre --env-file .env --check
    ```
 
@@ -327,6 +328,10 @@ extra (boto3, in the image).
    `BUCKET_NAME`. Secrets are never printed. `--check` tries each new key against what it
    should and should not do. `--rotate` replaces the keys; `--dry-run` prints the
    policies. Deleting (`cardsim data forget`, later) runs under your own `aws login`.
+   (`botocore[crt]` lets boto3 use `aws login`'s credentials. If `aws login` sends the
+   browser to a "projects" page instead of the approval page, `aws login --remote` and
+   pasting the code works.) **Done 2026-12-13:** the bucket `cardsim-euchre-data` and both
+   users exist, `--check` passed, and the app's key is staged on Fly.
 3. **Shipping is on** in `fly.toml` (`CARDSIM_SHIP_LOGS = '1'` under `[env]`) from the
    release that brought it. Without the secrets the server prints `ship logs: off (...)`
    and plays on. After the deploy, `fly logs` shows

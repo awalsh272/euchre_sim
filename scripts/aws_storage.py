@@ -22,7 +22,7 @@ user's key. ``--check`` then proves each new key can do what it should and nothi
 Usage::
 
     aws login
-    uv run --extra storage python scripts/aws_storage.py --bucket NAME \
+    uv run --extra storage --with "botocore[crt]" python scripts/aws_storage.py --bucket NAME \
         [--fly-app cardsim-euchre] [--env-file ../../.env] [--check] [--rotate] [--dry-run]
 
 Do not source ``.env`` first: its laptop key would win over the ``aws login`` session.
@@ -148,16 +148,20 @@ def ensure_bucket(s3: Any, bucket: str) -> None:
     from botocore.exceptions import ClientError
 
     try:
-        s3.create_bucket(Bucket=bucket)  # us-east-1 takes no LocationConstraint
-        print(f"bucket {bucket}: created")
+        s3.head_bucket(Bucket=bucket)
+        print(f"bucket {bucket}: exists (yours)")
     except ClientError as exc:
-        code = exc.response["Error"]["Code"]
-        if code == "BucketAlreadyOwnedByYou":
-            print(f"bucket {bucket}: exists (yours)")
-        elif code == "BucketAlreadyExists":
+        if exc.response["Error"]["Code"] == "403":
             sys.exit(f"bucket name {bucket!r} is taken by another account; pick another")
-        else:
+        if exc.response["Error"]["Code"] not in ("404", "NoSuchBucket"):
             raise
+        try:
+            s3.create_bucket(Bucket=bucket)  # us-east-1 takes no LocationConstraint
+        except ClientError as exc2:
+            if exc2.response["Error"]["Code"] == "BucketAlreadyExists":
+                sys.exit(f"bucket name {bucket!r} is taken by another account; pick another")
+            raise
+        print(f"bucket {bucket}: created")
     s3.get_waiter("bucket_exists").wait(Bucket=bucket)
     s3.put_public_access_block(
         Bucket=bucket,
@@ -271,6 +275,22 @@ def _allowed(call: Any) -> bool:
     return True
 
 
+def _wait_for_key(client: Any, bucket: str) -> None:
+    """A new IAM key is unknown to S3 for a few seconds; wait until it is accepted."""
+    from botocore.exceptions import ClientError
+
+    for _ in range(30):
+        try:
+            client.list_objects_v2(Bucket=bucket, MaxKeys=1)
+            return
+        except ClientError as exc:
+            if exc.response["Error"]["Code"] not in (
+                "InvalidAccessKeyId", "SignatureDoesNotMatch", "AccessDenied"):  # fmt: skip
+                raise
+        time.sleep(2)
+    raise RuntimeError("the new key was not accepted after 60 s")
+
+
 def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
     """Prove each new key can do what it should and nothing more; clean up after."""
     import boto3
@@ -305,10 +325,7 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
     for user, key in keys.items():
         client = boto3.client("s3", region_name=REGION, aws_access_key_id=key["id"],
                               aws_secret_access_key=key["secret"])  # fmt: skip
-        for _ in range(30):  # a new IAM key takes a few seconds to work
-            if _allowed(lambda c=client: c.list_objects_v2(Bucket=bucket, MaxKeys=1)):
-                break
-            time.sleep(2)
+        _wait_for_key(client, bucket)
         for what, want, call in expect[user]:
             got = _allowed(lambda call=call, c=client: call(c))
             mark = "ok " if got == want else "BAD"

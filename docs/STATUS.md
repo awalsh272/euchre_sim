@@ -52,8 +52,12 @@ On `develop`, not released yet (for the next release after 0.9.0):
   the app's Fly secrets) and `cardsim-laptop` (read all, write `derived/` and
   `generated/`; key in the gitignored `.env`); `--check` tests both keys. `fly.toml` sets
   `CARDSIM_SHIP_LOGS = '1'`, so shipping is on from the release that ships this.
-  **Waiting on the owner:** an AWS account and `aws login`, then the script (steps in
-  deploy.md).
+  **Set up 2026-12-13:** bucket `cardsim-euchre-data` (us-east-1) and both users exist;
+  `--check` passed (each key allowed and denied as intended, no deletes); a real
+  ship, pull and restore of 20 synthetic days round-tripped byte for byte (test objects
+  removed). The app's key is staged as Fly secrets (live at the next deploy), the laptop
+  key is in `.env`. **Left:** merge, release; after it, `fly logs` should show
+  `ship logs: ... -> S3Store(...)` and the first day sealing.
 - `feature/data-schemas` (ML data step S1 of the data plan): `cardsim.data`, schema 1 of
   the decision datasets ([docs/datasets.md](datasets.md)): `deals`, `decisions` and
   `reference` Parquet tables and the dataset card as pydantic models plus Arrow schemas,
@@ -1001,8 +1005,8 @@ config, deploy guide, study data on the volume. Left:
 
 The plan (local to the owner, 2026-12-10): S1 schemas and `data check` (done), S2 log
 shipping with `play-web --ship-logs`, pull and restore (done), S2b the bucket on AWS S3
-instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; waiting
-on the owner's AWS account); S3
+instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; bucket
+and keys set up, live with the next release); S3
 human rows and `cardsim players` on the decision table (parity with today's
 `players.json`); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
