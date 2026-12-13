@@ -347,10 +347,12 @@ def test_check_finds_dataset_level_problems(rows: Any, tmp_path: Path) -> None:
 
 def test_check_finds_a_deal_that_does_not_replay(rows: Any, tmp_path: Path) -> None:
     root = write_dataset(tmp_path / "ds", *rows)
-    path = next((root / "deals").rglob("*.parquet"))
+    path = sorted((root / "deals").rglob("*.parquet"))[0]
     t = pq.read_table(path)
     data = t.to_pylist()
-    data[0]["actions"][3], data[0]["actions"][4] = data[0]["actions"][4], data[0]["actions"][3]
+    # The last trick's two cards are played by different seats: repeating the first one
+    # puts the wrong seat to act (swapping two moves can still be a legal hand).
+    data[0]["actions"][-1] = data[0]["actions"][-2]
     pq.write_table(pa.Table.from_pylist(data, schema=t.schema), path)
     assert "does not replay" in _messages(check_paths([root]))
 
