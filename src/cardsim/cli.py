@@ -605,6 +605,63 @@ def cmd_data_restore(args: argparse.Namespace) -> None:
     print(f"wrote {len(files)} day file(s) to {args.to}")
 
 
+def cmd_data_generate(args: argparse.Namespace) -> None:
+    """Run ``data generate``: play and label self-play deals, then assemble the version.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    try:
+        from cardsim.data.generate import GenConfig, assemble, generate
+    except ImportError as exc:
+        msg = f"data generate needs the data extra: uv sync --extra data ({exc})"
+        raise SystemExit(msg) from None
+    lo, _, hi = args.seeds.partition(":")
+    cfg = GenConfig(args.dataset, args.version, n_worlds=args.worlds_n, worlds=args.worlds,
+                    ref_n_worlds=args.ref_worlds, epsilon=args.epsilon,
+                    chunk=args.chunk)  # fmt: skip
+    folder = generate(args.out, cfg, range(int(lo), int(hi)), workers=args.workers)
+    if args.no_assemble:
+        print(f"chunks in {folder / '_chunks'}; assemble with --assemble-only")
+        return
+    assemble(folder, parent=args.parent)
+    print(f"assembled {folder}; check it with: cardsim data check {folder}")
+
+
+def cmd_data_assemble(args: argparse.Namespace) -> None:
+    """Run ``data assemble``: turn a version's finished chunks into its tables and card.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.data.generate import assemble
+
+    print(f"assembled {assemble(args.folder, parent=args.parent)}")
+
+
+def cmd_data_push(args: argparse.Namespace) -> None:
+    """Run ``data push``: upload an assembled dataset version to the bucket.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.storage import open_store, push_folder
+
+    folder = Path(args.folder)
+    if not (folder / "card.json").exists():
+        raise SystemExit(f"{folder} has no card.json: assemble it first")
+    card = json.loads((folder / "card.json").read_text())
+    prefix = f"generated/{card['dataset']}/{card['version']}"
+    keys = push_folder(open_store(args.to), folder, prefix)
+    print(f"uploaded {len(keys)} file(s) to {prefix}/")
+
+
 def cmd_data_check(args: argparse.Namespace) -> None:
     """Run ``data check``: validate data files; exit 1 if anything fails.
 
@@ -1153,6 +1210,35 @@ def build_parser() -> argparse.ArgumentParser:
                          "folders of them")  # fmt: skip
     dp.add_argument("--show", type=int, default=20, help="problems to print (default 20)")
     dp.set_defaults(func=cmd_data_check)
+    dp = data_sub.add_parser("generate", help="play and label self-play deals into a dataset "
+                                              "version (resumable)")  # fmt: skip
+    dp.add_argument("--dataset", default="2h-mix", help="dataset name (default 2h-mix)")
+    dp.add_argument("--version", required=True, help="version, e.g. v1 (immutable once assembled)")
+    dp.add_argument("--seeds", required=True,
+                    help="deal seeds A:B (B excluded); generation starts at 1000000")  # fmt: skip
+    dp.add_argument("--workers", type=int, default=1, help="worker processes (default 1)")
+    dp.add_argument("--out", default="results/datasets",
+                    help="datasets folder (default results/datasets)")  # fmt: skip
+    dp.add_argument("--worlds-n", type=int, default=100, help="worlds per play label (100)")
+    dp.add_argument("--worlds", choices=("bid", "uniform"), default="bid",
+                    help="world weighting of the labels (default bid)")  # fmt: skip
+    dp.add_argument("--ref-worlds", type=int, default=400,
+                    help="worlds per reference label on test (400; 0 for none)")  # fmt: skip
+    dp.add_argument("--epsilon", type=float, default=0.1, help="random card plays (0.1)")
+    dp.add_argument("--chunk", type=int, default=200, help="deals per chunk (200)")
+    dp.add_argument("--parent", help="the version this one extends, e.g. 2h-mix/v1")
+    dp.add_argument("--no-assemble", action="store_true", help="only play the chunks")
+    dp.set_defaults(func=cmd_data_generate)
+    dp = data_sub.add_parser("assemble", help="turn a version's finished chunks into its tables")
+    dp.add_argument("folder", help="the version folder, e.g. results/datasets/2h-mix/v1")
+    dp.add_argument("--parent", help="the version this one extends")
+    dp.set_defaults(func=cmd_data_assemble)
+    dp = data_sub.add_parser("push", help="upload an assembled dataset version to the bucket "
+                                          "(generated/<dataset>/<version>/)")  # fmt: skip
+    dp.add_argument("folder", help="the version folder")
+    dp.add_argument("--to", help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, "
+                                 "else s3://$BUCKET_NAME)")  # fmt: skip
+    dp.set_defaults(func=cmd_data_push)
     dp = data_sub.add_parser("pull", help="mirror the bucket's raw/ to a folder (a second copy)")
     dp.add_argument("--from", dest="source",
                     help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "

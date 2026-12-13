@@ -49,6 +49,7 @@ __all__ = [
     "gzip_bytes",
     "open_store",
     "pull",
+    "push_folder",
     "restore",
     "sealed_key",
     "sha256",
@@ -328,6 +329,61 @@ def open_store(url: str | None = None) -> ObjectStore:
         bucket, _, prefix = url[5:].partition("/")
         return S3Store(bucket, prefix)
     return LocalStore(url.removeprefix("file://"))
+
+
+# ---------------------------------------------------------------------- push
+def push_folder(
+    store: ObjectStore,
+    folder: str | Path,
+    prefix: str,
+    *,
+    last: tuple[str, ...] = ("MANIFEST.sha256", "card.json"),
+) -> list[str]:
+    """Upload a folder's files under ``prefix``, never replacing a different object.
+
+    Files and folders whose names start with ``_`` (work files) are skipped. Objects
+    already there with the same SHA-256 are skipped, so an interrupted push resumes.
+    The ``last`` files go up after the rest, so a reader that waits for ``card.json``
+    sees a complete version.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        Where to.
+    folder : str or Path
+        The folder.
+    prefix : str
+        Key prefix, e.g. ``"generated/2h-mix/v1"``.
+    last : tuple of str
+        File names (relative paths) uploaded last, in this order.
+
+    Returns
+    -------
+    list of str
+        Keys uploaded.
+
+    Raises
+    ------
+    FileExistsError
+        If an object exists with other content (versions are immutable).
+    """
+    folder = Path(folder)
+    rels = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*")
+                  if p.is_file() and not any(part.startswith("_")
+                                             for part in p.relative_to(folder).parts))  # fmt: skip
+    rels = [r for r in rels if r not in last] + [r for r in last if r in rels]
+    uploaded = []
+    for rel in rels:
+        key = f"{prefix.strip('/')}/{rel}"
+        data = (folder / rel).read_bytes()
+        info = store.head(key)
+        if info is not None:
+            if info.meta.get("sha256") == sha256(data):
+                continue
+            raise FileExistsError(f"{key} exists with other content; versions are immutable")
+        store.put(key, data)
+        uploaded.append(key)
+    return uploaded
 
 
 # ---------------------------------------------------------------------- pull and restore
