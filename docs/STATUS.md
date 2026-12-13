@@ -32,9 +32,14 @@ that changes it. For commands, the architecture map and conventions see
   notes under "Sharing the web app" current.
 - Repository: https://github.com/awalsh272/euchre_sim (`develop` is the default branch).
 
-## Current state (2026-12-11)
+## Current state (2026-12-13)
 
-On `develop`, not released yet (for the next release after 0.9.0):
+Releasing **0.10.0** (tag `v0.10.0`): hand-log backups to AWS S3 (`--ship-logs`, on in
+`fly.toml`; bucket and keys set up 2026-12-13), `cardsim data pull` / `restore`, the
+decision-dataset schemas and `cardsim data check`, the coach's Review game write-up as
+its own trace event, and the FAQ for both games (PRs #81 to #86, listed below). After
+the deploy, `fly logs` should show `ship logs: /data/hand_logs -> S3Store(...)` and the
+volume's closed days sealing. In 0.10.0:
 
 - `feature/log-shipping` (ML data step S2, stacked on `feature/data-schemas`): a second
   copy of the hand logs in object storage. `play-web --ship-logs` (off by default;
