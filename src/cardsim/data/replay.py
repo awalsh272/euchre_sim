@@ -147,10 +147,10 @@ def infoset_from_state(variant: str, game: Any, state: Any, seat: int) -> dict[s
     Parameters
     ----------
     variant : str
-        Variant name (two-handed only in schema 1).
-    game : TwoHandedEuchre
+        Variant name.
+    game : TwoHandedEuchre or FourHandedEuchre
         The game.
-    state : TwoHandedState
+    state : TwoHandedState or FourHandedState
         State before the decision.
     seat : int
         The decider.
@@ -158,13 +158,16 @@ def infoset_from_state(variant: str, game: Any, state: Any, seat: int) -> dict[s
     Returns
     -------
     dict
-        Fields of :class:`cardsim.data.schemas.Infoset2H`.
+        Fields of :class:`cardsim.data.schemas.Infoset2H` or
+        :class:`~cardsim.data.schemas.Infoset4H`.
 
     Raises
     ------
     NotImplementedError
         For a variant without an infoset layout yet.
     """
+    if variant == "four_handed":
+        return _infoset_4h(game, state, seat)
     if variant != "two_handed":
         raise NotImplementedError(f"no infoset layout for {variant} yet")
     obs = game.observation(state, seat)
@@ -192,4 +195,36 @@ def infoset_from_state(variant: str, game: Any, state: Any, seat: int) -> dict[s
         "shown_out": [int(obs.shown_out[me]), int(obs.shown_out[opp])],
         "hist_seat": [rel(p) for p, _ in state.history],
         "hist_action": [int(a) for _, a in state.history],
+    }
+
+
+def _infoset_4h(game: Any, state: Any, seat: int) -> dict[str, Any]:
+    obs = game.observation(state, seat)
+
+    def rel(s: int) -> int:
+        return -1 if s < 0 else (s - seat) & 3
+
+    def rot(xs: Any) -> list[int]:
+        return [int(xs[(seat + k) & 3]) for k in range(4)]
+
+    mine = seat & 1
+    return {
+        "dealer": rel(obs.dealer),
+        "phase": int(obs.phase),
+        "upcard": int(obs.upcard),
+        "picked_up": bool(obs.picked_up),
+        "trump": int(obs.trump),
+        "maker": rel(obs.maker),
+        "alone": bool(obs.alone),
+        "out": rel(obs.out),
+        "hand": int(obs.hand),
+        "discard": int(obs.discard),
+        "hand_sizes": rot(obs.hand_sizes),
+        "trick": [int(c) for c in obs.trick],
+        "leader": rel(obs.leader) if obs.phase == 3 else -1,
+        "tricks_won": [int(obs.tricks_won[mine]), int(obs.tricks_won[1 - mine])],
+        "played": int(obs.played),
+        "shown_out": rot(obs.shown_out),
+        "hist_seat": [rel(p) for p, _ in obs.history],
+        "hist_action": [int(a) for _, a in obs.history],
     }
