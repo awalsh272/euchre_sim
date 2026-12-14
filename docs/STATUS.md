@@ -36,6 +36,12 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.10.1):
 
+- `feature/d2-bid-labels`: the generator labels bids (`--bid-worlds`, D2 uses 100, a
+  `heuristic` model dealer, uniform worlds; test bids get 400-world reference labels),
+  and `--reuse v1` relabels only the bids of v1's chunks, so D2 = v1's ~55k deals plus
+  ~55k new ones (≥ 2M plays). Tested: bid labels change no trajectory, reused chunks give
+  the same rows as fresh generation, the card records the bid config and drops the
+  "unlabelled" bias.
 - `feature/s3-s4-hardening` (testing S3 and S4 further, at the owner's request):
   **parity** of `players.json` with the pre-S3 code on 180 synthetic hands (both
   variants, 1,722 decisions, `data check` OK) and on the 18 production hands at 200
@@ -1146,7 +1152,8 @@ self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play
 400-world reference labels on test; built, `feature/decision-datasets`) and v1, 1M
 plays (~55k deals);
 D2 ≥ 2M plays with bids labelled (the owner, 2026-12-13). Decided: coach traces are
-not shipped for now; names stay in `derived/` as in `raw/`; v1 has no bid labels.
+not shipped for now; names stay in `derived/` as in `raw/`; v1 has no bid labels, D2
+(v2) labels them on top of v1 (`--reuse v1`).
 Still open: ship local `development` logs. Play labels use `worlds="bid"`, the plan's default. Four-handed has an
 infoset layout (human rows); a four-handed generator would use it.
 

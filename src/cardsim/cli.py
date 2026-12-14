@@ -621,9 +621,10 @@ def cmd_data_generate(args: argparse.Namespace) -> None:
         raise SystemExit(msg) from None
     lo, _, hi = args.seeds.partition(":")
     cfg = GenConfig(args.dataset, args.version, n_worlds=args.worlds_n, worlds=args.worlds,
-                    ref_n_worlds=args.ref_worlds, epsilon=args.epsilon,
-                    chunk=args.chunk)  # fmt: skip
-    folder = generate(args.out, cfg, range(int(lo), int(hi)), workers=args.workers)
+                    ref_n_worlds=args.ref_worlds, epsilon=args.epsilon, chunk=args.chunk,
+                    bid_n_worlds=args.bid_worlds, bid_pass_mode=args.bid_pass_mode)  # fmt: skip
+    folder = generate(args.out, cfg, range(int(lo), int(hi)), workers=args.workers,
+                      reuse=args.reuse)  # fmt: skip
     if args.no_assemble:
         print(
             f"chunks in {folder.parent / '_work' / folder.name}; when all are done: "
@@ -1332,6 +1333,14 @@ def build_parser() -> argparse.ArgumentParser:
                     help="worlds per reference label on test (400; 0 for none)")  # fmt: skip
     dp.add_argument("--epsilon", type=float, default=0.1, help="random card plays (0.1)")
     dp.add_argument("--chunk", type=int, default=200, help="deals per chunk (200)")
+    dp.add_argument("--bid-worlds", type=int, default=0,
+                    help="worlds per bid label (0, the default: bids unlabelled)")  # fmt: skip
+    dp.add_argument("--bid-pass-mode", choices=("heuristic", "omniscient", "nested"),
+                    default="heuristic",
+                    help="how a bid label values a pass (heuristic)")  # fmt: skip
+    dp.add_argument("--reuse", metavar="VERSION",
+                    help="reuse this version's finished chunks for the same seeds, adding "
+                         "bid labels only (same play config)")  # fmt: skip
     dp.add_argument("--parent", help="the version this one extends, e.g. 2h-mix/v1")
     dp.add_argument("--no-assemble", action="store_true", help="only play the chunks")
     dp.set_defaults(func=cmd_data_generate)
