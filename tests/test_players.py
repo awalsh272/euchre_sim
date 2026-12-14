@@ -125,10 +125,12 @@ def test_grade_all_regrades_a_torn_file_and_skips_a_bad_record(
     g2 = grade_all(hands, tmp_path, n_samples=10, progress=lambda d, t: calls.append((d, t)))
     assert calls == [(1, 1)] and g2 == g1  # only the torn hand is graded again
     bad = {**hands[1], "hand_id": "broken", "actions": [[0, 999]]}  # not a legal move
+    failures: list[dict[str, str]] = []
     with caplog.at_level("WARNING"):
-        g3 = grade_all([hands[0], bad], tmp_path, n_samples=10)
+        g3 = grade_all([hands[0], bad], tmp_path, n_samples=10, failures=failures)
     assert set(g3) == {hands[0]["hand_id"]}  # left out, not fatal...
-    assert "hand broken not graded" in caplog.text  # ...and only a log line says so
+    assert "hand broken not graded" in caplog.text  # ...logged...
+    assert [f["hand_id"] for f in failures] == ["broken"] and failures[0]["error"]  # ...counted
     assert not list(tmp_path.glob("*/variant=*/broken-*"))
     assert not list(tmp_path.rglob("*.tmp"))
 
@@ -216,3 +218,40 @@ def test_web_page(logs: Path, tmp_path: Path) -> None:
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_a_hand_that_fails_to_grade_is_counted(
+    logs: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+
+    import cardsim.data.human as H
+
+    good = load_hands(logs)[0]
+    bad = {**good, "hand_id": "broken"}  # plays fine; its grading fails
+    real = H.human_rows
+
+    def flaky(record: dict, **kw: object) -> object:
+        if record["hand_id"] == "broken":
+            raise ValueError("advice options are not the legal moves")
+        return real(record, **kw)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(H, "human_rows", flaky)
+    folder = tmp_path / "logs"
+    folder.mkdir()
+    (folder / "2026-01-01.jsonl").write_text(json.dumps(good) + "\n" + json.dumps(bad) + "\n")
+    out = tmp_path / "out"
+    main(["players", str(folder), "--out", str(out), "--samples", "10"])
+    data = json.loads((out / "players.json").read_text())
+    assert data["ungraded"] == 1 and data["ungraded_hands"][0]["hand_id"] == "broken"
+    assert "1 hand(s) failed to grade" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exc:  # the good hand is cached; the bad one fails again
+        main(["players", str(folder), "--out", str(out), "--samples", "10", "--fail-on-ungraded"])
+    assert exc.value.code == 1
+    assert (out / "players.html").exists()  # written before the exit
+    # graded rows name the record they came from
+    deal = pq.read_table(next(out.glob("graded/deals/variant=*/*.parquet"))).to_pylist()[0]
+    assert deal["raw_sha256"] == H.record_sha256(good)
+    no_grade = build_players(folder, tmp_path / "base", grade=False)
+    assert no_grade["ungraded"] is None

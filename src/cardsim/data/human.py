@@ -36,7 +36,7 @@ from cardsim.data import schemas as S
 from cardsim.data.replay import decision_context, infoset_from_state, legal_moves
 from cardsim.web.hand_log import git_sha
 
-__all__ = ["LABEL_VERSION", "human_rows", "positions_from_rows"]
+__all__ = ["LABEL_VERSION", "human_rows", "positions_from_rows", "record_sha256"]
 
 LABEL_VERSION = "review-2"
 """str: ``label_version`` of graded human rows (bump to regrade every hand)."""
@@ -131,6 +131,7 @@ def human_rows(
         If the hand does not rebuild, or the advice's options are not the legal moves.
     """
     variant, seat = record["variant"], record["seat"]
+    raw_sha256 = record_sha256(record)  # before anything could touch the record
     hand = rebuild(record)
     game, end = hand.game, hand.state
     now = datetime.now(UTC).isoformat(timespec="seconds")
@@ -180,9 +181,30 @@ def human_rows(
         rules_hash=S.rules_hash(rules), deal_seed=None, dealer=record["deal"]["dealer"],
         deal=record["deal"], actions=[(int(s), int(a)) for s, a in record["actions"]],
         complete=done, policy=policy, points=list(game.returns(end)) if done else None,
-        tricks=[int(x) for x in end.tricks_won] if done else None, split=None, **common,
+        tricks=[int(x) for x in end.tricks_won] if done else None, split=None,
+        raw_sha256=raw_sha256, **common,
     )  # fmt: skip
     return deal, rows
+
+
+def record_sha256(record: dict[str, Any]) -> str:
+    """Return the SHA-256 of a hand record as canonical JSON (its deal row's ``raw_sha256``).
+
+    Canonical JSON (sorted keys, no spaces) makes the hash the record's, not its line's
+    spacing: hash each line of a hand log the same way to find the record a row came
+    from.
+
+    Parameters
+    ----------
+    record : dict
+        A hand record as read from its log line.
+
+    Returns
+    -------
+    str
+        Hex digest.
+    """
+    return hashlib.sha256(S.canonical_json(record).encode("utf-8")).hexdigest()
 
 
 def _graded(row: dict[str, Any]) -> dict[str, Any]:

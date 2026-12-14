@@ -53,7 +53,9 @@ actions: 0–23 play a card, 24–27 call clubs/diamonds/hearts/spades, 28 pass.
 generated/<dataset>/<version>/            (local mirror: results/datasets/<dataset>/<version>/)
   card.json            the dataset card (DatasetCard)
   README.md            the card, rendered
+  profile.json         statistical profile of the tables (cardsim.data.profile)
   MANIFEST.sha256      "<sha256>  <path>" for every other file
+  push.json            written by data push: whether data check ran first (not in the manifest)
   deals/split=<s>/part-NNNNN.parquet
   decisions/split=<s>/kind=<k>/part-NNNNN.parquet
   reference/part-NNNNN.parquet
@@ -80,6 +82,12 @@ Work files of a run in progress (chunks, the run's config) live beside the versi
 | `tricks` | list of int16 | `state.tricks_won` |
 | `split` | string | `train` / `val` / `test`, null for human hands |
 | `cardsim_version`, `git_sha`, `environment`, `created_at` | string | provenance |
+| `raw_sha256` | string | human rows: SHA-256 of the hand record as canonical JSON (the raw source); null for generated deals |
+
+`raw_sha256` was added after schema 1 shipped. It is optional: files written before it
+(v1, D2's chunks, older graded hands) lack the column and read as null, and `assemble`
+fills it with nulls in chunks that lack it. To find a row's record, hash each line of
+the hand logs as `canonical_json(json.loads(line))` (`cardsim.data.human.record_sha256`).
 
 ## `decisions`
 
@@ -194,7 +202,10 @@ then checks the rows and mirrors them to the bucket: `graded/` to `derived/human
 file is replaced (the bucket keeps the old version 30 days), unlike `generated/`. No key
 can delete, so a file the laptop pruned (an older copy of a re-logged hand) stays in
 the bucket: it is left out of the manifest and the push says how many there are;
-readers go by the manifest. `derived/human/` holds player names, as `raw/` does
+readers go by the manifest. A hand that fails to grade is left out, counted in
+`players.json` (`ungraded`, with each `hand_id` and error in `ungraded_hands`) and
+printed; `--fail-on-ungraded` makes it exit 1 (after writing the page, before
+`--push`). `derived/human/` holds player names, as `raw/` does
 (`cardsim data forget` covers both: [deploy.md](deploy.md#deleting-one-persons-data)).
 
 ## `reference`
@@ -212,6 +223,7 @@ uv sync --extra data
 uv run cardsim data generate --version v1 --seeds 1000000:1056000 --workers 7 \
     --out results/datasets            # resumable: rerun the same command after a stop
 uv run cardsim data check results/datasets/2h-mix/v1
+uv run cardsim data check results/datasets/2h-mix/v2 --against results/datasets/2h-mix/v1
 uv run --extra storage cardsim data push results/datasets/2h-mix/v1   # with .env loaded
 ```
 
@@ -245,10 +257,80 @@ Deals run in chunks of consecutive seeds (`--chunk`, 200) on worker processes; a
 counts as done once its `done.json` is written, so a stopped run resumes. A rerun with
 another config is refused. `assemble` (run at the end, or `cardsim data assemble`)
 streams the chunks into the partitioned tables (≤ 100k rows a file), picks the gate (the
-2,000 lowest unforced test `decision_id`s), and writes the card, its rendered README and
-the manifest. An assembled version is immutable: `generate` and `assemble` refuse it, and
-`data push` refuses to replace a different object in the bucket (it uploads the manifest
-and card last, so a reader that waits for `card.json` sees a whole version).
+2,000 lowest unforced test `decision_id`s), and writes the card, its rendered README, the
+profile and the manifest. It builds all of this in `_work/<version>/_assembling/` and
+renames it to the version folder at the end, so a crash leaves no half-built version
+(rerun it); a version folder that holds files but no `card.json` (a partial build by
+older code) is refused until removed. Chunks written by older code (no `raw_sha256`
+column, no `provenance` in `done.json`) assemble as they are. An assembled version is
+immutable: `generate` and `assemble` refuse it, and `data push` refuses to replace a
+different object in the bucket (it uploads the manifest and card last, so a reader that
+waits for `card.json` sees a whole version).
+
+`data push` runs `data check` on the folder first and refuses if it fails. That replays
+every decision, which takes a while at full size; `--skip-check` pushes without it. Either
+way the push writes `push.json` into the folder and uploads it with the version:
+`checked`, `skip_check`, the check's summary, and the code's `git describe`. Its content
+depends only on those, so rerunning an interrupted push resumes; rerunning with another
+choice is refused as a different object.
+
+### Provenance
+
+The card's `provenance` (optional; cards from before it lack it) records the code and
+environment (`cardsim.data.provenance.code_provenance`): `assemble` (at assembly) and
+`generate` (each distinct one the chunks recorded in their `done.json`; chunks from
+older code recorded none), each with `git_sha`, `git_describe` (`--dirty` marks
+uncommitted changes), `dirty`, `python`, `packages` (numpy, pyarrow, numba, pydantic),
+`uv_lock_sha256` and `label_code_sha256`; and `row_git_sha`, the distinct `git_sha` of
+the deal rows. Rows keep their plain `git_sha` (no dirty flag on rows: that would change
+the schema of every table for a fact the card already holds per chunk). The README's
+"Code" line summarises it.
+
+`label_code_sha256` hashes the modules that compute labels (`LABEL_CODE`: PIMC, the
+double-dummy solvers, `evaluate_bid`, and for human rows the advice and review).
+`tests/test_label_code.py` records each hash beside its `LABEL_VERSION`, so CI fails a
+PR that changes those modules without bumping the label version (or, if labels cannot
+change, updating the recorded hash and saying why).
+
+### Profile and drift
+
+`profile.json` (`cardsim.data.profile.profile_dataset`, streamed a batch at a time,
+quantiles from 0.001-point histograms) holds:
+
+- `deals`: count per split and split shares (the rule gives 0.90/0.05/0.05);
+- `labels_per_deal`;
+- `groups`: decisions grouped as `play` and `bid/<pass_mode>` (bid labels are new in v2
+  and depend on the dealer model, so they are profiled apart). Per group: `rows`,
+  `unforced`, `labelled`, `labels_per_deal`, `value` and `ev_lost` (n, min, max, mean,
+  p01, p05, p25, p50, p75, p95, p99), `grade` (count and share of each), `ev_lost_by_policy`
+  (n and mean) and `exhaustive_share`;
+- `gate`: per group, `agreement` (the label's best move is the reference's best) and the
+  reference `regret` of the label's best move (mean, p95, max), on the gate's decisions.
+
+`assemble` writes it. `cardsim data profile VERSION` prints a summary and adds
+`profile.json` to a version assembled before profiles existed (the manifest need not
+list it; `data check` recomputes it from the tables and fails if it differs, so it
+cannot go stale). `cardsim data check VERSION --against OTHER` compares the two
+profiles and fails on any of these differences (`cardsim.data.profile.TOLERANCES`):
+
+| statistic | tolerance |
+|---|---|
+| split share, each split | 0.01 |
+| labels per deal, per group | 10% (relative) |
+| `value` mean | 0.05 points |
+| `value` p05, p50, p95 | 0.10 points |
+| `ev_lost` mean | 0.01 points |
+| `ev_lost` mean per policy | 0.02 points |
+| grade share, each grade | 0.03 |
+| exhaustive share | 0.05 |
+| gate agreement | 0.05 |
+| gate regret mean | 0.005 points |
+
+A statistic is compared only when both versions have at least 200 rows behind it
+(`MIN_N`; fewer is a note), and a group only one version has (v1 has no bid groups) is a
+note. The tolerances are several times the sampling error at v1's size, so a breach
+means the labels or the play changed, not noise; when that is intended (a new label
+config), say so in the new version's card instead of loosening them.
 
 ## Splits and seeds
 
@@ -269,4 +351,6 @@ the variant's bound, `ev_se >= 0`, `value == max(ev)`, `pimc_action` best), ever
 replays to its outcome, every self-play or final decision matches its replayed position
 (seat, move, legal moves, kind, round, trick, infoset), unique ids, one split per deal,
 Hive folders match rows, no human rows in generated data. Datasets: the card, file
-hashes and manifest, counts, gate, and reference rows (test decisions only).
+hashes and manifest, counts, gate, reference rows (test decisions only), and that
+`profile.json` is the profile of the tables. With `--against OTHER`, the drift checks
+above.

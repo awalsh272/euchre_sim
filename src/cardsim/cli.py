@@ -718,8 +718,75 @@ def cmd_data_push(args: argparse.Namespace) -> None:
         raise SystemExit(f"{folder} has no card.json: assemble it first")
     card = json.loads((folder / "card.json").read_text())
     prefix = f"generated/{card['dataset']}/{card['version']}"
+    if args.skip_check:
+        print("WARNING: pushing without data check (--skip-check); recorded in push.json")
+        check = None
+    else:
+        from cardsim.data.check import check_paths
+
+        print(f"checking {folder} first (--skip-check to skip; it replays every decision)",
+              flush=True)  # fmt: skip
+        report = check_paths([folder])
+        for issue in report.issues[:20]:
+            print(issue)
+        check = report.summary()
+        if not report.ok:
+            raise SystemExit(f"not pushed: {folder} fails data check\n{check}")
+        print(check)
+    _write_push_record(folder, check)
     keys = push_folder(open_store(args.to), folder, prefix)
     print(f"uploaded {len(keys)} file(s) to {prefix}/")
+
+
+def _write_push_record(folder: Path, check: str | None) -> None:
+    """Write ``push.json``: whether the version was checked before the push, and by what.
+
+    It goes up with the version (before ``MANIFEST.sha256`` and ``card.json``). Its
+    content depends only on the check and the code, so a rerun of an interrupted push
+    writes the same bytes and resumes; a rerun that differs (a check skipped the first
+    time) is refused by ``push_folder`` as a different object.
+    """
+    from cardsim import __version__
+    from cardsim.data.provenance import code_provenance
+
+    prov = code_provenance()
+    record = {"checked": check is not None, "skip_check": check is None, "check": check,
+              "git_describe": prov["git_describe"], "cardsim_version": __version__}  # fmt: skip
+    (folder / "push.json").write_text(json.dumps(record, indent=1) + "\n", encoding="utf-8")
+
+
+def cmd_data_profile(args: argparse.Namespace) -> None:
+    """Run ``data profile``: the statistical profile of a dataset version.
+
+    Writes ``profile.json`` into the version folder if it has none (assemble writes
+    one; older versions lack it); with ``--out``, there instead.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.data.profile import profile_dataset, summary
+
+    folder = Path(args.folder)
+    if not (folder / "card.json").exists():
+        raise SystemExit(f"{folder} has no card.json: assemble it first")
+    prof = profile_dataset(folder)
+    text = json.dumps(prof, indent=1)
+    out = Path(args.out) if args.out else folder / "profile.json"
+    if args.json:
+        print(text)
+    else:
+        print(summary(prof))
+    if out.exists() and not args.out:
+        same = json.loads(out.read_text(encoding="utf-8")) == json.loads(text)
+        if not same:
+            raise SystemExit(f"{out} exists and differs from the tables' profile (run data "
+                             "check)")  # fmt: skip
+        print(f"{out} is up to date")
+        return
+    out.write_text(text, encoding="utf-8")
+    print(f"wrote {out}")
 
 
 def cmd_data_forget(args: argparse.Namespace) -> None:
@@ -782,6 +849,12 @@ def cmd_data_check(args: argparse.Namespace) -> None:
             f"cardsim data needs the data extra (uv sync --extra data): {exc}"
         ) from None
     report = check_paths(args.paths)
+    if args.against:
+        from cardsim.data.check import check_against
+
+        if len(args.paths) != 1 or not (Path(args.paths[0]) / "card.json").exists():
+            raise SystemExit("--against needs exactly one dataset version folder")
+        check_against(args.paths[0], args.against, report)
     for issue in report.issues[: args.show]:
         print(issue)
     if len(report.issues) > args.show:
@@ -824,6 +897,8 @@ def cmd_players(args: argparse.Namespace) -> None:
                          + args.exclude)  # fmt: skip
     if args.json:
         print(json.dumps(data, indent=1))
+        if args.fail_on_ungraded and data.get("ungraded"):
+            raise SystemExit(1)
         return
     for p in data["players"]:
         line = f"{p['player']:>12} {p['variant']:<12} {p['hands']:>4} hands"
@@ -834,7 +909,12 @@ def cmd_players(args: argparse.Namespace) -> None:
         print(line)
     if data.get("excluded"):
         print(f"left out {data['excluded']} hand(s) by excluded players")
+    if data.get("ungraded"):
+        print(f"WARNING: {data['ungraded']} hand(s) failed to grade and are left out of the "
+              f"graded stats (hand ids and errors in players.json)")  # fmt: skip
     print(f"wrote {Path(args.out) / 'players.html'} and players.json")
+    if args.fail_on_ungraded and data.get("ungraded"):
+        raise SystemExit(1)
     if args.push:
         _push_players(Path(args.out), args.to)
 
@@ -1356,6 +1436,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help=f"keep the test players ({', '.join(TEST_PLAYERS)}), left out by "
                          "default")  # fmt: skip
     sp.add_argument("--json", action="store_true", help="print the stats as JSON")
+    sp.add_argument("--fail-on-ungraded", action="store_true",
+                    help="exit 1 (after writing the page, before --push) if a hand failed "
+                         "to grade")  # fmt: skip
     sp.add_argument("--push", action="store_true",
                     help="then upload the graded rows to derived/human/ and the stats to "
                          "derived/players/ in the bucket (checked first; needs the storage "
@@ -1372,7 +1455,18 @@ def build_parser() -> argparse.ArgumentParser:
                     help="hand-log .jsonl files, .parquet table files, card.json, or "
                          "folders of them")  # fmt: skip
     dp.add_argument("--show", type=int, default=20, help="problems to print (default 20)")
+    dp.add_argument("--against", metavar="OTHER",
+                    help="also compare the version's profile with OTHER's (a version folder "
+                         "or profile.json), failing beyond the tolerances in "
+                         "cardsim.data.profile.TOLERANCES")  # fmt: skip
     dp.set_defaults(func=cmd_data_check)
+    dp = data_sub.add_parser("profile", help="statistical profile of a dataset version "
+                                             "(profile.json)")  # fmt: skip
+    dp.add_argument("folder", help="the version folder")
+    dp.add_argument("--out", help="write the profile here (default: the folder's "
+                                  "profile.json, if it has none)")  # fmt: skip
+    dp.add_argument("--json", action="store_true", help="print the profile as JSON")
+    dp.set_defaults(func=cmd_data_profile)
     dp = data_sub.add_parser("generate", help="play and label self-play deals into a dataset "
                                               "version (resumable)")  # fmt: skip
     dp.add_argument("--dataset", default="2h-mix", help="dataset name (default 2h-mix)")
@@ -1409,6 +1503,11 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("folder", help="the version folder")
     dp.add_argument("--to", help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, "
                                  "else s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument(
+        "--skip-check",
+        action="store_true",
+        help="push without running data check first (recorded in push.json)",
+    )
     dp.set_defaults(func=cmd_data_push)
     dp = data_sub.add_parser("forget", help="delete one person's hands everywhere: raw/ (and "
                                             "old versions), derived/, local copies")  # fmt: skip

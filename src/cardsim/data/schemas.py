@@ -291,6 +291,10 @@ class DealRow(_Row):
         ``train``, ``val`` or ``test`` (:func:`split_for`); ``None`` for human hands.
     cardsim_version, git_sha, environment, created_at : str
         What wrote the row and when (``environment`` is the hand log's for human rows).
+    raw_sha256 : str or None
+        Human rows: SHA-256 of the hand's record as :func:`canonical_json` (the raw
+        source the row was graded from). ``None`` for generated deals and for rows
+        graded before it was added (optional column, added after schema 1 shipped).
     """
 
     deal_id: str
@@ -311,6 +315,7 @@ class DealRow(_Row):
     git_sha: str | None
     environment: str | None
     created_at: str
+    raw_sha256: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
 
     @model_validator(mode="after")
     def _check(self) -> DealRow:
@@ -845,6 +850,11 @@ class DatasetCard(_Row):
         The version this one extends (``<dataset>/<version>``).
     files : dict
         Path (relative to the version folder) -> SHA-256, for every Parquet file.
+    provenance : dict or None
+        The code and environment (:func:`cardsim.data.provenance.code_provenance`):
+        ``assemble`` (at assembly), ``generate`` (each distinct one the chunks
+        recorded; older chunks recorded none) and ``row_git_sha`` (the distinct
+        ``git_sha`` of the deal rows). ``None`` on cards written before it was added.
     """
 
     dataset: str = Field(pattern=r"^[a-z0-9][a-z0-9._-]*$")
@@ -869,6 +879,7 @@ class DatasetCard(_Row):
     known_biases: list[str]
     parent: str | None
     files: dict[str, str]
+    provenance: dict[str, Any] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> DatasetCard:
@@ -972,9 +983,13 @@ DEALS_SCHEMA = pa.schema([
     ("actions", pa.list_(pa.list_(pa.int16()))), ("complete", pa.bool_()),
     ("policy", pa.list_(_STR)), ("points", _FLOATS), ("tricks", pa.list_(pa.int16())),
     ("split", _STR), ("cardsim_version", _STR), ("git_sha", _STR), ("environment", _STR),
-    ("created_at", _STR),
+    ("created_at", _STR), ("raw_sha256", _STR),
 ])  # fmt: skip
-"""pyarrow.Schema: Columns of ``deals`` (:class:`DealRow`)."""
+"""pyarrow.Schema: Columns of ``deals`` (:class:`DealRow`). ``raw_sha256`` came after
+schema 1 shipped: files without it read as ``None`` (:data:`OPTIONAL_COLUMNS`)."""
+
+OPTIONAL_COLUMNS: dict[str, tuple[str, ...]] = {"deals": ("raw_sha256",)}
+"""dict: Table name -> columns added after schema 1 shipped, which older files lack."""
 
 _I8, _I16, _I32 = pa.int8(), pa.int16(), pa.int32()
 
