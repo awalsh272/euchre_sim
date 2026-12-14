@@ -36,6 +36,18 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.10.1):
 
+- `feature/ship-dev-logs`: local `development` hand logs ship on purpose with
+  `cardsim data ship-dev` (or a local `play-web --ship-logs`), only under
+  `raw/.../env=development/`. Kept apart from production by the laptop key's policy
+  (`scripts/aws_storage.py`: it may write only the `env=development/` prefixes of `raw/`),
+  by a record check (a file with any non-development record is refused) and by
+  `play-web` shipping `production` only on Fly (`FLY_APP_NAME`). `data forget` covers them
+  and redacts the local app's hand logs by default; `restore --env development` rebuilds
+  them. Tested on a folder store and on moto (ship, restore, forget, reship). **The owner,
+  once:** re-run `scripts/aws_storage.py` (step 2 of "Turning it on" in
+  [deploy.md](deploy.md)) to update the laptop policy, then
+  `cardsim data ship-dev --dry-run` and `cardsim data ship-dev` with `.env` loaded.
+
 - `feature/d2-bid-labels`: the generator labels bids (`--bid-worlds`, D2 uses 100, a
   `heuristic` model dealer, uniform worlds; test bids get 400-world reference labels),
   and `--reuse v1` relabels only the bids of v1's chunks, so D2 = v1's ~55k deals plus
@@ -1154,7 +1166,8 @@ plays (~55k deals);
 D2 ≥ 2M plays with bids labelled (the owner, 2026-12-13). Decided: coach traces are
 not shipped for now; names stay in `derived/` as in `raw/`; v1 has no bid labels, D2
 (v2) labels them on top of v1 (`--reuse v1`).
-Still open: ship local `development` logs. Play labels use `worlds="bid"`, the plan's default. Four-handed has an
+Local `development` logs ship with `cardsim data ship-dev` (built,
+`feature/ship-dev-logs`; the first upload is the owner's). Play labels use `worlds="bid"`, the plan's default. Four-handed has an
 infoset layout (human rows); a four-handed generator would use it.
 
 ## Key numbers

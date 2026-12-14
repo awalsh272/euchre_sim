@@ -11,7 +11,8 @@ differs. It creates or updates
 - ``cardsim-shipper``, the app's user: list the bucket, read and write ``raw/`` only, no
   delete. Its key goes to the Fly app's secrets (``--fly-app``);
 - ``cardsim-laptop``, the owner's laptop: read everything (old versions too), write
-  ``derived/`` and ``generated/``, no delete. Its key goes in a gitignored ``.env``
+  ``derived/``, ``generated/`` and the ``env=development`` hand logs under ``raw/``
+  (``cardsim data ship-dev``; never ``env=production``), no delete. Its key goes in a gitignored ``.env``
   (``--env-file``).
 
 Deletes (``cardsim data forget``, later) run under the owner's ``aws login`` session, so
@@ -87,8 +88,17 @@ def shipper_policy(bucket: str) -> dict[str, Any]:
     }
 
 
+DEV_LOG_PREFIXES = ("raw/hand_logs", "raw/hand_logs_today")
+"""tuple: The raw/ prefixes whose ``env=development/`` the laptop may write."""
+
+
 def laptop_policy(bucket: str) -> dict[str, Any]:
-    """The laptop: read everything, write ``derived/`` and ``generated/``; no delete."""
+    """The laptop: read everything, write ``derived/``, ``generated/`` and dev logs; no delete.
+
+    The dev logs are ``raw/hand_logs/env=development/`` and
+    ``raw/hand_logs_today/env=development/`` (``cardsim data ship-dev``); the rest of
+    ``raw/``, production included, stays the app's alone.
+    """
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -111,6 +121,14 @@ def laptop_policy(bucket: str) -> dict[str, Any]:
                 "Resource": [
                     f"arn:aws:s3:::{bucket}/derived/*",
                     f"arn:aws:s3:::{bucket}/generated/*",
+                ],
+            },
+            {
+                "Sid": "WriteDevelopmentLogs",
+                "Effect": "Allow",
+                "Action": "s3:PutObject",
+                "Resource": [
+                    f"arn:aws:s3:::{bucket}/{p}/env=development/*" for p in DEV_LOG_PREFIXES
                 ],
             },
         ],
@@ -298,6 +316,8 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
     from cardsim.storage import S3Store
 
     probe = f"raw/_setup_check/{int(time.time())}.txt"
+    dev = f"raw/hand_logs_today/env=development/_setup_check-{int(time.time())}.txt"
+    prod = f"raw/hand_logs_today/env=production/_setup_check-{int(time.time())}.txt"
     derived = f"derived/_setup_check/{int(time.time())}.txt"
     admin_s3.put_object(Bucket=bucket, Key=derived, Body=b"probe")
     ok = True
@@ -319,6 +339,16 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
             ("read derived/", True, lambda c: c.get_object(Bucket=bucket, Key=derived)),
             ("put derived/", True, lambda c: c.put_object(Bucket=bucket, Key=derived, Body=b"y")),
             ("put raw/", False, lambda c: c.put_object(Bucket=bucket, Key=probe, Body=b"z")),
+            (
+                "put raw/ env=development",
+                True,
+                lambda c: c.put_object(Bucket=bucket, Key=dev, Body=b"d"),
+            ),
+            (
+                "put raw/ env=production",
+                False,
+                lambda c: c.put_object(Bucket=bucket, Key=prod, Body=b"p"),
+            ),
             ("delete derived/", False, lambda c: c.delete_object(Bucket=bucket, Key=derived)),
         ],
     }
@@ -331,7 +361,12 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
             mark = "ok " if got == want else "BAD"
             ok &= got == want
             print(f"  [{mark}] {user}: {what}: {'allowed' if got else 'denied'}")
-    for prefix in ("raw/_setup_check/", "derived/_setup_check/"):  # every version
+    for prefix in (
+        "raw/_setup_check/",
+        "derived/_setup_check/",
+        dev.rsplit("-", 1)[0],
+        prod.rsplit("-", 1)[0],
+    ):  # every version
         vs = admin_s3.list_object_versions(Bucket=bucket, Prefix=prefix)
         for v in vs.get("Versions", []) + vs.get("DeleteMarkers", []):
             admin_s3.delete_object(Bucket=bucket, Key=v["Key"], VersionId=v["VersionId"])

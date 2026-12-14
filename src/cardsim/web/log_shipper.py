@@ -19,10 +19,15 @@ ships at start (sealing any day not sealed yet), when a hand is written
 (:meth:`notify`, called by :class:`~cardsim.web.hand_log.HandLog`) and at shutdown
 (:meth:`close`, after open hands are logged, with a time limit). Nothing here blocks a
 request or raises into the game, and local files are never changed or deleted.
+
+Environments never mix: every key carries ``env=<env>``, and with ``require_env`` (set
+for ``development`` logs: ``cardsim data ship-dev`` and a local ``play-web --ship-logs``)
+a file is uploaded only if every record in it says that environment.
 """
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
@@ -32,13 +37,44 @@ from typing import Any
 
 from cardsim.storage import ObjectStore, gzip_bytes, sealed_key, sha256, snapshot_key
 
-__all__ = ["LogShipper"]
+__all__ = ["LogShipper", "wrong_environment"]
 
 log = logging.getLogger(__name__)
 
 
 def _today() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%d")
+
+
+def wrong_environment(data: bytes, environment: str) -> int:
+    """Count the records in JSONL bytes whose ``environment`` is not ``environment``.
+
+    A line that is not a JSON object, or has no ``environment``, counts as wrong.
+
+    Parameters
+    ----------
+    data : bytes
+        Hand-log lines.
+    environment : str
+        The environment every record should carry.
+
+    Returns
+    -------
+    int
+        How many records do not carry it (0: the file is all ``environment``).
+    """
+    bad = 0
+    for line in data.splitlines():
+        if not line.strip():
+            continue
+        try:
+            rec = json.loads(line)
+        except ValueError:
+            bad += 1
+            continue
+        if not isinstance(rec, dict) or rec.get("environment") != environment:
+            bad += 1
+    return bad
 
 
 class LogShipper:
@@ -56,11 +92,18 @@ class LogShipper:
         Least seconds between snapshots of today's file (15 minutes).
     today : callable, optional
         Returns today's ``YYYY-MM-DD`` (UTC); for tests.
+    require_env : bool, default False
+        Upload a file only if every record in it carries ``environment``; a file that
+        does not is refused (logged, counted in ``errors``). On for ``development``
+        logs, so a production copy in a local folder can never land under
+        ``env=development`` (or the other way round).
     """
 
     def __init__(self, store: ObjectStore, folder: str | Path, environment: str, *,
-                 snapshot_every: float = 900.0, today: Any = None) -> None:  # fmt: skip
+                 snapshot_every: float = 900.0, today: Any = None,
+                 require_env: bool = False) -> None:  # fmt: skip
         self.store = store
+        self.require_env = require_env
         self.folder = Path(folder)
         self.environment = environment
         self.snapshot_every = snapshot_every
@@ -162,6 +205,40 @@ class LogShipper:
                 self.errors += 1
                 log.warning("log shipper: snapshot failed (%s: %s)", type(exc).__name__, exc)
 
+    def _check(self, day: str, data: bytes) -> None:
+        if self.require_env:
+            bad = wrong_environment(data, self.environment)
+            if bad:
+                raise ValueError(f"{day}.jsonl: {bad} record(s) not in environment "
+                                 f"{self.environment!r}; not uploaded")  # fmt: skip
+
+    def plan(self) -> list[str]:
+        """Say what :meth:`ship_once` with ``force`` would upload; change nothing.
+
+        Returns
+        -------
+        list of str
+            One line per day file: the key it goes to and why (or why not).
+        """
+        today, out = self._today(), []
+        for day, path in self._days():
+            data = path.read_bytes()
+            bad = wrong_environment(data, self.environment) if self.require_env else 0
+            if bad:
+                out.append(f"refuse {path.name}: {bad} record(s) not in {self.environment!r}")
+            elif day >= today:
+                out.append(f"snapshot {snapshot_key(self.environment, day)}")
+            else:
+                key = sealed_key(self.environment, day)
+                there = self.store.head(key)
+                if there is None:
+                    out.append(f"seal {key}")
+                elif there.meta.get("raw_sha256") == sha256(data):
+                    out.append(f"already sealed {key}")
+                else:
+                    out.append(f"changed since sealed: a conflict copy beside {key}")
+        return out
+
     def _days(self) -> list[tuple[str, Path]]:
         out = []
         for p in sorted(self.folder.glob("????-??-??.jsonl")):
@@ -201,6 +278,7 @@ class LogShipper:
                 n += 1
             key = f"{key}.conflict-{n}"
             log.warning("log shipper: %s changed after it was sealed; uploading %s", day, key)
+        self._check(day, data)
         body = gzip_bytes(data)
         self.store.put(key, body, {"raw_sha256": raw, "raw_size": str(len(data))})
         check = self.store.head(key)
@@ -219,6 +297,7 @@ class LogShipper:
         digest = sha256(data)
         if self._snapshot == (today, digest):
             return
+        self._check(today, data)
         self.store.put(snapshot_key(self.environment, today), data)
         self._snapshot = (today, digest)
         log.info("log shipper: snapshot %s (%d bytes)", snapshot_key(self.environment, today),

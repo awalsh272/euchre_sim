@@ -324,7 +324,7 @@ extra (boto3, in the image).
    | User | Can | Key goes to |
    |---|---|---|
    | `cardsim-shipper` | list; read and write `raw/` only | the app's Fly secrets, staged (live at the next deploy, nothing restarts now) |
-   | `cardsim-laptop` | read everything, old versions too; write `derived/` and `generated/` | `.env` (gitignored, mode 600) |
+   | `cardsim-laptop` | read everything, old versions too; write `derived/`, `generated/` and the `env=development` hand logs in `raw/` (never `env=production`) | `.env` (gitignored, mode 600) |
 
    The variables are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`,
    `BUCKET_NAME`. Secrets are never printed. `--check` tries each new key against what it
@@ -375,6 +375,40 @@ uv run cardsim players hand_logs --out results/players-volume --no-grade --json 
 uv run python -c "import json; a, b = (json.load(open(f)) for f in ('a.json', 'b.json')); a.pop('generated'); b.pop('generated'); print('stats identical' if a == b else 'STATS DIFFER')"
 ```
 
+### Local development logs
+
+Hands played in the local app (`play-web`, records `environment: development`, in
+`.cardsim-state/hand_logs/` or `$CARDSIM_STATE_DIR/hand_logs/`) are not shipped unless
+you ask. `cardsim data ship-dev` uploads them once, the way the server ships its own:
+closed days sealed to `raw/hand_logs/env=development/<yyyy>/<day>.jsonl.gz`, today's
+file to `raw/hand_logs_today/env=development/<day>.jsonl` (run it again later to seal
+it). With the laptop key from `.env`:
+
+```bash
+set -a; source .env; set +a
+uv run --extra storage cardsim data ship-dev --dry-run    # what would go up
+uv run --extra storage cardsim data ship-dev
+uv run --extra storage cardsim data restore --from s3://cardsim-euchre-data --to restored/dev --env development
+```
+
+Production and development never mix, three ways over:
+
+- **The keys:** the laptop key can write only the two `env=development/` prefixes of
+  `raw/` (and `derived/`, `generated/`); only the app's key can write
+  `env=production/`. (This needs `scripts/aws_storage.py` re-run once, as in step 2
+  above, to update the laptop user's policy; no new key is made.)
+- **The records:** `ship-dev` refuses to upload anything if any line of any file in
+  the folder is not `environment: development` (a fetched production copy, an older
+  record without the field), and says which files.
+- **The server:** `play-web --ship-logs` works locally too (with `.env` loaded, its
+  logs go under `env=development`, file by file only if every record is development),
+  but it ships `production` logs only on Fly (`FLY_APP_NAME` set): a local server with
+  `LANGFUSE_TRACING_ENVIRONMENT=production` prints `ship logs: off (...)`.
+
+`cardsim data forget` covers development logs as it does production ones (it reads all
+of `raw/`), and its default local copies include the local app's hand logs, so a later
+`ship-dev` neither makes a conflict copy nor puts the person's lines back.
+
 ## Deleting one person's data
 
 When someone asks to be forgotten, their hands (hand-log lines whose `player` is their
@@ -405,7 +439,8 @@ back in the next snapshot.
    This rewrites the sealed days and snapshots without their lines (a sealed day's
    `raw_sha256` then matches the redacted volume file), deletes every version that held
    them, deletes their `derived/human/` rows and every version of `derived/players/`,
-   redacts or deletes the local copies, and appends `{name_sha256, date, counts}` to
+   redacts or deletes the local copies (without `--local`: `data/mirror`,
+   `results/players` and the local app's hand logs, where they exist), and appends `{name_sha256, date, counts}` to
    `admin/deletions.jsonl`. `generated/` never holds human rows.
 
 3. **The rest:** rebuild and push the stats without them
