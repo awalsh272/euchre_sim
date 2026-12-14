@@ -51,9 +51,9 @@ class CountingStore(LocalStore):
         super().__init__(root)
         self.puts: list[str] = []
 
-    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None, **kw: Any) -> None:
         self.puts.append(key)
-        super().put(key, data, meta)
+        super().put(key, data, meta, **kw)
 
 
 class FailingStore:
@@ -272,9 +272,9 @@ class FlakyStore(CountingStore):
             self.fails -= 1
             raise OSError("connection reset")
 
-    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None, **kw: Any) -> None:
         self._maybe_fail()
-        super().put(key, data, meta)
+        super().put(key, data, meta, **kw)
 
     def head(self, key: str) -> Any:
         self._maybe_fail()

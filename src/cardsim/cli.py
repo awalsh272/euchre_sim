@@ -587,16 +587,28 @@ def _close_shipper(shipper: Any) -> None:
 
 
 def cmd_data_pull(args: argparse.Namespace) -> None:
-    """Run ``data pull``: mirror the bucket's ``raw/`` to a local folder.
+    """Run ``data pull``: mirror the bucket's ``raw/`` (or a ``derived/`` folder) locally.
+
+    A ``derived/...`` prefix is copied by :func:`~cardsim.storage.pull_verified`: only
+    the files its manifest lists, each checked against it, retried if a push is running.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed arguments.
     """
-    from cardsim.storage import open_store, pull
+    from cardsim.storage import open_store, pull, pull_verified
 
-    copied = pull(open_store(args.source), args.to)
+    store, prefix = open_store(args.source), args.prefix
+    if prefix.startswith("derived/"):
+        to = Path(args.to) / prefix.strip("/")
+        try:
+            copied = pull_verified(store, prefix, to)
+        except (FileNotFoundError, ValueError) as exc:
+            raise SystemExit(f"pull {prefix}: {exc}") from None
+        print(f"copied {len(copied)} file(s) to {to}, all matching the manifest")
+        return
+    copied = pull(store, args.to, prefix)
     print(f"copied {len(copied)} object(s) to {args.to}")
 
 
@@ -664,6 +676,30 @@ def cmd_data_restore(args: argparse.Namespace) -> None:
 
     files = restore(open_store(args.source), args.to, environment=args.env, day=args.day)
     print(f"wrote {len(files)} day file(s) to {args.to}")
+
+
+def cmd_data_restore_drill(args: argparse.Namespace) -> None:
+    """Run ``data restore-drill``: restore to a temp folder and compare with the volume.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.storage import open_store, restore_drill
+
+    results = restore_drill(open_store(args.source), args.against, environment=args.env)
+    if not results:
+        raise SystemExit("restore drill: no days in the backup or the source")
+    for r in results:
+        if r.status != "match" or args.verbose:
+            print(f"  {r.day}  {r.status}")
+    bad = [r for r in results if not r.ok]
+    n_match = sum(r.status == "match" for r in results)
+    print(f"restore drill ({args.env}): {n_match} of {len(results)} day(s) match"
+          + (f", {len(bad)} problem(s)" if bad else ""))  # fmt: skip
+    if bad:
+        raise SystemExit(1)
 
 
 def cmd_data_generate(args: argparse.Namespace) -> None:
@@ -1444,11 +1480,16 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--player", required=True, help="the player's name (any case)")
     dp.add_argument("--apply", action="store_true", help="write the changes (default: dry run)")
     dp.set_defaults(func=cmd_data_redact)
-    dp = data_sub.add_parser("pull", help="mirror the bucket's raw/ to a folder (a second copy)")
+    dp = data_sub.add_parser("pull", help="mirror the bucket's raw/ (or a derived/ folder, "
+                                          "verified) to a folder")  # fmt: skip
     dp.add_argument("--from", dest="source",
                     help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "
                          "s3://$BUCKET_NAME)")  # fmt: skip
     dp.add_argument("--to", default="data/mirror", help="mirror folder (default data/mirror)")
+    dp.add_argument("--prefix", default="raw/",
+                    help="what to copy (default raw/); a derived/... folder, e.g. "
+                         "derived/human, is checked file by file against its "
+                         "MANIFEST.sha256")  # fmt: skip
     dp.set_defaults(func=cmd_data_pull)
     dp = data_sub.add_parser(
         "ship-dev",
@@ -1470,6 +1511,19 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--env", default="production", help="environment (default production)")
     dp.add_argument("--day", help="only this day (YYYY-MM-DD)")
     dp.set_defaults(func=cmd_data_restore)
+    dp = data_sub.add_parser(
+        "restore-drill",
+        help="restore every day to a temp folder and compare its SHA-256 with the volume's",
+    )
+    dp.add_argument("--from", dest="source",
+                    help="s3://bucket[/prefix] or a mirror folder (default $CARDSIM_STORE, "
+                         "else s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument("--against", required=True,
+                    help="the source of truth: a hand-log folder copied from the volume, or "
+                         "a sha256sum listing of /data/hand_logs/*.jsonl")  # fmt: skip
+    dp.add_argument("--env", default="production", help="environment (default production)")
+    dp.add_argument("-v", "--verbose", action="store_true", help="list matching days too")
+    dp.set_defaults(func=cmd_data_restore_drill)
     return p
 
 
