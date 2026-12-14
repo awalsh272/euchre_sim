@@ -168,7 +168,11 @@ On `develop`, not released yet (for the next release after 0.10.1):
   including the two IAM policies enforced on moto. **Left open, in order:**
   - alerting when the shipper fails;
   - `assemble` and `data check` measured at full scale on a copy of v1;
-  - `forget` covering the volume's coach traces and Fly volume snapshots;
+  - ~~`forget` covering the volume's coach traces and Fly volume snapshots~~ (done,
+    `feature/forget-copies`: `data redact`/`forget` drop coach traces too; the log
+    writers and the redact share a folder `flock`, so an append during a redact is
+    kept; `docs/deploy.md` says to wait out Fly's 5-day snapshots and what to tell the
+    person; needs a release after 0.10.1 on the volume);
   - statistical checks and drift between versions;
   - gating `data push` on `data check`.
 - `feature/exclude-test-player`: `cardsim players` leaves Claude's test player

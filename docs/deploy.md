@@ -413,16 +413,30 @@ of `raw/`), and its default local copies include the local app's hand logs, so a
 
 When someone asks to be forgotten, their hands (hand-log lines whose `player` is their
 name, any case) are in the volume, the bucket's `raw/` (with old versions), `derived/`
-and local copies. Order matters: the volume first, or the shipper puts today's lines
+and local copies; their coach questions are in the volume's `/data/coach_traces/`
+(also by `player`, since `CARDSIM_TRACE_NAMES=1`) and in Langfuse; and Fly's own daily
+snapshots of the volume hold both for a few days. Order matters: the invite first, so
+they play no more hands meanwhile, then the volume, or the shipper puts today's lines
 back in the next snapshot.
 
-1. **The volume** (needs a release with `cardsim data redact`): a dry run, then apply.
-   It drops only their lines and keeps the files' owner, so the app keeps appending.
+0. **Revoke their invite:** `fly ssh console -C "cardsim invite --revoke NAME"`.
+
+1. **The volume**: a dry run, then apply. Needs a release after 0.10.1 (0.10.1's
+   `data redact` takes only paths and skips coach traces). Without paths it covers `$CARDSIM_STATE_DIR` (`/data`): `hand_logs/` and
+   `coach_traces/`. It drops only their lines and keeps the files' owner, so the app
+   keeps appending. Each file is rewritten under a `flock` on its folder
+   (`.append.lock`), which the app takes for each append too, so a hand finished during
+   the redact is kept, not lost. The app waits at most a second for it and then writes
+   anyway with a `writing anyway` warning in `fly logs`; if you see one, run the redact
+   again.
 
    ```bash
-   fly ssh console -C "cardsim data redact /data/hand_logs --player NAME"
-   fly ssh console -C "cardsim data redact /data/hand_logs --player NAME --apply"
+   fly ssh console -C "cardsim data redact --player NAME"
+   fly ssh console -C "cardsim data redact --player NAME --apply"
    ```
+
+   Only lines with their invite name are found. A hand or trace written while names
+   were off (before `CARDSIM_TRACE_NAMES=1`) has a salted hash instead and is not.
 
 2. **The bucket and the laptop**, from the main checkout, signed in with `aws login`
    (the laptop key cannot delete; do not load `.env`). `CARDSIM_FORGET_SALT` is a secret
@@ -445,8 +459,42 @@ back in the next snapshot.
 
 3. **The rest:** rebuild and push the stats without them
    (`uv run --extra data --extra storage cardsim players LOGS --push` with `.env`
-   loaded), revoke their invite (`fly ssh console -C "cardsim invite --revoke NAME"`),
-   and delete their user in Langfuse if the coach traced them.
+   loaded), and delete their user in Langfuse if the coach traced them.
+
+4. **Fly's volume snapshots: wait them out.** Fly snapshots every volume daily and keeps
+   each snapshot for a set number of days: 5 by default, settable from 1 to 60
+   ([Fly docs](https://docs.fly.io/volumes/snapshots), checked 2026-12-14). Our volume
+   was created with the default (`fly volumes create cardsim_data --size 1`, and no
+   `snapshot_retention` in `fly.toml`), so 5 days. The snapshots taken before step 1
+   still hold their lines, and they can't be redacted:
+
+   - no command deletes one snapshot (flyctl 0.5.27 has `fly volumes snapshots list`
+     and `create` only, and the docs name no API or support route for it);
+   - `fly volumes update <id> --snapshot-retention 1` applies to *new* snapshots only
+     ("it won't affect existing snapshots");
+   - `--scheduled-snapshots=false` stops new ones but removes none;
+   - destroying the volume loses everyone's data, and its snapshots stay restorable
+     for the retention anyway.
+
+   So check the dates (read-only), and wait:
+
+   ```bash
+   fly volumes list                         # the volume id (vol_...)
+   fly volumes snapshots list <volume id>   # each snapshot's creation time
+   ```
+
+   The last snapshot holding their data is the newest one taken before step 1. It
+   expires 5 days after its creation time: run `snapshots list` again after that date
+   to confirm it has gone. Nothing restores from a snapshot unless the owner runs
+   `fly volumes create --snapshot-id`, which you must not do for such a snapshot
+   meanwhile.
+
+   **What to tell them**, once steps 0 to 3 are done: "Your games and coach questions
+   are deleted from the app, our storage and our analysis. Our host keeps rolling
+   backups of the server's disk for 5 days, which nobody reads. The last one that
+   includes your data expires on DATE, after which nothing of yours is left." DATE is
+   that snapshot's creation time plus 5 days. Mention Langfuse if the coach traced
+   them and you deleted their user there.
 
 ## Pausing so nothing bills
 

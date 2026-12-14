@@ -605,6 +605,11 @@ def _local_hand_logs() -> Path:
     return Path(os.environ.get("CARDSIM_STATE_DIR", ".cardsim-state")) / "hand_logs"
 
 
+def _state_logs() -> list[Path]:
+    """Return the app's folders that name players: hand logs and coach traces."""
+    return [_local_hand_logs(), _local_hand_logs().with_name("coach_traces")]
+
+
 def cmd_data_ship_dev(args: argparse.Namespace) -> None:
     """Run ``data ship-dev``: upload local ``development`` hand logs, once, on purpose.
 
@@ -734,11 +739,11 @@ def cmd_data_forget(args: argparse.Namespace) -> None:
     from cardsim.storage import open_store
 
     store = None if args.local_only else open_store(args.source)
-    defaults = ("data/mirror", "results/players", str(_local_hand_logs()))
+    defaults = ("data/mirror", "results/players", *map(str, _state_logs()))
     local = args.local or [p for p in defaults if Path(p).exists()]
     plan = plan_forget(store, args.name, local=local)
     print(plan.summary())
-    if not plan.hands:
+    if not plan.found:
         print("nothing found")
         return
     if not args.apply:
@@ -752,7 +757,10 @@ def cmd_data_forget(args: argparse.Namespace) -> None:
 
 
 def cmd_data_redact(args: argparse.Namespace) -> None:
-    """Run ``data redact``: drop one person's hands from local hand-log files.
+    """Run ``data redact``: drop one person's hands and coach traces from local files.
+
+    Without paths: ``$CARDSIM_STATE_DIR``'s ``hand_logs`` and ``coach_traces`` (on Fly,
+    ``/data``).
 
     Parameters
     ----------
@@ -761,9 +769,12 @@ def cmd_data_redact(args: argparse.Namespace) -> None:
     """
     from cardsim.forget import redact_files
 
-    plan = redact_files(args.paths, args.player, apply=args.apply)
+    paths = args.paths or [p for p in _state_logs() if p.exists()]
+    if not paths:
+        raise SystemExit("no hand logs or coach traces under $CARDSIM_STATE_DIR; name the paths")
+    plan = redact_files(paths, args.player, apply=args.apply)
     print(plan.summary())
-    if plan.hands and not args.apply:
+    if plan.found and not args.apply:
         print("dry run: nothing changed (--apply to do it)")
 
 
@@ -1418,16 +1429,18 @@ def build_parser() -> argparse.ArgumentParser:
                          "s3://$BUCKET_NAME)")  # fmt: skip
     dp.add_argument("--local", action="append",
                     help="local file or folder to redact too (repeat; default data/mirror, "
-                         "results/players and the local app's hand logs where they "
-                         "exist)")  # fmt: skip
+                         "results/players and the local app's hand logs and coach "
+                         "traces where they exist)")  # fmt: skip
     dp.add_argument("--local-only", action="store_true", help="leave the bucket alone")
     dp.add_argument("--apply", action="store_true",
                     help="do it (default: a dry run); needs a key that can delete (the "
                          "owner's aws login) and CARDSIM_FORGET_SALT")  # fmt: skip
     dp.set_defaults(func=cmd_data_forget)
-    dp = data_sub.add_parser("redact", help="drop one person's hands from hand-log files "
+    dp = data_sub.add_parser("redact", help="drop one person's hands and coach traces "
                                             "(the Fly volume, before data forget)")  # fmt: skip
-    dp.add_argument("paths", nargs="+", help="hand-log files or folders")
+    dp.add_argument("paths", nargs="*",
+                    help="hand-log or coach-trace files or folders (default "
+                         "$CARDSIM_STATE_DIR/hand_logs and coach_traces)")  # fmt: skip
     dp.add_argument("--player", required=True, help="the player's name (any case)")
     dp.add_argument("--apply", action="store_true", help="write the changes (default: dry run)")
     dp.set_defaults(func=cmd_data_redact)
