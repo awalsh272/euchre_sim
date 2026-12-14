@@ -17,7 +17,7 @@ The pipeline is **not** rigorously tested in five ways:
 5. The forget procedure misses two copies of a person's data.
 
 This PR fixes three generator gaps (concurrent runs, a torn `done.json`, overlapping
-chunks) and adds 14 tests for untested failure paths. Everything else is proposed below
+chunks) and adds 15 tests for untested failure paths. Everything else is proposed below
 with an estimate.
 
 Method:
@@ -129,9 +129,9 @@ Estimates are hours of Claude-paced work including tests, as ranges.
 The running v1/D2 jobs use their own worktrees' code and are unaffected. Their work
 folders gain a `.lock` file only when the new code runs on them.
 
-## Tests added (14)
+## Tests added (15)
 
-- `test_generate.py`: a broken `done.json` is played again; overlapping chunks are
+- `test_generate.py`: a broken `done.json` is played again; markers written by the older generator (v1, the first D2 chunks) still count as done; overlapping chunks are
   refused; one writer per version.
 - `test_storage.py`:
   - a store that recovers gets everything on the next pass;

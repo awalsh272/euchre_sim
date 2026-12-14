@@ -152,7 +152,7 @@ On `develop`, not released yet (for the next release after 0.10.1):
   (a verdict per stage, a scorecard and 12 gaps ranked with fixes and estimates).
   Fixed here: `generate` and `assemble` take a lock on the version's work folder;
   `done.json` is written atomically and an unreadable one replays its chunk;
-  `assemble` refuses chunks whose seeds overlap. 14 new tests for failure paths,
+  `assemble` refuses chunks whose seeds overlap. 15 new tests for failure paths,
   including the two IAM policies enforced on moto. **Left open, in order:**
   - alerting when the shipper fails;
   - `assemble` and `data check` measured at full scale on a copy of v1;
