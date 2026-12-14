@@ -41,10 +41,12 @@ import platform
 import shutil
 import time
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -516,6 +518,52 @@ def _chunk_dir(work: Path, seeds: Sequence[int]) -> Path:
     return work / f"{seeds[0]:09d}-{seeds[-1]:09d}"
 
 
+def _read_done(chunk: Path) -> dict[str, Any] | None:
+    """Return a chunk's ``done.json``, or ``None`` if it is missing or unreadable.
+
+    A chunk whose marker cannot be read (a crash while writing it, a disk error) counts
+    as not done, so a rerun plays it again rather than assembling a broken chunk.
+    """
+    try:
+        done = json.loads((chunk / "done.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(done, dict) or "seeds" not in done:
+        return None
+    return done
+
+
+@contextmanager
+def _locked(work: Path) -> Iterator[None]:
+    """Hold an exclusive lock on a version's work folder (one writer at a time).
+
+    Two ``generate`` runs on one version would play the same chunks, and one could
+    delete a chunk folder the other has just finished; ``assemble`` during a run would
+    publish a partial version. Uses ``flock`` (released when the process dies), where
+    the platform has it.
+
+    Raises
+    ------
+    RuntimeError
+        If another process holds the lock.
+    """
+    try:
+        import fcntl
+    except ImportError:  # no flock (Windows): run unlocked
+        yield
+        return
+    work.mkdir(parents=True, exist_ok=True)
+    with (work / ".lock").open("a") as fh:
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise RuntimeError(f"{work} is in use by another generate or assemble") from None
+        try:
+            yield
+        finally:
+            fcntl.flock(fh, fcntl.LOCK_UN)
+
+
 def _run_chunk(job: tuple[str, list[int], dict[str, Any], str | None]) -> dict[str, Any]:
     folder, seeds, cfg_d, parent_chunk = job
     out = Path(folder)
@@ -549,7 +597,9 @@ def _run_chunk(job: tuple[str, list[int], dict[str, Any], str | None]) -> dict[s
             "reused": parent_chunk,
             "wall_s": time.perf_counter() - t0, "cpu_s": time.process_time() - cpu0,
             **{f"{k}_s": v for k, v in secs.items()}}  # fmt: skip
-    (out / "done.json").write_text(json.dumps(done), encoding="utf-8")
+    tmp = out / "done.json.tmp"  # the marker appears whole or not at all
+    tmp.write_text(json.dumps(done), encoding="utf-8")
+    tmp.replace(out / "done.json")
     return done
 
 
@@ -606,6 +656,8 @@ def generate(
     ValueError
         If a seed is reserved, the folder holds a run with another config, or the
         parent cannot be reused.
+    RuntimeError
+        If another process is generating or assembling this version, or chunks failed.
     """
     seeds = sorted(set(seeds))
     bad = [s for s in seeds if any(a <= s <= b for a, b in S.FORBIDDEN_SEEDS)]
@@ -614,7 +666,13 @@ def generate(
                          f"{S.GENERATION_SEED_START}")  # fmt: skip
     folder = Path(root) / cfg.dataset / cfg.version
     work = _work_dir(folder)
-    work.mkdir(parents=True, exist_ok=True)
+    with _locked(work):
+        return _generate(folder, work, cfg, seeds, workers=workers, progress=progress,
+                         reuse=reuse)  # fmt: skip
+
+
+def _generate(folder: Path, work: Path, cfg: GenConfig, seeds: list[int], *, workers: int,
+              progress: bool, reuse: str | None) -> Path:  # fmt: skip
     cfg_path = work / "config.json"
     if cfg_path.exists():
         if asdict(GenConfig.from_dict(json.loads(cfg_path.read_text()))) != asdict(cfg):
@@ -624,7 +682,7 @@ def generate(
     else:
         cfg_path.write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
     chunks = [seeds[i : i + cfg.chunk] for i in range(0, len(seeds), cfg.chunk)]
-    todo = [c for c in chunks if not (_chunk_dir(work, c) / "done.json").exists()]
+    todo = [c for c in chunks if _read_done(_chunk_dir(work, c)) is None]
     parent_work = _work_dir(folder.parent / reuse) if reuse else None
     if parent_work is not None:
         _reusable(cfg, parent_work)
@@ -632,8 +690,8 @@ def generate(
     def source(c: list[int]) -> str | None:
         if parent_work is None:
             return None
-        done = _chunk_dir(parent_work, c) / "done.json"
-        return str(done.parent) if done.exists() else None
+        chunk = _chunk_dir(parent_work, c)
+        return str(chunk) if _read_done(chunk) is not None else None
 
     jobs = [(str(_chunk_dir(work, c)), list(c), asdict(cfg), source(c)) for c in todo]
     if progress:
@@ -735,17 +793,37 @@ def assemble(folder: str | Path, *, gate_size: int = 2000, parent: str | None = 
     Raises
     ------
     ValueError
-        If it is already assembled or has no finished chunk.
+        If it is already assembled, has no finished chunk, has a chunk whose
+        ``done.json`` cannot be read, or has chunks whose seeds overlap (runs with
+        different seed lists cut the seeds into different chunks).
+    RuntimeError
+        If another process is generating or assembling this version.
     """
     folder = Path(folder)
     if (folder / "card.json").exists():
         raise ValueError(f"{folder} is already assembled (versions are immutable)")
     work = _work_dir(folder)
+    with _locked(work):
+        return _assemble(folder, work, gate_size=gate_size, parent=parent)
+
+
+def _assemble(folder: Path, work: Path, *, gate_size: int, parent: str | None) -> Path:
     cfg = GenConfig.from_dict(json.loads((work / "config.json").read_text()))
     chunks = sorted(p.parent for p in work.glob("*/done.json"))
     if not chunks:
         raise ValueError(f"{folder}: no finished chunks")
-    done = [json.loads((c / "done.json").read_text()) for c in chunks]
+    done_or_none = [_read_done(c) for c in chunks]
+    broken = [c.name for c, d in zip(chunks, done_or_none, strict=True) if d is None]
+    if broken:
+        raise ValueError(f"unreadable done.json in chunk(s) {', '.join(broken)}: rerun "
+                         "generate to play them again")  # fmt: skip
+    done = [d for d in done_or_none if d is not None]
+    spans = seeds_from_chunks(done)
+    for (a0, b0), (a1, b1) in pairwise(spans):
+        if a1 <= b0:
+            raise ValueError(f"chunks {a0}-{b0} and {a1}-{b1} overlap: the same deals "
+                             "would be in the version twice (runs with different seed "
+                             "lists cut different chunks)")  # fmt: skip
     writers = _Writers(folder)
     counts: dict[str, Any] = {"deals": Counter(), "decisions": {}, "unforced": {}}
     test_ids: list[str] = []
