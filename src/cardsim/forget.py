@@ -1,7 +1,8 @@
 """Delete one person's data: ``cardsim data forget`` and ``cardsim data redact``.
 
-A person's hands are the hand-log lines whose ``player`` is their name (any case). They
-are in five places, and :func:`plan_forget` finds every one:
+A person's hands are the hand-log lines whose ``player`` is their name (any case); their
+coach traces (one JSON line per question, ``/data/coach_traces``) carry the same
+``player`` field. They are in five places, and :func:`plan_forget` finds every one:
 
 * ``raw/`` in the bucket: sealed days (gzipped), today's snapshots and conflict copies,
   and the old versions of each (versioning keeps them). Their lines are dropped from
@@ -13,9 +14,13 @@ are in five places, and :func:`plan_forget` finds every one:
   rebuild it with ``cardsim players ... --push``.
 * Local copies (a ``data pull`` mirror, ``results/players``, restored logs): redacted or
   deleted the same way.
-* The Fly volume's ``/data/hand_logs``: not reachable from here.
-  :func:`redact_files` (``cardsim data redact``) does it on the machine, and it must
-  run first, or the shipper puts today's lines back in the next snapshot.
+* The Fly volume's ``/data/hand_logs`` and ``/data/coach_traces``: not reachable from
+  here. :func:`redact_files` (``cardsim data redact``) does it on the machine, and it
+  must run first, or the shipper puts today's lines back in the next snapshot. It
+  rewrites each file under the folder's ``flock`` (:func:`~cardsim.locks.folder_lock`),
+  which the app's writers take too, so a line appended meanwhile is kept.
+* Fly's own daily volume snapshots (kept 5 days by default) can't be redacted: see
+  "Deleting one person's data" in ``docs/deploy.md``.
 
 Nothing changes without ``apply``. Applying needs a key that can delete: the owner's
 ``aws login`` session, not the app's or the laptop's key. The deletion is logged in
@@ -34,6 +39,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from cardsim.locks import folder_lock
 from cardsim.storage import ObjectStore, gzip_bytes, sha256
 
 __all__ = [
@@ -53,16 +59,36 @@ _RAW = "raw/"
 _HUMAN = "derived/human/"
 _PLAYERS = "derived/players/"
 
+REDACT_LOCK_TIMEOUT = 30.0
+"""float: Seconds ``redact`` waits for a folder's lock (writers hold it for one append)."""
+
 
 def _matches(line: bytes, name: str) -> str | None:
-    """Return the line's hand id if it is a record of ``name``'s, else ``None``."""
+    """Return the line's hand id (``""`` for a coach trace) if it is ``name``'s, else ``None``."""
     try:
         rec = json.loads(line)
     except ValueError:
         return None
     if isinstance(rec, dict) and str(rec.get("player", "")).casefold() == name.casefold():
-        return str(rec.get("hand_id", ""))
+        return str(rec.get("hand_id") or "")
     return None
+
+
+def _redact(data: bytes, name: str) -> tuple[bytes, set[str], int]:
+    """Return ``(kept bytes, hand ids dropped, other records dropped)``.
+
+    The other records are coach traces, which have no ``hand_id``.
+    """
+    kept, ids, other = [], set(), 0
+    for line in data.splitlines(keepends=True):
+        hand = _matches(line, name)
+        if hand is None:
+            kept.append(line)
+        elif hand:
+            ids.add(hand)
+        else:
+            other += 1
+    return b"".join(kept), ids, other
 
 
 def redact(data: bytes, name: str) -> tuple[bytes, set[str]]:
@@ -80,14 +106,8 @@ def redact(data: bytes, name: str) -> tuple[bytes, set[str]]:
     tuple
         ``(kept bytes, hand ids dropped)``.
     """
-    kept, ids = [], set()
-    for line in data.splitlines(keepends=True):
-        hand = _matches(line, name)
-        if hand is None:
-            kept.append(line)
-        else:
-            ids.add(hand)
-    return b"".join(kept), ids
+    kept, ids, _ = _redact(data, name)
+    return kept, ids
 
 
 def _is_gz(key: str) -> bool:
@@ -122,6 +142,8 @@ class ForgetPlan:
         The player.
     hands : set of str
         Hand ids of theirs found anywhere.
+    traces : int
+        Their coach-trace records (lines without a hand id) in local files.
     replace : dict
         Key -> (redacted body, metadata) for current versions that held their lines.
     purge : list of (str, str or None)
@@ -138,16 +160,22 @@ class ForgetPlan:
 
     name: str
     hands: set[str] = field(default_factory=set)
+    traces: int = 0
     replace: dict[str, tuple[bytes, dict[str, str]]] = field(default_factory=dict)
     purge: list[tuple[str, str | None]] = field(default_factory=list)
     manifest: bytes | None = None
     local_redact: dict[Path, bytes] = field(default_factory=dict)
     local_delete: list[Path] = field(default_factory=list)
 
+    @property
+    def found(self) -> bool:
+        """Whether anything of theirs was found (hands or coach traces)."""
+        return bool(self.hands or self.traces or self.replace or self.local_redact)
+
     def summary(self) -> str:
         """Return what the plan changes, in a few lines."""
         purged = len(self.purge)
-        lines = [f"{self.name}: {len(self.hands)} hand(s)",
+        lines = [f"{self.name}: {len(self.hands)} hand(s), {self.traces} coach trace(s)",
                  f"  bucket: {len(self.replace)} object(s) redacted, {purged} version(s) "
                  f"deleted for good" + (", MANIFEST rewritten" if self.manifest else ""),
                  f"  local: {len(self.local_redact)} file(s) redacted, "
@@ -166,9 +194,10 @@ def _local(plan: ForgetPlan, paths: list[Path]) -> None:
         if n.endswith(".jsonl") or _is_gz(n):
             data = f.read_bytes()
             raw = gzip.decompress(data) if _is_gz(n) else data
-            kept, ids = redact(raw, plan.name)
-            if ids:
+            kept, ids, other = _redact(raw, plan.name)
+            if ids or other:
                 plan.hands |= ids
+                plan.traces += other
                 plan.local_redact[f] = gzip_bytes(kept) if _is_gz(n) else kept
     for f in sorted(x for x in files if x.is_file()):
         n = f.name
@@ -190,8 +219,8 @@ def plan_forget(store: ObjectStore | None, name: str, *,
     name : str
         The player (compared ignoring case).
     local : list of str or Path
-        Local files or folders to redact too (hand-log JSONL, a pulled mirror, a
-        ``cardsim players`` output folder).
+        Local files or folders to redact too (hand-log or coach-trace JSONL, a pulled
+        mirror, a ``cardsim players`` output folder).
 
     Returns
     -------
@@ -203,8 +232,8 @@ def plan_forget(store: ObjectStore | None, name: str, *,
         for key, vid, latest in list(store.versions(_RAW)):  # type: ignore[attr-defined]
             data = store.get_version(key, vid)  # type: ignore[attr-defined]
             raw = gzip.decompress(data) if _is_gz(key) else data
-            kept, ids = redact(raw, name)
-            if not ids:
+            kept, ids, other = _redact(raw, name)
+            if not ids and not other:
                 continue
             plan.hands |= ids
             if latest:
@@ -273,14 +302,24 @@ def apply_forget(store: ObjectStore | None, plan: ForgetPlan, *,
             store.put(f"{_HUMAN}MANIFEST.sha256", plan.manifest)
         log = store.get(DELETIONS_KEY) if store.head(DELETIONS_KEY) is not None else b""
         store.put(DELETIONS_KEY, log + (json.dumps(entry, sort_keys=True) + "\n").encode())
-    for path, body in plan.local_redact.items():
-        st = path.stat()
-        tmp = path.with_name(path.name + ".forget")
-        tmp.write_bytes(body)
-        os.chmod(tmp, st.st_mode & 0o7777)
-        if hasattr(os, "chown") and os.geteuid() == 0:  # as root over fly ssh: keep the
-            os.chown(tmp, st.st_uid, st.st_gid)  # app's ownership, so it can still append
-        tmp.replace(path)
+    for path in plan.local_redact:
+        # Read and replace under the folder's lock, which the app's writers take for each
+        # append: a line written since the plan was made is in this read, and none can
+        # land between the read and the replace.
+        with folder_lock(path.parent, REDACT_LOCK_TIMEOUT, required=True):
+            data = path.read_bytes()
+            gz = _is_gz(path.name)
+            kept, ids, _ = _redact(gzip.decompress(data) if gz else data, plan.name)
+            plan.hands |= ids
+            body = gzip_bytes(kept) if gz else kept
+            plan.local_redact[path] = body
+            st = path.stat()
+            tmp = path.with_name(path.name + ".forget")
+            tmp.write_bytes(body)
+            os.chmod(tmp, st.st_mode & 0o7777)
+            if hasattr(os, "chown") and os.geteuid() == 0:  # as root over fly ssh: keep
+                os.chown(tmp, st.st_uid, st.st_gid)  # the app's ownership, so it appends
+            tmp.replace(path)
         side = path.with_name(path.name + ".meta")  # a pulled mirror's metadata
         if side.is_file():
             raw = gzip.decompress(body) if _is_gz(path.name) else body
@@ -294,12 +333,15 @@ def apply_forget(store: ObjectStore | None, plan: ForgetPlan, *,
 
 
 def redact_files(paths: list[str | Path], name: str, *, apply: bool = False) -> ForgetPlan:
-    """Redact local hand-log files only (the Fly volume: ``cardsim data redact``).
+    """Redact local hand-log and coach-trace files only (the Fly volume: ``data redact``).
+
+    Each file is re-read and replaced under its folder's ``flock``, so a record the app
+    appends while this runs is kept (and dropped too if it is theirs).
 
     Parameters
     ----------
     paths : list of str or Path
-        Files or folders.
+        Files or folders (hosted: ``/data/hand_logs`` and ``/data/coach_traces``).
     name : str
         The player.
     apply : bool, default False
