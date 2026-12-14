@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import json
 import threading
 import time
 from pathlib import Path
@@ -259,6 +260,83 @@ def test_a_hanging_store_blocks_nothing(tmp_path: Path) -> None:
     store.release.set()
 
 
+class FlakyStore(CountingStore):
+    """Fails its first ``fails`` calls (a network outage), then works."""
+
+    def __init__(self, root: Path, fails: int) -> None:
+        super().__init__(root)
+        self.fails = fails
+
+    def _maybe_fail(self) -> None:
+        if self.fails > 0:
+            self.fails -= 1
+            raise OSError("connection reset")
+
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+        self._maybe_fail()
+        super().put(key, data, meta)
+
+    def head(self, key: str) -> Any:
+        self._maybe_fail()
+        return super().head(key)
+
+
+def test_a_store_that_recovers_gets_everything_on_the_next_pass(tmp_path: Path) -> None:
+    folder = _folder(tmp_path)
+    store = FlakyStore(tmp_path / "bucket", fails=100)
+    sh = _shipper(store, folder, snapshot_every=0)
+    sh.ship_once(force=True)
+    assert sh.errors == 2 and not store.puts  # sealing and the snapshot both failed
+    store.fails = 0
+    sh.ship_once(force=True)
+    for day in ("2026-12-11", "2026-12-12"):
+        assert gzip.decompress(store.get(sealed_key("production", day))) == DAYS[day]
+    assert store.get(snapshot_key("production", TODAY)) == DAYS[TODAY]
+    assert sh.errors == 2
+
+
+class BadReadBackStore(CountingStore):
+    """Stores sealed days, but reads them back the wrong size (a torn upload)."""
+
+    def head(self, key: str) -> Any:
+        info = super().head(key)
+        if info is not None and key.endswith(".gz") and self.lie:
+            return type(info)(info.key, info.size - 1, info.meta)
+        return info
+
+    lie = True
+
+
+def test_a_sealed_day_that_does_not_read_back_is_an_error_and_retried(tmp_path: Path) -> None:
+    folder = _folder(tmp_path)
+    store = BadReadBackStore(tmp_path / "bucket")
+    sh = _shipper(store, folder, snapshot_every=0)
+    sh.ship_once(force=True)
+    assert sh.errors == 1 and not sh._sealed  # not marked sealed, so it is tried again
+    store.lie = False
+    sh.ship_once(force=True)
+    assert sh.errors == 1
+    assert set(sh._sealed) == {"2026-12-11", "2026-12-12"}
+
+
+def test_each_later_change_to_a_sealed_day_gets_its_own_conflict_copy(tmp_path: Path) -> None:
+    folder = _folder(tmp_path)
+    store = CountingStore(tmp_path / "bucket")
+    sh = _shipper(store, folder)
+    sh.ship_once(force=True)
+    key = sealed_key("production", "2026-12-12")
+    day = folder / "2026-12-12.jsonl"
+    for n in (1, 2):
+        day.write_bytes(day.read_bytes() + b'{"late":%d}\n' % n)
+        sh.ship_once()
+        assert gzip.decompress(store.get(f"{key}.conflict-{n}")) == day.read_bytes()
+    _shipper(store, folder).ship_once()  # a restart finds both and uploads nothing new
+    assert store.head(f"{key}.conflict-3") is None
+    restored = restore(store, tmp_path / "back")
+    assert (tmp_path / "back" / "2026-12-12.jsonl").read_bytes() == day.read_bytes()
+    assert len(restored) == 3
+
+
 def test_on_write_errors_are_contained(tmp_path: Path) -> None:
     def boom() -> None:
         raise RuntimeError("no")
@@ -376,6 +454,66 @@ def test_aws_policies_never_allow_delete() -> None:
         "arn:aws:s3:::b",
         "arn:aws:s3:::b/raw/*",
     }
+
+
+def test_aws_policies_hold_on_a_mocked_account(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The two keys' policies, enforced by moto's IAM: what each key can and cannot do."""
+    moto = pytest.importorskip("moto")
+    from moto.core import set_initial_no_auth_action_count
+
+    for k, v in {"AWS_ACCESS_KEY_ID": "test", "AWS_SECRET_ACCESS_KEY": "test",
+                 "AWS_DEFAULT_REGION": "us-east-1"}.items():  # fmt: skip
+        monkeypatch.setenv(k, v)
+    for k in ("AWS_ENDPOINT_URL_S3", "AWS_PROFILE", "AWS_SESSION_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    aws, bucket = _aws_script(), "cardsim-iam-test"
+    import boto3
+
+    def code(call: Any, **kw: Any) -> str:
+        try:
+            call(Bucket=bucket, **kw)
+        except ClientError as exc:
+            return str(exc.response["Error"]["Code"])
+        return "ok"
+
+    # The first 8 calls (the setup, as the admin) are not checked; every later one is.
+    @moto.mock_aws
+    @set_initial_no_auth_action_count(8)
+    def run() -> dict[str, str]:
+        s3, iam = boto3.client("s3"), boto3.client("iam")
+        s3.create_bucket(Bucket=bucket)
+        s3.put_bucket_versioning(Bucket=bucket, VersioningConfiguration={"Status": "Enabled"})
+        keys = {}
+        for user, policy in (("shipper", aws.shipper_policy(bucket)),
+                             ("laptop", aws.laptop_policy(bucket))):  # fmt: skip
+            iam.create_user(UserName=user)
+            iam.put_user_policy(UserName=user, PolicyName="p", PolicyDocument=json.dumps(policy))
+            k = iam.create_access_key(UserName=user)["AccessKey"]
+            keys[user] = boto3.client("s3", aws_access_key_id=k["AccessKeyId"],
+                                      aws_secret_access_key=k["SecretAccessKey"])  # fmt: skip
+        ship, lap = keys["shipper"], keys["laptop"]
+        vid = ship.put_object(Bucket=bucket, Key="raw/a", Body=b"1")["VersionId"]
+        lap.put_object(Bucket=bucket, Key="derived/a", Body=b"1")
+        return {
+            "ship get raw": code(ship.get_object, Key="raw/a"),
+            "ship put derived": code(ship.put_object, Key="derived/b", Body=b"1"),
+            "ship put generated": code(ship.put_object, Key="generated/b", Body=b"1"),
+            "ship get derived": code(ship.get_object, Key="derived/a"),
+            "ship delete": code(ship.delete_object, Key="raw/a"),
+            "ship delete version": code(ship.delete_object, Key="raw/a", VersionId=vid),
+            "lap put generated": code(lap.put_object, Key="generated/b", Body=b"1"),
+            "lap get raw": code(lap.get_object, Key="raw/a"),
+            "lap get version": code(lap.get_object, Key="raw/a", VersionId=vid),
+            "lap put raw": code(lap.put_object, Key="raw/b", Body=b"1"),
+            "lap put admin": code(lap.put_object, Key="admin/deletions.jsonl", Body=b"1"),
+            "lap delete": code(lap.delete_object, Key="derived/a"),
+            "lap delete version": code(lap.delete_object, Key="raw/a", VersionId=vid),
+        }
+
+    got = run()
+    allowed = {"ship get raw", "lap put generated", "lap get raw", "lap get version"}
+    assert {k for k, v in got.items() if v == "ok"} == allowed, got
+    assert all(v == "AccessDenied" for k, v in got.items() if k not in allowed), got
 
 
 def test_aws_env_file_keeps_other_lines(tmp_path: Path) -> None:

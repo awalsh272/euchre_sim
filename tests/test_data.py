@@ -348,6 +348,55 @@ def test_check_finds_dataset_level_problems(rows: Any, tmp_path: Path) -> None:
     assert "under split=val" in msgs and "is not listed" in msgs
 
 
+def _copy_deals(root: Path) -> None:
+    """Two chunks holding the same deals: the train deals file twice."""
+    src = root / "deals/split=train/part-00000.parquet"
+    (root / "deals/split=train/part-00001.parquet").write_bytes(src.read_bytes())
+
+
+def _card(**edits: Any) -> Any:
+    def fn(root: Path) -> None:
+        card = json.loads((root / "card.json").read_text())
+        card.update(edits)
+        (root / "card.json").write_text(json.dumps(card))
+
+    return fn
+
+
+def _card_rules(root: Path) -> None:
+    card = json.loads((root / "card.json").read_text())
+    card["rules"] = {**card["rules"], "stick_the_dealer": not card["rules"].get(
+        "stick_the_dealer", False)}  # fmt: skip
+    (root / "card.json").write_text(json.dumps(card))
+
+
+def _card_lists_a_missing_file(root: Path) -> None:
+    card = json.loads((root / "card.json").read_text())
+    card["files"]["decisions/split=val/kind=bid/part-00009.parquet"] = "0" * 64
+    (root / "card.json").write_text(json.dumps(card))
+
+
+@pytest.mark.parametrize(
+    ("tamper", "expect"),
+    [
+        (_copy_deals, "is repeated"),
+        (_card(seed_ranges=[[SEEDS[0], SEEDS[0] + 1]]), "seed_ranges"),
+        (_card_rules, "rules differ from the card"),
+        (_card_lists_a_missing_file, "does not exist"),
+        (lambda root: (root / "MANIFEST.sha256").unlink(), "missing"),
+        (lambda root: (root / "card.json").write_text("{"), "card.json"),
+    ],
+)
+def test_check_finds_more_dataset_level_problems(
+    rows: Any, tmp_path: Path, tamper: Any, expect: str
+) -> None:
+    root = write_dataset(tmp_path / "ds", *rows)
+    tamper(root)
+    report = check_paths([root])
+    assert not report.ok
+    assert expect in _messages(report)
+
+
 def test_check_finds_a_deal_that_does_not_replay(rows: Any, tmp_path: Path) -> None:
     root = write_dataset(tmp_path / "ds", *rows)
     path = sorted((root / "deals").rglob("*.parquet"))[0]

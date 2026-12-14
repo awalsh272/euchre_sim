@@ -108,6 +108,50 @@ def test_a_failing_chunk_does_not_stop_the_others(
     assert len(list(work.glob("*/done.json"))) == 3
 
 
+def test_a_broken_done_marker_is_played_again(tmp_path: Path) -> None:
+    cfg = _cfg(chunk=2)
+    seeds = range(SEED, SEED + 4)
+    folder = generate(tmp_path, cfg, seeds, progress=False)
+    work = folder.parent / "_work" / "v1"
+    marker = sorted(work.glob("*/done.json"))[0]
+    marker.write_text('{"seeds": [1000000, ')  # a crash while the marker was written
+    with pytest.raises(ValueError, match=r"unreadable done\.json"):
+        assemble(folder)
+    assert not (folder / "card.json").exists()
+    generate(tmp_path, cfg, seeds, progress=False)  # replays that chunk only
+    assert json.loads(marker.read_text())["seeds"] == [SEED, SEED + 1]
+    assert not list(work.glob("*/done.json.tmp"))
+    assemble(folder)
+    assert check_paths([folder]).ok
+
+
+def test_overlapping_chunks_are_refused(tmp_path: Path) -> None:
+    cfg = _cfg(chunk=2)
+    folder = generate(tmp_path, cfg, range(SEED, SEED + 4), progress=False)
+    # The same config over a shifted seed list cuts other chunks: 1000001-1000002 holds
+    # deals the first run's chunks already have.
+    generate(tmp_path, cfg, range(SEED + 1, SEED + 3), progress=False)
+    with pytest.raises(ValueError, match="overlap"):
+        assemble(folder)
+
+
+def test_one_writer_per_version(tmp_path: Path) -> None:
+    fcntl = pytest.importorskip("fcntl")
+    cfg = _cfg(chunk=2)
+    work = tmp_path / "2h-test" / "_work" / "v1"
+    work.mkdir(parents=True)
+    with (work / ".lock").open("a") as other:  # another run holds the version
+        fcntl.flock(other, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(RuntimeError, match="in use"):
+            generate(tmp_path, cfg, range(SEED, SEED + 2), progress=False)
+        with pytest.raises(RuntimeError, match="in use"):
+            assemble(tmp_path / "2h-test" / "v1")
+        fcntl.flock(other, fcntl.LOCK_UN)
+    assert not list(work.glob("*/done.json"))
+    generate(tmp_path, cfg, range(SEED, SEED + 2), progress=False)  # free again
+    assert len(list(work.glob("*/done.json"))) == 1
+
+
 BIDS = {"bid_n_worlds": 16}
 LABELS = ("action", "legal", "ev", "ev_se", "tricks", "p_make", "pimc_action", "value",
           "ev_lost", "grade", "label_seed", "worlds", "pass_mode", "suit_rule")  # fmt: skip

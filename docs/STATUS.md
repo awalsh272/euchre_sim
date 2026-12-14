@@ -147,6 +147,18 @@ On `develop`, not released yet (for the next release after 0.10.1):
   - Luckiest: Dad (+0.25 a hand). Unluckiest: Mom (−0.24).
   - Most AI use: casey (2.3 a hand); Dad 0.5; Mom none.
   - No four-handed league: only the test player has played it.
+- `feature/data-pipeline-audit`: an audit of the data pipeline against data-engineering
+  practice, at the owner's request: [docs/data_pipeline_audit.md](data_pipeline_audit.md)
+  (a verdict per stage, a scorecard and 12 gaps ranked with fixes and estimates).
+  Fixed here: `generate` and `assemble` take a lock on the version's work folder;
+  `done.json` is written atomically and an unreadable one replays its chunk;
+  `assemble` refuses chunks whose seeds overlap. 14 new tests for failure paths,
+  including the two IAM policies enforced on moto. **Left open, in order:**
+  - alerting when the shipper fails;
+  - `assemble` and `data check` measured at full scale on a copy of v1;
+  - `forget` covering the volume's coach traces and Fly volume snapshots;
+  - statistical checks and drift between versions;
+  - gating `data push` on `data check`.
 - `feature/exclude-test-player`: `cardsim players` leaves Claude's test player
   `overlord_claudius` out of grading and the stats by default (`TEST_PLAYERS`;
   `--keep-test-players`, `--exclude NAME`), at the owner's request. Its graded rows

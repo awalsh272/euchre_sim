@@ -113,6 +113,26 @@ def test_grade_all_caches(logs: Path, tmp_path: Path) -> None:
     assert sorted(names) == [f"{newer['hand_id']}-{newer['seq']}-w10-review-2.parquet"] * 2
 
 
+def test_grade_all_regrades_a_torn_file_and_skips_a_bad_record(
+    logs: Path, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    pytest.importorskip("pyarrow")
+    hands = load_hands(logs)[:2]
+    g1 = grade_all(hands, tmp_path, n_samples=10)
+    torn = next(tmp_path.glob(f"decisions/variant=*/{hands[0]['hand_id']}-*.parquet"))
+    torn.write_bytes(torn.read_bytes()[:100])  # a cache file cut short
+    calls: list[tuple[int, int]] = []
+    g2 = grade_all(hands, tmp_path, n_samples=10, progress=lambda d, t: calls.append((d, t)))
+    assert calls == [(1, 1)] and g2 == g1  # only the torn hand is graded again
+    bad = {**hands[1], "hand_id": "broken", "actions": [[0, 999]]}  # not a legal move
+    with caplog.at_level("WARNING"):
+        g3 = grade_all([hands[0], bad], tmp_path, n_samples=10)
+    assert set(g3) == {hands[0]["hand_id"]}  # left out, not fatal...
+    assert "hand broken not graded" in caplog.text  # ...and only a log line says so
+    assert not list(tmp_path.glob("*/variant=*/broken-*"))
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
 def test_player_stats_and_page(logs: Path, tmp_path: Path) -> None:
     pytest.importorskip("pyarrow")  # grading writes decision-table rows
     data = build_players(logs, tmp_path, n_samples=10, workers=1)
