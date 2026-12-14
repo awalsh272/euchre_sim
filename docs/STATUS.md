@@ -36,6 +36,15 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.10.1):
 
+- `fix/tracker-double-reveal` (**a game bug**, found while making larger synthetic logs):
+  in two-handed play, when a trick ends with both players' stacks turning up, the
+  tracker re-dealt the hidden cards after the first reveal, while the card the opponent
+  must hold could still be under the other, unconfirmed stack; with the opponent shown
+  out of a suit, it found "no deal of the hidden cards fits what has been seen" and the
+  move failed. About 3 hands in 1,000 of random play hit it (seeds 69, 140, 151). The
+  re-deal now waits until every card turned up is known. 0 failures in 10,000 random
+  hands; advice is unchanged (its seed and worlds depend only on the player's view and
+  the events). Worth a hotfix release.
 - `feature/decision-datasets` (ML data step D1): `cardsim.data.generate` and
   `cardsim data generate` / `assemble` / `push`: the `2h-mix` self-play generator (PIMC
   against PIMC, heuristic or guide-rules bots, ε = 0.1 random card plays), PIMC labels
