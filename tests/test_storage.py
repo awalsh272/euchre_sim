@@ -22,6 +22,7 @@ from cardsim.storage import (
     sealed_key,
     sha256,
     snapshot_key,
+    sync_folder,
 )
 from cardsim.web.hand_log import HandLog
 from cardsim.web.log_shipper import LogShipper
@@ -420,3 +421,25 @@ def test_snapshot_gap_counts_wall_clock_time(
     assert store.get(snap) == DAYS[TODAY] * 2
     monkeypatch.undo()
     assert sh.close()
+
+
+def test_sync_folder_replaces_changes_and_reports_leftovers(tmp_path: Path) -> None:
+    src, store = tmp_path / "src", LocalStore(tmp_path / "bucket")
+    (src / "a").mkdir(parents=True)
+    (src / "a" / "x.parquet").write_bytes(b"x1")
+    (src / "y.json").write_bytes(b"y1")
+    (src / "_work").mkdir()
+    (src / "_work" / "z").write_bytes(b"skip")
+    up, stale = sync_folder(store, src, "derived/human")
+    assert up == ["derived/human/a/x.parquet", "derived/human/y.json",
+                  "derived/human/MANIFEST.sha256"] and stale == []  # fmt: skip
+    assert sync_folder(store, src, "derived/human") == ([], [])  # nothing changed
+    (src / "y.json").write_bytes(b"y2")  # rebuilt: replaced, not refused
+    (src / "a" / "x.parquet").unlink()
+    up, stale = sync_folder(store, src, "derived/human")
+    assert up == ["derived/human/y.json", "derived/human/MANIFEST.sha256"]
+    assert stale == ["derived/human/a/x.parquet"]  # cannot delete: left out of the manifest
+    assert store.get("derived/human/y.json") == b"y2"
+    assert store.get("derived/human/MANIFEST.sha256").decode().endswith("  y.json\n")
+    up, _ = sync_folder(store, src, "derived/p", names=["y.json"])
+    assert up == ["derived/p/y.json", "derived/p/MANIFEST.sha256"]

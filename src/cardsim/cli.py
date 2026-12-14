@@ -727,6 +727,29 @@ def cmd_players(args: argparse.Namespace) -> None:
         line += f"  gives up {lost:.3f}/decision" if lost is not None else ""
         print(line)
     print(f"wrote {Path(args.out) / 'players.html'} and players.json")
+    if args.push:
+        _push_players(Path(args.out), args.to)
+
+
+def _push_players(out: Path, to: str | None) -> None:
+    """Check the graded rows, then mirror them and the stats to the bucket's ``derived/``."""
+    from cardsim.storage import open_store, sync_folder
+
+    store = open_store(to)
+    graded = out / "graded"
+    if graded.is_dir():
+        from cardsim.data.check import check_paths
+
+        report = check_paths([graded])
+        if not report.ok:
+            raise SystemExit(f"not pushed: the graded rows fail the check\n{report.summary()}")
+        up, stale = sync_folder(store, graded, "derived/human")
+        print(f"derived/human/: {len(up)} file(s) uploaded ({report.summary()})")
+        if stale:
+            print(f"  {len(stale)} older object(s) there are no longer graded (left out of "
+                  f"MANIFEST.sha256; nothing can delete them)")  # fmt: skip
+    up, _ = sync_folder(store, out, "derived/players", names=("players.json", "players.html"))
+    print(f"derived/players/: {len(up)} file(s) uploaded")
 
 
 def _stop_on_sigterm() -> None:
@@ -1211,6 +1234,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--workers", type=int, default=1, help="processes grading at once")
     sp.add_argument("--no-grade", action="store_true", help="base stats only (fast)")
     sp.add_argument("--json", action="store_true", help="print the stats as JSON")
+    sp.add_argument("--push", action="store_true",
+                    help="then upload the graded rows to derived/human/ and the stats to "
+                         "derived/players/ in the bucket (checked first; needs the storage "
+                         "extra and a key that writes derived/)")  # fmt: skip
+    sp.add_argument("--to", help="with --push: s3://bucket[/prefix] or a folder (default "
+                                 "$CARDSIM_STORE, else s3://$BUCKET_NAME)")  # fmt: skip
     sp.set_defaults(func=cmd_players)
 
     sp = sub.add_parser("data", help="hand-log storage and decision datasets")

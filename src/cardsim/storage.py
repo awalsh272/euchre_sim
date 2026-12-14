@@ -36,7 +36,7 @@ import hashlib
 import io
 import os
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -54,6 +54,7 @@ __all__ = [
     "sealed_key",
     "sha256",
     "snapshot_key",
+    "sync_folder",
 ]
 
 SEALED_PREFIX = "raw/hand_logs"
@@ -384,6 +385,70 @@ def push_folder(
         store.put(key, data)
         uploaded.append(key)
     return uploaded
+
+
+def sync_folder(
+    store: ObjectStore,
+    folder: str | Path,
+    prefix: str,
+    *,
+    names: Iterable[str] | None = None,
+    manifest: str = "MANIFEST.sha256",
+) -> tuple[list[str], list[str]]:
+    """Mirror a rebuildable folder under ``prefix``: upload what changed, then a manifest.
+
+    For ``derived/``, which is rebuilt from ``raw/``: an object whose content differs is
+    replaced (the bucket keeps the old version for 30 days), unchanged ones are skipped.
+    The manifest (``"<sha256>  <path>"`` per file, every file of the folder) goes up
+    last, so it always lists a complete set. No key can delete, so an object under
+    ``prefix`` that the folder no longer has stays; it is left out of the manifest and
+    returned, and readers go by the manifest.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        Where to.
+    folder : str or Path
+        The folder (names starting with ``_`` or ending in ``.tmp`` are skipped).
+    prefix : str
+        Key prefix, e.g. ``"derived/human"``.
+    names : iterable of str, optional
+        Only these files (paths relative to ``folder``); default every file.
+    manifest : str, default "MANIFEST.sha256"
+        Name of the manifest under ``prefix``.
+
+    Returns
+    -------
+    tuple of list of str
+        ``(uploaded, stale)``: keys written (the manifest included) and keys under
+        ``prefix`` that are no longer in the folder.
+    """
+    folder, prefix = Path(folder), prefix.strip("/")
+    rels = sorted(p.relative_to(folder).as_posix() for p in folder.rglob("*")
+                  if p.is_file() and not p.name.endswith(".tmp") and p.name != manifest
+                  and not any(part.startswith("_")
+                              for part in p.relative_to(folder).parts))  # fmt: skip
+    if names is not None:
+        wanted = set(names)
+        rels = [r for r in rels if r in wanted]
+    uploaded, lines = [], []
+    for rel in rels:
+        key, data = f"{prefix}/{rel}", (folder / rel).read_bytes()
+        digest = sha256(data)
+        lines.append(f"{digest}  {rel}\n")
+        info = store.head(key)
+        if info is None or info.meta.get("sha256") != digest:
+            store.put(key, data)
+            uploaded.append(key)
+    key = f"{prefix}/{manifest}"
+    body = "".join(lines).encode()
+    info = store.head(key)
+    if info is None or info.meta.get("sha256") != sha256(body):
+        store.put(key, body)
+        uploaded.append(key)
+    keep = {f"{prefix}/{r}" for r in rels} | {key}
+    stale = [o.key for o in store.list(prefix + "/") if o.key not in keep]
+    return uploaded, stale
 
 
 # ---------------------------------------------------------------------- pull and restore

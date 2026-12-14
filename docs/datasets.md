@@ -187,6 +187,16 @@ counts as graded once its decisions file exists, and a later copy of a hand (hig
 `seq`) replaces the older files. The player stats are computed from these rows
 (`positions_from_rows`); `cardsim data check results/players/graded` checks them.
 
+`cardsim players ... --push` (with the laptop key from `.env` and the `storage` extra)
+then checks the rows and mirrors them to the bucket: `graded/` to `derived/human/`
+(`deals/`, `decisions/` and a `MANIFEST.sha256` written last) and `players.json` /
+`players.html` to `derived/players/`. `derived/` is rebuilt from `raw/`, so a changed
+file is replaced (the bucket keeps the old version 30 days), unlike `generated/`. No key
+can delete, so a file the laptop pruned (an older copy of a re-logged hand) stays in
+the bucket: it is left out of the manifest and the push says how many there are;
+readers go by the manifest. `derived/human/` holds player names, as `raw/` does
+(`cardsim data forget` covers both).
+
 ## `reference`
 
 Independent labels for test decisions, joined by `decision_id`: `ref_ev`, `ref_ev_se`

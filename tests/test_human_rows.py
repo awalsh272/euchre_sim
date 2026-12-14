@@ -44,11 +44,16 @@ def _play(folder: Path, variant: str, seed: int, undos: int) -> None:
 
 
 @pytest.fixture(scope="module")
-def hands(tmp_path_factory: pytest.TempPathFactory) -> dict[str, dict]:
+def logs(tmp_path_factory: pytest.TempPathFactory) -> Path:
     d = tmp_path_factory.mktemp("logs")
     _play(d, "two_handed", seed=5, undos=2)
     _play(d, "four_handed", seed=7, undos=2)
-    return {h["variant"]: h for h in load_hands(d)}
+    return d
+
+
+@pytest.fixture(scope="module")
+def hands(logs: Path) -> dict[str, dict]:
+    return {h["variant"]: h for h in load_hands(logs)}
 
 
 @pytest.mark.parametrize("variant", ["two_handed", "four_handed"])
@@ -122,3 +127,25 @@ def test_tables_pass_the_check(hands: dict[str, dict], tmp_path: Path) -> None:
         tmp_path / "decisions" / "variant=four_handed" / "x.parquet"
     )
     assert not check_paths([tmp_path]).ok  # a row under the wrong variant= folder
+
+
+def test_players_push_mirrors_rows_and_stats(
+    logs: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pytest.importorskip("boto3")
+    from cardsim.cli import main
+    from cardsim.storage import LocalStore
+
+    bucket = tmp_path / "bucket"
+    args = ["players", str(logs), "--out", str(tmp_path / "out"), "--samples", "10",
+            "--push", "--to", str(bucket)]  # fmt: skip
+    main(args)
+    out = capsys.readouterr().out
+    assert "derived/human/: 5 file(s) uploaded (OK" in out and "derived/players/: 3" in out
+    store = LocalStore(bucket)
+    keys = [o.key for o in store.list("derived/")]
+    assert "derived/players/players.json" in keys and "derived/human/MANIFEST.sha256" in keys
+    assert len([k for k in keys if k.startswith("derived/human/decisions/variant=")]) == 2
+    assert check_paths([bucket / "derived" / "human"]).ok
+    main(args)  # a rerun: the rows are unchanged, only the stats' timestamp
+    assert "derived/human/: 0 file(s)" in capsys.readouterr().out
