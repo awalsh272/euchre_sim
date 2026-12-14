@@ -1,5 +1,9 @@
 # Study results schema (version 1.3)
 
+This page is the bid **studies'** output (`cardsim study`). Decisions from play (people in
+the web app, bots and the solver's self-play), with labels for training and analytics,
+are in the decision tables: [datasets.md](datasets.md).
+
 `uv run cardsim study` (or `cardsim.analysis.study.run_study`) writes one folder per run:
 
 ```

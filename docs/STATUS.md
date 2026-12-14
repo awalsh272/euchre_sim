@@ -79,6 +79,21 @@ On `develop`, not released yet (for the next release after 0.10.1):
   objects it cannot delete, since no key deletes). Names go to `derived/` as they are in
   `raw/` (the owner's open question, settled on the simpler choice; `forget` must cover
   both).
+  **Done on the bucket** (2026-12-13): the 18 production hands (5 players, 223
+  decisions at 200 worlds, passing `data check`) graded and pushed; the bucket's 36
+  files match the laptop's by SHA-256. The logs were restored to
+  `results/prod/hand_logs` (gitignored; `data/` is not).
+- `feature/forget` (ML data step S4): `cardsim data forget NAME` finds one person's
+  hands (the hand log's `player`, any case) in `raw/` (every version), `derived/human/`,
+  `derived/players/` and local copies; a dry run by default, `--apply` (the owner's
+  `aws login`, `CARDSIM_FORGET_SALT`) drops their lines byte-exactly (sealed days
+  re-gzipped with a new `raw_sha256`), deletes every version that held them, and logs a
+  salted hash to `admin/deletions.jsonl`. `cardsim data redact` does the volume over
+  `fly ssh` (first, keeping file ownership; works once a release ships it). Procedure in
+  `docs/deploy.md`. A dry run on the real bucket for `overlord_claudius` found its 3
+  hands: 2 objects to redact, 11 versions to delete, 8 local files. Not run for real:
+  nobody has asked. `docs/results_schema.md` now points to the decision tables, which
+  ends S3.
 
 Released and deployed **0.10.1** (tag `v0.10.1`, deployed 2026-12-13, run 49163207265):
 the log shipper's snapshot gap in wall-clock time (PR #90), and a deterministic
@@ -1072,7 +1087,7 @@ shipping with `play-web --ship-logs`, pull and restore (done), S2b the bucket on
 instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; live
 since 0.10.0); S3
 human rows and `cardsim players` on the decision table (parity with today's
-`players.json`; rows and parity done, `feature/decision-table`; `derived/` push left); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
+`players.json`; done); S4 `cardsim data forget` (built, `feature/forget`); D1 the two-handed generator (`2h-mix`: PIMC
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
 400-world reference labels on test; built, `feature/decision-datasets`) and v1, 1M
 plays (~55k deals);

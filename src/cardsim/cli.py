@@ -665,6 +665,50 @@ def cmd_data_push(args: argparse.Namespace) -> None:
     print(f"uploaded {len(keys)} file(s) to {prefix}/")
 
 
+def cmd_data_forget(args: argparse.Namespace) -> None:
+    """Run ``data forget``: find (and with ``--apply`` delete) one person's data.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.forget import apply_forget, plan_forget
+    from cardsim.storage import open_store
+
+    store = None if args.local_only else open_store(args.source)
+    local = args.local or [p for p in ("data/mirror", "results/players") if Path(p).exists()]
+    plan = plan_forget(store, args.name, local=local)
+    print(plan.summary())
+    if not plan.hands:
+        print("nothing found")
+        return
+    if not args.apply:
+        print("dry run: nothing changed (--apply to do it, under the owner's aws login)")
+        return
+    entry = apply_forget(store, plan)
+    print(f"done; logged {json.dumps(entry)}")
+    print("next: rebuild the stats without them (cardsim players LOGS --push), revoke "
+          "their invite (cardsim invite), remove their Langfuse user if the coach traced "
+          "them")  # fmt: skip
+
+
+def cmd_data_redact(args: argparse.Namespace) -> None:
+    """Run ``data redact``: drop one person's hands from local hand-log files.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.forget import redact_files
+
+    plan = redact_files(args.paths, args.player, apply=args.apply)
+    print(plan.summary())
+    if plan.hands and not args.apply:
+        print("dry run: nothing changed (--apply to do it)")
+
+
 def cmd_data_check(args: argparse.Namespace) -> None:
     """Run ``data check``: validate data files; exit 1 if anything fails.
 
@@ -1280,6 +1324,26 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--to", help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, "
                                  "else s3://$BUCKET_NAME)")  # fmt: skip
     dp.set_defaults(func=cmd_data_push)
+    dp = data_sub.add_parser("forget", help="delete one person's hands everywhere: raw/ (and "
+                                            "old versions), derived/, local copies")  # fmt: skip
+    dp.add_argument("name", help="the player's name in the hand logs (any case)")
+    dp.add_argument("--from", dest="source",
+                    help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "
+                         "s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument("--local", action="append",
+                    help="local file or folder to redact too (repeat; default data/mirror "
+                         "and results/players where they exist)")  # fmt: skip
+    dp.add_argument("--local-only", action="store_true", help="leave the bucket alone")
+    dp.add_argument("--apply", action="store_true",
+                    help="do it (default: a dry run); needs a key that can delete (the "
+                         "owner's aws login) and CARDSIM_FORGET_SALT")  # fmt: skip
+    dp.set_defaults(func=cmd_data_forget)
+    dp = data_sub.add_parser("redact", help="drop one person's hands from hand-log files "
+                                            "(the Fly volume, before data forget)")  # fmt: skip
+    dp.add_argument("paths", nargs="+", help="hand-log files or folders")
+    dp.add_argument("--player", required=True, help="the player's name (any case)")
+    dp.add_argument("--apply", action="store_true", help="write the changes (default: dry run)")
+    dp.set_defaults(func=cmd_data_redact)
     dp = data_sub.add_parser("pull", help="mirror the bucket's raw/ to a folder (a second copy)")
     dp.add_argument("--from", dest="source",
                     help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "

@@ -195,7 +195,7 @@ file is replaced (the bucket keeps the old version 30 days), unlike `generated/`
 can delete, so a file the laptop pruned (an older copy of a re-logged hand) stays in
 the bucket: it is left out of the manifest and the push says how many there are;
 readers go by the manifest. `derived/human/` holds player names, as `raw/` does
-(`cardsim data forget` covers both).
+(`cardsim data forget` covers both: [deploy.md](deploy.md#deleting-one-persons-data)).
 
 ## `reference`
 
