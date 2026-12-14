@@ -178,7 +178,8 @@ and final moves; `--samples` worlds per decision, default 200; `--workers N` pro
 and writes `players.json` and `players.html` to `--out` (default `results/players`).
 Graded hands are kept in `<out>/graded/` as decision-table rows (one Parquet file per
 hand; see [docs/datasets.md](docs/datasets.md#human-rows-cardsim-players)), so a rerun only
-grades new hands; grading needs `uv sync --extra data`. `--no-grade` gives the base
+grades new hands; grading needs `uv sync --extra data`. `--push` then uploads the
+checked rows and the stats to the bucket's `derived/`. `--no-grade` gives the base
 stats in seconds. Per player and variant: hands, matches
 won, points for and against per hand, call / order-up / alone rates, made as maker,
 euchres suffered and inflicted, marches; then points given up per decision (bids,

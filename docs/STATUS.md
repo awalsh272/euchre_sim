@@ -72,8 +72,13 @@ On `develop`, not released yet (for the next release after 0.10.1):
   variants, 8 with undos), `players.json` and `players.html` built from the rows are
   identical to the old code's (apart from the timestamp), from fresh grading and from
   the cache, and `data check` replays all 321 graded decisions. Grading now needs the
-  `data` extra (`--no-grade` does not). Left in S3: pushing the rows to `derived/` in
-  the bucket, and `docs/results_schema.md`.
+  `data` extra (`--no-grade` does not).
+- `feature/derived-push` (S3, second part): `cardsim players --push` checks the graded
+  rows and mirrors them to `derived/human/` and the stats to `derived/players/`
+  (`storage.sync_folder`: replaces changed files, writes `MANIFEST.sha256` last, reports
+  objects it cannot delete, since no key deletes). Names go to `derived/` as they are in
+  `raw/` (the owner's open question, settled on the simpler choice; `forget` must cover
+  both).
 
 Released and deployed **0.10.1** (tag `v0.10.1`, deployed 2026-12-13, run 49163207265):
 the log shipper's snapshot gap in wall-clock time (PR #90), and a deterministic
