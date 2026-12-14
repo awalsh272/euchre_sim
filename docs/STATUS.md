@@ -36,6 +36,18 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.10.1):
 
+- `feature/s3-s4-hardening` (testing S3 and S4 further, at the owner's request):
+  **parity** of `players.json` with the pre-S3 code on 180 synthetic hands (both
+  variants, 1,722 decisions, `data check` OK) and on the 18 production hands at 200
+  worlds: identical both times. A new **end-to-end test** on a versioned S3 bucket
+  (`moto`, now a dev dependency) runs the real pieces in production order: the shipper
+  seals a closed day and snapshots today twice, the laptop restores, grades and
+  pushes `derived/`, a player is redacted on the volume and forgotten in the bucket;
+  then no object version names them, the sealed day's `raw_sha256` matches the redacted
+  volume file, a new shipper run makes no conflict copy, the bucket restores to exactly
+  the volume, and the stats and `derived/` rebuild without them. Also: human rows of
+  every line kind (`undone` too) in both variants, and `players --push` refusing rows
+  that fail the check.
 - `fix/tracker-double-reveal` (**a game bug**, found while making larger synthetic logs):
   in two-handed play, when a trick ends with both players' stacks turning up, the
   tracker re-dealt the hidden cards after the first reveal, while the card the opponent
