@@ -587,22 +587,39 @@ def _close_shipper(shipper: Any) -> None:
 
 
 def cmd_data_pull(args: argparse.Namespace) -> None:
-    """Run ``data pull``: mirror the bucket's ``raw/`` to a local folder.
+    """Run ``data pull``: mirror the bucket's ``raw/`` (or a ``derived/`` folder) locally.
+
+    A ``derived/...`` prefix is copied by :func:`~cardsim.storage.pull_verified`: only
+    the files its manifest lists, each checked against it, retried if a push is running.
 
     Parameters
     ----------
     args : argparse.Namespace
         Parsed arguments.
     """
-    from cardsim.storage import open_store, pull
+    from cardsim.storage import open_store, pull, pull_verified
 
-    copied = pull(open_store(args.source), args.to)
+    store, prefix = open_store(args.source), args.prefix
+    if prefix.startswith("derived/"):
+        to = Path(args.to) / prefix.strip("/")
+        try:
+            copied = pull_verified(store, prefix, to)
+        except (FileNotFoundError, ValueError) as exc:
+            raise SystemExit(f"pull {prefix}: {exc}") from None
+        print(f"copied {len(copied)} file(s) to {to}, all matching the manifest")
+        return
+    copied = pull(store, args.to, prefix)
     print(f"copied {len(copied)} object(s) to {args.to}")
 
 
 def _local_hand_logs() -> Path:
     """Return the local app's hand-log folder (``$CARDSIM_STATE_DIR/hand_logs``)."""
     return Path(os.environ.get("CARDSIM_STATE_DIR", ".cardsim-state")) / "hand_logs"
+
+
+def _state_logs() -> list[Path]:
+    """Return the app's folders that name players: hand logs and coach traces."""
+    return [_local_hand_logs(), _local_hand_logs().with_name("coach_traces")]
 
 
 def cmd_data_ship_dev(args: argparse.Namespace) -> None:
@@ -659,6 +676,30 @@ def cmd_data_restore(args: argparse.Namespace) -> None:
 
     files = restore(open_store(args.source), args.to, environment=args.env, day=args.day)
     print(f"wrote {len(files)} day file(s) to {args.to}")
+
+
+def cmd_data_restore_drill(args: argparse.Namespace) -> None:
+    """Run ``data restore-drill``: restore to a temp folder and compare with the volume.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.storage import open_store, restore_drill
+
+    results = restore_drill(open_store(args.source), args.against, environment=args.env)
+    if not results:
+        raise SystemExit("restore drill: no days in the backup or the source")
+    for r in results:
+        if r.status != "match" or args.verbose:
+            print(f"  {r.day}  {r.status}")
+    bad = [r for r in results if not r.ok]
+    n_match = sum(r.status == "match" for r in results)
+    print(f"restore drill ({args.env}): {n_match} of {len(results)} day(s) match"
+          + (f", {len(bad)} problem(s)" if bad else ""))  # fmt: skip
+    if bad:
+        raise SystemExit(1)
 
 
 def cmd_data_generate(args: argparse.Namespace) -> None:
@@ -801,11 +842,11 @@ def cmd_data_forget(args: argparse.Namespace) -> None:
     from cardsim.storage import open_store
 
     store = None if args.local_only else open_store(args.source)
-    defaults = ("data/mirror", "results/players", str(_local_hand_logs()))
+    defaults = ("data/mirror", "results/players", *map(str, _state_logs()))
     local = args.local or [p for p in defaults if Path(p).exists()]
     plan = plan_forget(store, args.name, local=local)
     print(plan.summary())
-    if not plan.hands:
+    if not plan.found:
         print("nothing found")
         return
     if not args.apply:
@@ -819,7 +860,10 @@ def cmd_data_forget(args: argparse.Namespace) -> None:
 
 
 def cmd_data_redact(args: argparse.Namespace) -> None:
-    """Run ``data redact``: drop one person's hands from local hand-log files.
+    """Run ``data redact``: drop one person's hands and coach traces from local files.
+
+    Without paths: ``$CARDSIM_STATE_DIR``'s ``hand_logs`` and ``coach_traces`` (on Fly,
+    ``/data``).
 
     Parameters
     ----------
@@ -828,9 +872,12 @@ def cmd_data_redact(args: argparse.Namespace) -> None:
     """
     from cardsim.forget import redact_files
 
-    plan = redact_files(args.paths, args.player, apply=args.apply)
+    paths = args.paths or [p for p in _state_logs() if p.exists()]
+    if not paths:
+        raise SystemExit("no hand logs or coach traces under $CARDSIM_STATE_DIR; name the paths")
+    plan = redact_files(paths, args.player, apply=args.apply)
     print(plan.summary())
-    if plan.hands and not args.apply:
+    if plan.found and not args.apply:
         print("dry run: nothing changed (--apply to do it)")
 
 
@@ -1517,24 +1564,31 @@ def build_parser() -> argparse.ArgumentParser:
                          "s3://$BUCKET_NAME)")  # fmt: skip
     dp.add_argument("--local", action="append",
                     help="local file or folder to redact too (repeat; default data/mirror, "
-                         "results/players and the local app's hand logs where they "
-                         "exist)")  # fmt: skip
+                         "results/players and the local app's hand logs and coach "
+                         "traces where they exist)")  # fmt: skip
     dp.add_argument("--local-only", action="store_true", help="leave the bucket alone")
     dp.add_argument("--apply", action="store_true",
                     help="do it (default: a dry run); needs a key that can delete (the "
                          "owner's aws login) and CARDSIM_FORGET_SALT")  # fmt: skip
     dp.set_defaults(func=cmd_data_forget)
-    dp = data_sub.add_parser("redact", help="drop one person's hands from hand-log files "
+    dp = data_sub.add_parser("redact", help="drop one person's hands and coach traces "
                                             "(the Fly volume, before data forget)")  # fmt: skip
-    dp.add_argument("paths", nargs="+", help="hand-log files or folders")
+    dp.add_argument("paths", nargs="*",
+                    help="hand-log or coach-trace files or folders (default "
+                         "$CARDSIM_STATE_DIR/hand_logs and coach_traces)")  # fmt: skip
     dp.add_argument("--player", required=True, help="the player's name (any case)")
     dp.add_argument("--apply", action="store_true", help="write the changes (default: dry run)")
     dp.set_defaults(func=cmd_data_redact)
-    dp = data_sub.add_parser("pull", help="mirror the bucket's raw/ to a folder (a second copy)")
+    dp = data_sub.add_parser("pull", help="mirror the bucket's raw/ (or a derived/ folder, "
+                                          "verified) to a folder")  # fmt: skip
     dp.add_argument("--from", dest="source",
                     help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "
                          "s3://$BUCKET_NAME)")  # fmt: skip
     dp.add_argument("--to", default="data/mirror", help="mirror folder (default data/mirror)")
+    dp.add_argument("--prefix", default="raw/",
+                    help="what to copy (default raw/); a derived/... folder, e.g. "
+                         "derived/human, is checked file by file against its "
+                         "MANIFEST.sha256")  # fmt: skip
     dp.set_defaults(func=cmd_data_pull)
     dp = data_sub.add_parser(
         "ship-dev",
@@ -1556,6 +1610,19 @@ def build_parser() -> argparse.ArgumentParser:
     dp.add_argument("--env", default="production", help="environment (default production)")
     dp.add_argument("--day", help="only this day (YYYY-MM-DD)")
     dp.set_defaults(func=cmd_data_restore)
+    dp = data_sub.add_parser(
+        "restore-drill",
+        help="restore every day to a temp folder and compare its SHA-256 with the volume's",
+    )
+    dp.add_argument("--from", dest="source",
+                    help="s3://bucket[/prefix] or a mirror folder (default $CARDSIM_STORE, "
+                         "else s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument("--against", required=True,
+                    help="the source of truth: a hand-log folder copied from the volume, or "
+                         "a sha256sum listing of /data/hand_logs/*.jsonl")  # fmt: skip
+    dp.add_argument("--env", default="production", help="environment (default production)")
+    dp.add_argument("-v", "--verbose", action="store_true", help="list matching days too")
+    dp.set_defaults(func=cmd_data_restore_drill)
     return p
 
 

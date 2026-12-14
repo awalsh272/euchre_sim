@@ -45,6 +45,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from cardsim.locks import folder_lock
+
 if TYPE_CHECKING:
     from cardsim.assistant.agent import Assistant
     from cardsim.assistant.backends import Reply
@@ -431,13 +433,17 @@ class JsonlTracer(Tracer):
         Salt for player ids.
     names : bool, default False
         Write invite names instead of hashed ids.
+    lock_timeout : float, default 1.0
+        Seconds to wait for the folder's ``flock`` (held by ``cardsim data redact``);
+        past it the record is written anyway and a warning logged.
     """
 
     def __init__(self, folder: str | Path, retention_days: int = 90, salt: str | None = None,
-                 names: bool = False) -> None:  # fmt: skip
+                 names: bool = False, lock_timeout: float = 1.0) -> None:  # fmt: skip
         super().__init__(salt, names)
         self.folder = Path(folder)
         self.retention_days = retention_days
+        self.lock_timeout = lock_timeout
         self._lock = threading.Lock()
         self._pruned = ""
 
@@ -454,8 +460,12 @@ class JsonlTracer(Tracer):
         today = datetime.now(UTC).strftime("%Y-%m-%d")
         with self._lock:
             self.folder.mkdir(parents=True, exist_ok=True)
-            with self.path_for(today).open("a", encoding="utf-8") as f:
-                f.write(line)
+            with folder_lock(self.folder, self.lock_timeout) as held:
+                if not held:
+                    log.warning("coach tracing: %s is locked (data redact running?); "
+                                "writing anyway", self.folder)  # fmt: skip
+                with self.path_for(today).open("a", encoding="utf-8") as f:
+                    f.write(line)
             if self._pruned != today:
                 self._pruned = today
                 self.prune()

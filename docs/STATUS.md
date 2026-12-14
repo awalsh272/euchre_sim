@@ -36,6 +36,22 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.10.1):
 
+- `feature/storage-integrity` (audit gaps 6, 7, 8 and the restore part of 12): sealed
+  days, their conflict copies and `data push` write with S3 conditional writes
+  (`put(..., if_none_match=True)`, `If-None-Match: *`; a `412` is handled like "already
+  there"), and `scripts/aws_storage.py` adds a bucket-policy statement (`WriteOnceOnly`)
+  denying the two keys any unconditional `PutObject` under `raw/hand_logs/` and
+  `generated/` (snapshots, `derived/`, `admin/` and the owner's `aws login`, which
+  `forget` uses, are untouched). `cardsim data pull --prefix derived/human` checks each
+  file against `MANIFEST.sha256` and retries during a push. `cardsim data
+  restore-drill` compares every restored day's SHA-256 with the volume's (a
+  `sha256sum` listing over `fly ssh`), quarterly, see [deploy.md](deploy.md). `restore`
+  writes atomically and orders conflict copies by number. Tested on moto (it supports
+  `If-None-Match`) and with a policy evaluator that runs the shipper, `push` and `sync`
+  through the policy. **The owner, once, after the next deploy:** apply the bucket
+  policy ("What the bucket enforces" in [deploy.md](deploy.md); not before the deploy,
+  or the old shipper's seals are denied), then run the first `restore-drill`.
+
 - `feature/ship-dev-logs`: local `development` hand logs ship on purpose with
   `cardsim data ship-dev` (or a local `play-web --ship-logs`), only under
   `raw/.../env=development/`. Kept apart from production by the laptop key's policy
@@ -168,7 +184,11 @@ On `develop`, not released yet (for the next release after 0.10.1):
   including the two IAM policies enforced on moto. **Left open, in order:**
   - alerting when the shipper fails;
   - `assemble` and `data check` measured at full scale on a copy of v1;
-  - `forget` covering the volume's coach traces and Fly volume snapshots;
+  - ~~`forget` covering the volume's coach traces and Fly volume snapshots~~ (done,
+    `feature/forget-copies`: `data redact`/`forget` drop coach traces too; the log
+    writers and the redact share a folder `flock`, so an append during a redact is
+    kept; `docs/deploy.md` says to wait out Fly's 5-day snapshots and what to tell the
+    person; needs a release after 0.10.1 on the volume);
   - ~~statistical checks and drift between versions~~ (done, below);
   - ~~gating `data push` on `data check`~~ (done, below).
 - `feature/data-quality` (audit gaps 4, 5, 9, 10, 11 and 12's assemble part):

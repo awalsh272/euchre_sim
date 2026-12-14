@@ -45,6 +45,7 @@ from typing import Any
 
 import cardsim
 from cardsim.assistant.tracing import hash_player, langfuse_environment
+from cardsim.locks import folder_lock
 
 __all__ = ["SCHEMA", "HandLog", "HandRecorder", "git_sha"]
 
@@ -115,11 +116,15 @@ class HandLog:
         Called with no arguments after each record is written (the log shipper's
         :meth:`~cardsim.web.log_shipper.LogShipper.notify`); its errors are logged and
         ignored.
+    lock_timeout : float, default 1.0
+        Seconds to wait for the folder's ``flock`` (:func:`~cardsim.locks.folder_lock`),
+        which ``cardsim data redact`` holds while it rewrites a file. Past it the record
+        is written anyway and a warning logged: the game never fails for the lock.
     """
 
     def __init__(self, folder: str | Path, *, salt: str | None = None, names: bool = False,
                  retention_days: int | None = None, environment: str | None = None,
-                 on_write: Any = None) -> None:  # fmt: skip
+                 on_write: Any = None, lock_timeout: float = 1.0) -> None:  # fmt: skip
         self.folder = Path(folder)
         self.environment = environment or langfuse_environment()
         self.salt = salt or secrets.token_hex(16)
@@ -128,6 +133,7 @@ class HandLog:
         self._lock = threading.Lock()
         self._pruned = ""
         self.on_write = on_write
+        self.lock_timeout = lock_timeout
 
     def player_id(self, name: str) -> str:
         """Return the id written for a player name (the name itself, or its hash)."""
@@ -155,8 +161,12 @@ class HandLog:
             today = datetime.now(UTC).strftime("%Y-%m-%d")
             with self._lock:
                 self.folder.mkdir(parents=True, exist_ok=True)
-                with self.path_for(today).open("a", encoding="utf-8") as f:
-                    f.write(line)
+                with folder_lock(self.folder, self.lock_timeout) as held:
+                    if not held:
+                        log.warning("hand log: %s is locked (data redact running?); "
+                                    "writing anyway", self.folder)  # fmt: skip
+                    with self.path_for(today).open("a", encoding="utf-8") as f:
+                        f.write(line)
                 if self._pruned != today:
                     self._pruned = today
                     self.prune()

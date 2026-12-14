@@ -5,7 +5,9 @@ access key is ever stored). It is idempotent: running it again changes only what
 differs. It creates or updates
 
 - the bucket (us-east-1, next to Fly's ``iad``): private (public access blocked),
-  TLS only, SSE-S3 encryption, versioning on (an overwrite keeps the old version), and a
+  TLS only, write-once under ``raw/hand_logs/`` and ``generated/`` for the two keys (a
+  ``PutObject`` there must carry ``If-None-Match: *``), SSE-S3 encryption, versioning on
+  (an overwrite keeps the old version), and a
   lifecycle (today's snapshots expire after 30 days, their old versions after 7, old
   versions under ``derived/`` after 30; unfinished multipart uploads after 7);
 - ``cardsim-shipper``, the app's user: list the bucket, read and write ``raw/`` only, no
@@ -50,8 +52,21 @@ ENV_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "BUCKET_
 
 
 # ---------------------------------------------------------------------------- policies
+IMMUTABLE_PREFIXES = ("raw/hand_logs/", "generated/")
+"""tuple: Prefixes whose objects are written once: sealed days (and their conflict
+copies) and released dataset versions. ``raw/hand_logs_today/`` (overwritten snapshots)
+and ``derived/`` (rebuilt) are not among them."""
+
+
 def bucket_policy(bucket: str) -> dict[str, Any]:
-    """Refuse any request that is not over TLS."""
+    """Refuse any request not over TLS, and any overwrite of an immutable object.
+
+    ``WriteOnceOnly`` denies the two stored keys (IAM users under ``/cardsim/``) any
+    ``PutObject`` under :data:`IMMUTABLE_PREFIXES` that is not an S3 conditional write
+    (``If-None-Match: *``, so it can only create a key, never replace one). The owner's
+    ``aws login`` session is not a ``/cardsim/`` user, so ``cardsim data forget`` can
+    still replace a sealed day with its redacted copy.
+    """
     return {
         "Version": "2012-10-17",
         "Statement": [
@@ -62,7 +77,18 @@ def bucket_policy(bucket: str) -> dict[str, Any]:
                 "Action": "s3:*",
                 "Resource": [f"arn:aws:s3:::{bucket}", f"arn:aws:s3:::{bucket}/*"],
                 "Condition": {"Bool": {"aws:SecureTransport": "false"}},
-            }
+            },
+            {
+                "Sid": "WriteOnceOnly",
+                "Effect": "Deny",
+                "Principal": "*",
+                "Action": "s3:PutObject",
+                "Resource": [f"arn:aws:s3:::{bucket}/{p}*" for p in IMMUTABLE_PREFIXES],
+                "Condition": {
+                    "Null": {"s3:if-none-match": "true"},
+                    "ArnLike": {"aws:PrincipalArn": f"arn:aws:iam::*:user{IAM_PATH}*"},
+                },
+            },
         ],
     }
 
@@ -208,7 +234,10 @@ def ensure_bucket(s3: Any, bucket: str) -> None:
     s3.put_bucket_lifecycle_configuration(Bucket=bucket, LifecycleConfiguration=LIFECYCLE)
     s3.put_bucket_policy(Bucket=bucket, Policy=json.dumps(bucket_policy(bucket)))
     s3.put_bucket_tagging(Bucket=bucket, Tagging={"TagSet": TAGS})
-    print(f"bucket {bucket}: private, TLS only, encrypted, versioned, lifecycle set")
+    print(
+        f"bucket {bucket}: private, TLS only, write-once where immutable, encrypted, "
+        "versioned, lifecycle set"
+    )
 
 
 # ---------------------------------------------------------------------------- users, keys
@@ -319,6 +348,8 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
     dev = f"raw/hand_logs_today/env=development/_setup_check-{int(time.time())}.txt"
     prod = f"raw/hand_logs_today/env=production/_setup_check-{int(time.time())}.txt"
     derived = f"derived/_setup_check/{int(time.time())}.txt"
+    sealed = f"raw/hand_logs/_setup_check/{int(time.time())}.txt"
+    released = f"generated/_setup_check/{int(time.time())}.txt"
     admin_s3.put_object(Bucket=bucket, Key=derived, Body=b"probe")
     ok = True
     expect = {
@@ -333,6 +364,16 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
             ("read derived/", False, lambda c: c.get_object(Bucket=bucket, Key=derived)),
             ("put derived/", False, lambda c: c.put_object(Bucket=bucket, Key=derived, Body=b"x")),
             ("delete raw/", False, lambda c: c.delete_object(Bucket=bucket, Key=probe)),
+            (
+                "create a sealed key (If-None-Match)",
+                True,
+                lambda c: c.put_object(Bucket=bucket, Key=sealed, Body=b"s", IfNoneMatch="*"),
+            ),
+            (
+                "overwrite a sealed key (no If-None-Match)",
+                False,
+                lambda c: c.put_object(Bucket=bucket, Key=sealed, Body=b"t"),
+            ),
         ],
         LAPTOP: [
             ("list", True, lambda c: c.list_objects_v2(Bucket=bucket, Prefix="raw/")),
@@ -350,6 +391,16 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
                 lambda c: c.put_object(Bucket=bucket, Key=prod, Body=b"p"),
             ),
             ("delete derived/", False, lambda c: c.delete_object(Bucket=bucket, Key=derived)),
+            (
+                "create in generated/ (If-None-Match)",
+                True,
+                lambda c: c.put_object(Bucket=bucket, Key=released, Body=b"g", IfNoneMatch="*"),
+            ),
+            (
+                "overwrite in generated/ (no If-None-Match)",
+                False,
+                lambda c: c.put_object(Bucket=bucket, Key=released, Body=b"h"),
+            ),
         ],
     }
     for user, key in keys.items():
@@ -363,6 +414,8 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
             print(f"  [{mark}] {user}: {what}: {'allowed' if got else 'denied'}")
     for prefix in (
         "raw/_setup_check/",
+        "raw/hand_logs/_setup_check/",
+        "generated/_setup_check/",
         "derived/_setup_check/",
         dev.rsplit("-", 1)[0],
         prod.rsplit("-", 1)[0],
