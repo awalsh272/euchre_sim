@@ -120,7 +120,7 @@ def test_player_stats_and_page(logs: Path, tmp_path: Path) -> None:
     assert set(by) == {("Dad", "two_handed"), ("Dad", "four_handed"), ("Kid", "two_handed")}
     dad = by[("Dad", "two_handed")]
     assert dad["hands"] == 3 and dad["graded_hands"] == 3 and dad["base"]["matches"] == 1
-    assert dad["first"]["all"]["ev_lost"]["n"] > 0 and dad["first"]["all"]["ev_lost"]["few"]
+    assert dad["first"]["all"]["ev_lost"]["n"] > 0
     assert sum(dad["first"]["all"]["grades"].values()) == dad["first"]["all"]["ev_lost"]["n"]
     assert dad["undo"]["changed"] >= 1 and dad["trend"] and dad["leaks"] and dad["calls"]
     four = by[("Dad", "four_handed")]
@@ -128,15 +128,35 @@ def test_player_stats_and_page(logs: Path, tmp_path: Path) -> None:
     page = (tmp_path / "players.html").read_text()
     assert "Player stats" in page and "Dad" in page and "Kid" in page and "few" in page
     assert json.loads((tmp_path / "players.json").read_text())["players"]
+    assert set(data["league"]) == {"two_handed", "four_handed"}
+    two = data["league"]["two_handed"]
+    assert {r["player"] for r in two["rows"]} == {"Dad", "Kid"}
+    assert all("skill" in r and r["skill_trend"] for r in two["rows"])
+    assert "two-handed league" in page.lower() and "<svg" in page
+    # the thresholds decide what is flagged few, and are recorded
+    hands = load_hands(logs)
+    graded = grade_all(hands, tmp_path / "graded", n_samples=10)
+    strict = player_stats(hands, graded, min_decisions=1000, min_hands=1000)
+    loose = player_stats(hands, graded, min_decisions=1, min_hands=1)
+    assert (strict["min_decisions"], strict["min_hands"]) == (1000, 1000)
+    s_dad = next(p for p in strict["players"] if p["player"] == "Dad")
+    l_dad = next(p for p in loose["players"] if p["player"] == "Dad")
+    assert s_dad["first"]["all"]["ev_lost"]["few"] and s_dad["base"]["net"]["few"]
+    assert not l_dad["first"]["all"]["ev_lost"]["few"] and not l_dad["base"]["net"]["few"]
+    assert render_players_html({k: v for k, v in data.items() if k != "league"})  # old JSON
     base_only = player_stats(load_hands(logs))
     assert "first" not in base_only["players"][0]
     assert "not graded" in render_players_html(base_only)
 
 
 def test_cli(logs: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    main(["players", str(logs), "--out", str(tmp_path), "--no-grade"])
+    main(["players", str(logs), "--out", str(tmp_path), "--no-grade", "--min-hands", "2",
+          "--min-decisions", "7"])  # fmt: skip
     out = capsys.readouterr().out
     assert "Dad" in out and "players.html" in out
+    data = json.loads((tmp_path / "players.json").read_text())
+    assert (data["min_hands"], data["min_decisions"]) == (2, 7)
+    assert "league" in (tmp_path / "players.html").read_text()
 
 
 def test_web_page(logs: Path, tmp_path: Path) -> None:

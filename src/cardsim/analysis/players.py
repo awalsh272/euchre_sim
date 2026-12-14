@@ -18,8 +18,12 @@ Two layers, both offline (``cardsim players``):
 (bidding, discards and card play apart), the grade mix, agreement with the analysis'
 best move, the biggest leaks by decision type, call rate against the point count (and
 the CFR bidder's call probability, four-handed), luck against skill, and the trend by
-month. Every mean and rate carries its standard error and sample size, and is flagged
-``few`` when the sample is too small to read (:data:`MIN_DECISIONS`, :data:`MIN_HANDS`).
+month, the pace of play, and the league across players
+(:mod:`cardsim.analysis.player_league`: shrunk rankings, luck apart from skill, ratings
+against the bots). Every mean and rate carries its standard error and sample size, and
+is flagged ``few`` when the sample is small (:data:`MIN_DECISIONS`, :data:`MIN_HANDS`,
+or the ``min_decisions`` / ``min_hands`` arguments): small samples read as uncertain,
+they are not hidden.
 
 Units: ``ev`` and ``ev_lost`` are the player's (four-handed: their side's) expected net
 points for the hand, as in the review.
@@ -37,7 +41,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cardsim.analysis.hand_logs import help_events, load_hands, rebuild
+from cardsim.analysis.hand_logs import _seconds, help_events, load_hands, rebuild
 from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
 from cardsim.games.euchre.two_handed.tracker import parse_card
 
@@ -57,11 +61,11 @@ log = logging.getLogger(__name__)
 GRADE_VERSION = 2
 """int: Version of a graded hand's positions (2: built from decision-table rows)."""
 
-MIN_DECISIONS = 30
-"""int: Fewer decisions than this and a per-decision figure is flagged ``few``."""
+MIN_DECISIONS = 10
+"""int: Default: fewer decisions than this and a per-decision figure is flagged ``few``."""
 
-MIN_HANDS = 20
-"""int: Fewer hands than this and a per-hand figure is flagged ``few``."""
+MIN_HANDS = 5
+"""int: Default: fewer hands than this and a per-hand figure is flagged ``few``."""
 
 GRADES = ("best", "good", "inaccuracy", "mistake", "blunder")
 """tuple of str: Grades of unforced decisions, best first (``forced`` are left out)."""
@@ -373,7 +377,7 @@ def _month(record: dict[str, Any]) -> str:
     return str(record.get("started", ""))[:7] or "unknown"
 
 
-def _decision_stats(rows: list[dict[str, Any]], which: str) -> dict[str, Any]:
+def _decision_stats(rows: list[dict[str, Any]], which: str, min_d: int) -> dict[str, Any]:
     """Per-kind figures over unforced decisions (``which``: ``first`` or ``final``)."""
     out: dict[str, Any] = {}
     for kind in ("all", "bid", "discard", "play"):
@@ -382,26 +386,24 @@ def _decision_stats(rows: list[dict[str, Any]], which: str) -> dict[str, Any]:
         if kind == "discard" and not sel:
             continue
         out[kind] = {
-            "ev_lost": _mean([g["ev_lost"] for g in sel]),
-            "agree": _rate([g["move"] == g["best"] for g in sel]),
+            "ev_lost": _mean([g["ev_lost"] for g in sel], min_d),
+            "agree": _rate([g["move"] == g["best"] for g in sel], min_d),
             "grades": {k: sum(g["grade"] == k for g in sel) for k in GRADES},
         }
     return out
 
 
-def _leaks(rows: list[dict[str, Any]], top: int = 12) -> list[dict[str, Any]]:
+def _leaks(rows: list[dict[str, Any]], min_d: int, top: int = 12) -> list[dict[str, Any]]:
     by: dict[str, list[float]] = defaultdict(list)
     for r in rows:
         if not r["first"]["forced"]:
             by[r["category"]].append(r["first"]["ev_lost"])
-    leaks = [
-        {"category": c, "total": round(sum(v), 3), **_mean(v, min_n=10)} for c, v in by.items()
-    ]
+    leaks = [{"category": c, "total": round(sum(v), 3), **_mean(v, min_d)} for c, v in by.items()]
     leaks.sort(key=lambda x: -x["total"])
     return leaks[:top]
 
 
-def _call_table(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+def _call_table(rows: list[dict[str, Any]], min_d: int) -> list[dict[str, Any]]:
     by: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for r in rows:
         if r["kind"] == "bid" and not r["first"]["forced"]:
@@ -416,16 +418,49 @@ def _call_table(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         table.append({
             "count": label,
             "n": len(sel),
-            "you_call": _rate([r["first"]["move"] != "pass" for r in sel], min_n=10),
-            "best_calls": _rate([r["first"]["best"] != "pass" for r in sel], min_n=10),
-            "cfr_call_p": _mean(cfr, min_n=10) if cfr else None,
-            "ev_lost": _mean([r["first"]["ev_lost"] for r in sel], min_n=10),
+            "you_call": _rate([r["first"]["move"] != "pass" for r in sel], min_d),
+            "best_calls": _rate([r["first"]["best"] != "pass" for r in sel], min_d),
+            "cfr_call_p": _mean(cfr, min_d) if cfr else None,
+            "ev_lost": _mean([r["first"]["ev_lost"] for r in sel], min_d),
         })  # fmt: skip
     return table
 
 
+def _bot(record: dict[str, Any]) -> str:
+    """Return the opposing bot of a hand, from its settings (four-handed: player and bidder)."""
+    st = record.get("settings") or {}
+    bot = str(st.get("bot", "?"))
+    return f"{bot} + {st['bidder']} bids" if st.get("bidder") else bot
+
+
+def _pace(recs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Seconds between the player's moves (the first from the hand's start)."""
+    gaps = []
+    for r in recs:
+        prev = _seconds(r.get("started"))
+        for t in sorted(x for m in r.get("moves") or [] if (x := _seconds(m.get("t"))) is not None):
+            if prev is not None and 0 <= t - prev < 3600:
+                gaps.append(t - prev)
+            prev = t
+    if not gaps:
+        return {"median": None, "q1": None, "q3": None, "n": 0}
+    gaps.sort()
+
+    def q(f: float) -> float:
+        i = f * (len(gaps) - 1)
+        lo = math.floor(i)
+        return gaps[lo] + (gaps[min(lo + 1, len(gaps) - 1)] - gaps[lo]) * (i - lo)
+
+    return {"median": round(q(0.5), 2), "q1": round(q(0.25), 2), "q3": round(q(0.75), 2),
+            "n": len(gaps)}  # fmt: skip
+
+
 def player_stats(
-    hands: list[dict[str, Any]], graded: dict[str, dict[str, Any]] | None = None
+    hands: list[dict[str, Any]],
+    graded: dict[str, dict[str, Any]] | None = None,
+    *,
+    min_decisions: int = MIN_DECISIONS,
+    min_hands: int = MIN_HANDS,
 ) -> dict[str, Any]:
     """Combine hand records (and their grades) into stats per player and variant.
 
@@ -435,25 +470,39 @@ def player_stats(
         Hand records (finished and abandoned).
     graded : dict, optional
         :func:`grade_all` output; without it only the base stats are filled.
+    min_decisions : int, default :data:`MIN_DECISIONS`
+        Per-decision figures on fewer decisions than this are flagged ``few``.
+    min_hands : int, default :data:`MIN_HANDS`
+        Per-hand figures on fewer hands than this are flagged ``few``.
 
     Returns
     -------
     dict
-        ``generated``, ``min_decisions``, ``min_hands`` and ``players``: one entry per
-        (player, variant) with ``hands``, ``abandoned``, ``base``, ``help`` (counts
-        of ``hints``, ``reviews`` (Review game clicks), ``coach`` (typed questions) and
+        ``generated``, ``min_decisions``, ``min_hands``, ``players`` and ``league``.
+        ``players`` has one entry per (player, variant) with ``hands``, ``abandoned``,
+        ``bots`` (hands per opposing bot), ``base``, ``help`` (counts of ``hints``,
+        ``reviews`` (Review game clicks), ``coach`` (typed questions) and
         ``coach_reviews`` (the coach's review write-ups) over every record, abandoned
-        ones too; see :func:`~cardsim.analysis.hand_logs.help_events`) and, with grades,
+        ones too; see :func:`~cardsim.analysis.hand_logs.help_events`), ``undos``,
+        ``pace`` (seconds between moves: ``median``, ``q1``, ``q3``, ``n``), ``series``
+        (one entry per finished hand in time order: ``t``, ``bot``, ``net``, ``won``,
+        help counts, ``undos`` and, graded, ``deal_value``, ``lost_first``,
+        ``lost_final``, ``luck_after_deal``, ``decisions``) and, with grades,
         ``graded_hands``, ``n_samples``, ``first`` and ``final`` (per decision kind:
         ``ev_lost``, ``agree``, ``grades``), ``lost_per_hand``, ``leaks``, ``calls``,
-        ``undo`` (positions changed by an undo and the points it saved), ``luck`` and
-        ``trend``. Means and rates are ``{"value", "se", "n", "few"}``.
+        ``undo`` (positions changed by an undo and the points it saved), ``hinted``
+        (points given up on first choices made after a hint, and without one),
+        ``luck`` and ``trend``. Means and rates are ``{"value", "se", "n", "few"}``.
+        ``league`` is :func:`cardsim.analysis.player_league.league` of the entries.
     """
+    from cardsim.analysis.player_league import league
+
     groups: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
     for r in hands:
         groups[(str(r.get("player", "?")), r["variant"])].append(r)
     players = []
     for (player, variant), recs in sorted(groups.items()):
+        recs = sorted(recs, key=lambda r: str(r.get("started", "")))
         facts = [(r, f) for r in recs if (f := hand_facts(r)) is not None]
         fs = [f for _, f in facts]
         n = len(fs)
@@ -465,53 +514,77 @@ def player_stats(
             "matches": len({r.get("match_id") for r, _ in facts}),
             "matches_finished": len(matches_done),
             "match_wins": sum(f["match_won"] for f in matches_done),
-            "match_win_rate": _rate([f["match_won"] for f in matches_done], min_n=10),
-            "points_for": _mean([f["for"] for f in fs], MIN_HANDS),
-            "points_against": _mean([f["against"] for f in fs], MIN_HANDS),
-            "net": _mean([f["net"] for f in fs], MIN_HANDS),
-            "maker_rate": _rate([f["maker"] == "me" for f in fs], MIN_HANDS),
-            "made_as_maker": _rate([f["made"] for f in makers], min_n=10),
-            "euchred_rate": _rate([not f["made"] for f in side_made], min_n=10),
+            "match_win_rate": _rate([f["match_won"] for f in matches_done], min_hands),
+            "points_for": _mean([f["for"] for f in fs], min_hands),
+            "points_against": _mean([f["against"] for f in fs], min_hands),
+            "net": _mean([f["net"] for f in fs], min_hands),
+            "won": _rate([f["net"] > 0 for f in fs], min_hands),
+            "maker_rate": _rate([f["maker"] == "me" for f in fs], min_hands),
+            "made_as_maker": _rate([f["made"] for f in makers], min_hands),
+            "euchred_rate": _rate([not f["made"] for f in side_made], min_hands),
             "euchres_suffered": sum(not f["made"] for f in side_made),
             "euchres_inflicted": sum(not f["made"] for f in theirs),
             "marches": sum(f["march"] for f in side_made),
         }
         if variant == "four_handed":
             base.update(
-                order_up_rate=_rate([f["i_ordered"] for f in fs], MIN_HANDS),
-                call_r2_rate=_rate([f["i_called"] for f in fs], MIN_HANDS),
-                alone_rate=_rate([f["i_alone"] for f in fs], MIN_HANDS),
+                order_up_rate=_rate([f["i_ordered"] for f in fs], min_hands),
+                call_r2_rate=_rate([f["i_called"] for f in fs], min_hands),
+                alone_rate=_rate([f["i_alone"] for f in fs], min_hands),
                 passed_out=sum(f["maker"] is None for f in fs),
             )
         else:
-            base["call_rate"] = _rate([f["i_called"] for f in fs], MIN_HANDS)
-        helps = [help_events(r) for r in recs]
+            base["call_rate"] = _rate([f["i_called"] for f in fs], min_hands)
+        helps = {r["hand_id"]: help_events(r) for r in recs}
+        bots: dict[str, int] = defaultdict(int)
+        for r, _ in facts:
+            bots[_bot(r)] += 1
+        series = [
+            {"t": str(r.get("started", "")), "bot": _bot(r), "target": r.get("target"),
+             "net": f["net"], "won": f["net"] > 0,
+             **{k: len(helps[r["hand_id"]][k]) for k in ("hints", "reviews", "coach")},
+             "undos": len(r.get("undos") or [])}
+            for r, f in facts
+        ]  # fmt: skip
         entry: dict[str, Any] = {"player": player, "variant": variant, "hands": n,
-                                 "abandoned": len(recs) - n, "base": base,
-                                 "help": {k: sum(len(h[k]) for h in helps)
+                                 "abandoned": len(recs) - n, "bots": dict(bots), "base": base,
+                                 "help": {k: sum(len(h[k]) for h in helps.values())
                                           for k in ("hints", "reviews", "coach",
-                                                    "coach_reviews")}}  # fmt: skip
+                                                    "coach_reviews")},
+                                 "undos": sum(len(r.get("undos") or []) for r in recs),
+                                 "pace": _pace(recs), "series": series}  # fmt: skip
         if graded:
             g_recs = [(r, graded[r["hand_id"]]) for r in recs if r["hand_id"] in graded]
-            rows = [{**p, "month": _month(r)} for r, g in g_recs for p in g["positions"]]
-            entry.update(_graded_stats(g_recs, rows, {r["hand_id"]: f for r, f in facts}))
+            hinted = {(r["hand_id"], h["at"]) for r in recs for h in helps[r["hand_id"]]["hints"]}
+            rows = [{**p, "month": _month(r), "hinted": (r["hand_id"], p["at"]) in hinted}
+                    for r, g in g_recs for p in g["positions"]]  # fmt: skip
+            entry.update(_graded_stats(g_recs, rows, {r["hand_id"]: f for r, f in facts},
+                                       min_decisions, min_hands))  # fmt: skip
+            per_hand = entry.pop("_per_hand")
+            for (r, _), s in zip(facts, series, strict=True):
+                s.update(per_hand.get(r["hand_id"], {}))
         players.append(entry)
     return {"generated": datetime.now(UTC).isoformat(timespec="seconds"),
-            "min_decisions": MIN_DECISIONS, "min_hands": MIN_HANDS,
-            "players": players}  # fmt: skip
+            "min_decisions": min_decisions, "min_hands": min_hands,
+            "players": players, "league": league(players, min_hands=min_hands,
+                                                 min_decisions=min_decisions)}  # fmt: skip
 
 
 def _graded_stats(
     g_recs: list[tuple[dict[str, Any], dict[str, Any]]],
     rows: list[dict[str, Any]],
     facts: dict[str, dict[str, Any]],
+    min_d: int,
+    min_h: int,
 ) -> dict[str, Any]:
     lost_first, luck, deal, after = [], [], [], []
+    per_hand: dict[str, dict[str, Any]] = {}
     for r, g in g_recs:
         pos = g["positions"]
         if not pos:
             continue
-        lost_first.append(sum(p["first"]["ev_lost"] for p in pos))
+        lf = sum(p["first"]["ev_lost"] for p in pos)
+        lost_first.append(lf)
         f = facts.get(r["hand_id"])
         if f is None:
             continue
@@ -520,6 +593,10 @@ def _graded_stats(
         deal.append(value)
         luck.append(f["net"] - (value - lost_final))
         after.append(lost_final)
+        per_hand[r["hand_id"]] = {
+            "deal_value": round(value, 4), "lost_first": round(lf, 4),
+            "lost_final": round(lost_final, 4), "luck_after_deal": round(luck[-1], 4),
+            "decisions": sum(not p["first"]["forced"] for p in pos)}  # fmt: skip
     changed = [
         p for p in rows if p["final"] is not None and p["final"]["move"] != p["first"]["move"]
     ]
@@ -528,25 +605,33 @@ def _graded_stats(
         sel = [
             p["first"]["ev_lost"] for p in rows if p["month"] == month and not p["first"]["forced"]
         ]
-        trend.append({"month": month, **_mean(sel)})
+        trend.append({"month": month, **_mean(sel, min_d)})
+    unforced = [p for p in rows if not p["first"]["forced"]]
     return {
         "graded_hands": len(g_recs),
         "n_samples": g_recs[0][1]["n_samples"] if g_recs else None,
-        "first": _decision_stats(rows, "first"),
-        "final": _decision_stats(rows, "final"),
-        "lost_per_hand": _mean(lost_first, MIN_HANDS),
-        "leaks": _leaks(rows),
-        "calls": _call_table(rows),
+        "first": _decision_stats(rows, "first", min_d),
+        "final": _decision_stats(rows, "final", min_d),
+        "lost_per_hand": _mean(lost_first, min_h),
+        "leaks": _leaks(rows, min_d),
+        "calls": _call_table(rows, min_d),
         "undo": {
             "changed": len(changed),
             "saved": round(sum(p["first"]["ev_lost"] - p["final"]["ev_lost"] for p in changed), 3),
         },
+        "hinted": {
+            "hinted": _mean([p["first"]["ev_lost"] for p in unforced if p.get("hinted")], min_d),
+            "unhinted": _mean(
+                [p["first"]["ev_lost"] for p in unforced if not p.get("hinted")], min_d
+            ),
+        },
         "luck": {
-            "deal_value": _mean(deal, MIN_HANDS),
-            "lost_final": _mean(after, MIN_HANDS),
-            "luck_after_deal": _mean(luck, MIN_HANDS),
+            "deal_value": _mean(deal, min_h),
+            "lost_final": _mean(after, min_h),
+            "luck_after_deal": _mean(luck, min_h),
         },
         "trend": trend,
+        "_per_hand": per_hand,
     }
 
 
@@ -559,6 +644,8 @@ def build_players(
     workers: int = 1,
     grade: bool = True,
     progress: Callable[[int, int], None] | None = None,
+    min_decisions: int = MIN_DECISIONS,
+    min_hands: int = MIN_HANDS,
 ) -> dict[str, Any]:
     """Load hand logs, grade them (cached) and write ``players.json`` and ``players.html``.
 
@@ -576,6 +663,8 @@ def build_players(
         Grade decisions; off, only the base stats (seconds, not minutes).
     progress : callable, optional
         ``progress(done, total)`` while grading.
+    min_decisions, min_hands : int
+        Sample sizes below which figures are flagged ``few`` (:func:`player_stats`).
 
     Returns
     -------
@@ -587,7 +676,7 @@ def build_players(
     hands = load_hands(logs)
     graded = (grade_all(hands, out / "graded", n_samples=n_samples, workers=workers,
                         progress=progress) if grade else None)  # fmt: skip
-    data = player_stats(hands, graded)
+    data = player_stats(hands, graded, min_decisions=min_decisions, min_hands=min_hands)
     data["n_samples"] = n_samples if grade else None
     (out / "players.json").write_text(json.dumps(data, indent=1))
     from cardsim.analysis.players_page import render_players_html

@@ -188,7 +188,20 @@ the biggest leaks by decision type (bid by round, seat and point count; lead, fo
 trump in, throw off), calls by point count against the analysis and (four-handed) the
 CFR bidder's call probability, luck after the deal against points given up, and the
 trend by month. Every figure carries its standard error and n; figures on fewer than
-30 decisions or 20 hands are faded. `play-web` shows the page at **Players** in the nav
+10 decisions or 5 hands are faded, not hidden (`--min-decisions`, `--min-hands`).
+
+Above the per-player cards, a **league** per variant compares players
+(`cardsim.analysis.player_league`; methods in
+[docs/player_analytics_plan.md](docs/player_analytics_plan.md)): a leaderboard by
+**skill rating** against the bot on the Elo scale (the bot is 1500; a player's points
+given up per hand, with average luck, become their chance of winning a match to 10),
+beside a **results rating** (luck included) and a rating-over-time line; **following
+the math** (points given up per decision, shrunk toward everyone's so a few hands can't
+top the table, agreement with Wilson intervals, the grade mix); **luck against skill**
+(the deal's value and what happened after it, against everyone's, plotted against points
+given up); **AI use** (hints, Review game and coach questions per hand, undos, and points
+given up on hinted against unhinted decisions); and the pace of play. Charts are
+server-rendered SVG, each with its table. `play-web` shows the page at **Players** in the nav
 (from `<results-dir>/players`, or `--players-dir`); a `--public` server shows it only
 with `--players-public`, since it names players.
 `scripts/synthetic_hand_logs.py OUT` writes test logs: bots standing in for players

@@ -94,6 +94,35 @@ On `develop`, not released yet (for the next release after 0.10.1):
   hands: 2 objects to redact, 11 versions to delete, 8 local files. Not run for real:
   nobody has asked. `docs/results_schema.md` now points to the decision tables, which
   ends S3.
+- `feature/player-analytics`: the Players page gains a **league** per variant, as
+  planned in [docs/player_analytics_plan.md](player_analytics_plan.md)
+  (`analysis/player_league.py`, `analysis/league_page.py`). It has:
+  - a leaderboard by skill rating against the bot on the Elo scale (bot = 1500;
+    expected net with average luck → chance of winning a match to 10), with a results
+    rating beside it and a rating-over-time line;
+  - forest plots of ratings and of points given up per decision, shrunk toward
+    everyone's, so a 3-hand player can't top the table by luck;
+  - luck (the deal, and after it, both against everyone's) plotted against points
+    given up per hand;
+  - AI use per hand, with hinted against unhinted decisions;
+  - a diverging grade mix, pace of play and undos.
+
+  Two more changes. The "few" thresholds drop to 10 decisions / 5 hands
+  (`cardsim players --min-decisions/--min-hands`); ± and n stay visible. Grade
+  colours are now blue to red, not green to red.
+
+  **On the 18 production hands (2026-12-14):**
+  - Two-handed skill ratings: casey 975, Dad 951, Mom 949, `overlord_claudius` 846
+    (90% intervals about ±450, so the order is not settled). The family would win
+    about 5% of matches to 10 against the PIMC bot at this skill.
+  - They give up about 1.0 point a hand and 0.11 a decision, bids far more than
+    card play.
+  - Luckiest: `overlord_claudius` (+1.04 a hand, 2 hands), then Dad (+0.11). Unluckiest:
+    Mom (−0.38).
+  - Most AI use: `overlord_claudius` (2.5 a hand) and casey (2.3); Mom none.
+
+  Caveat: luck and skill are relative to the pool, since the analysis models the bots
+  as strong (see AGENTS.md gotchas).
 
 Released and deployed **0.10.1** (tag `v0.10.1`, deployed 2026-12-13, run 49163207265):
 the log shipper's snapshot gap in wall-clock time (PR #90), and a deterministic
