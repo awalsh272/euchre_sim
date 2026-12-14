@@ -242,3 +242,32 @@ def test_cli_table_and_advise(capsys, tmp_path):
               "--opp-up", "y"])  # fmt: skip
     main(["table", "show", "--table", f])
     assert "waiting for" in capsys.readouterr().out
+
+
+def _random_hands(seed: int, hands: int) -> None:
+    from cardsim.web.two_handed import WebGame
+
+    rng = np.random.default_rng(seed)
+    g = WebGame(seed=seed, samples=10, bot="heuristic")
+    for hand in range(hands):
+        if hand:
+            g.new_hand()
+        while not g._is_done(g.state):
+            g.act(str(rng.choice(g.tracker.legal_moves())))
+            t, s, me = g.tracker.state, g.state, g.human
+            assert t.hands[me] == s.hands[me] and t.up == s.up  # the view always agrees
+            assert bin(t.hands[1 - me]).count("1") == bin(s.hands[1 - me]).count("1")
+
+
+@pytest.mark.parametrize(("seed", "hands"), [(69, 1), (140, 4), (151, 1)])
+def test_two_stacks_turning_up_at_once_keep_a_consistent_deal(seed: int, hands: int) -> None:
+    # Both stacks flip when a trick ends. Re-dealing the hidden cards after the first
+    # reveal could find no deal that fits ("no deal of the hidden cards fits what has
+    # been seen") while the card the opponent must hold was still under the other
+    # stack; these seeds hit that in about 3 hands in 1,000 of random play.
+    _random_hands(seed, hands)
+
+
+def test_random_play_never_loses_the_deal() -> None:
+    for seed in range(200):
+        _random_hands(seed, 5)

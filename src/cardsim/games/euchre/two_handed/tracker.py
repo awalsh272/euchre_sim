@@ -453,6 +453,11 @@ class TableTracker:
                 self._unconfirmed.add((seat, stack))
                 raise ValueError(f"{EUCHRE_SPEC.name(c)} has already been seen elsewhere")
             self._swap(placeholder, c)
+        if not self._unconfirmed:
+            # Re-deal once every card turned up this trick is known: until then the
+            # card the opponent must hold can still sit under another unconfirmed
+            # stack (both stacks flip when a trick ends), and re-dealing early can find
+            # no deal that fits.
             self._reassign()
         self.events.append(
             {"type": "reveal", "seat": seat, "stack": stack, "card": EUCHRE_SPEC.name(c)}
