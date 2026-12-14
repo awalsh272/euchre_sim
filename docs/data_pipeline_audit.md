@@ -118,6 +118,20 @@ Estimates are hours of Claude-paced work including tests, as ranges.
 | 11 | **Graded rows don't name their raw source**; the grade cache key is `LABEL_VERSION` and worlds, not the engine's code. | low | low | Add `raw_sha256` of the hand's line to the deal row, and bump `LABEL_VERSION` in any PR that changes PIMC or `evaluate_bid` (a CI grep or a hash of those modules). | 1–2 h |
 | 12 | **Restore part fixed** (`feature/storage-integrity`). **Leftovers that are minor:** `restore` writes in place and sorts `.conflict-10` before `.conflict-2` (it only changes line order); `assemble` has no temp folder; the infoset and legal-move replay checks have no failing test. | low | low | As listed. | 1–3 h |
 
+### Fixed later (gaps 4, 5, 9, 10, 11, and 12's assemble part)
+
+| Gap | Now |
+|---|---|
+| 4. Statistical checks and drift | `cardsim data profile VERSION` and `profile.json` (written by `assemble`, recomputed and verified by `data check`): split shares, labels per deal, per group (`play`, `bid/<pass_mode>`) the value and `ev_lost` distributions, grade mix, `ev_lost` per policy and exhaustive share, and gate agreement and regret. Streamed, with histogram quantiles. `data check VERSION --against OTHER` fails beyond `TOLERANCES` (in `cardsim.data.profile` and [datasets.md](datasets.md#profile-and-drift)). |
+| 5. `data push` without `data check` | `data push` checks the folder first and refuses on failure; `--skip-check` overrides. Either way `push.json` (checked or skipped, the check's summary, `git describe`) goes up with the version. |
+| 9. Reproducibility details | The card's optional `provenance`: `git describe --dirty`, Python, numpy, pyarrow, numba and pydantic versions, the `uv.lock` hash and the label-code hashes, at assembly and per chunk (new chunks record it in `done.json`), plus the rows' distinct `git_sha`. Not on rows: it would change every table's schema for what the card already holds. |
+| 10. Ungraded hands | Counted in `players.json` (`ungraded`, `ungraded_hands` with id and error), printed, and `players --fail-on-ungraded` exits 1. |
+| 11. Raw source and label code | Human deal rows carry `raw_sha256` (the record as canonical JSON; an optional column, null in older files). `tests/test_label_code.py` fails CI when the PIMC, double-dummy, `evaluate_bid` or review modules change without a `LABEL_VERSION` bump. |
+| 12 (assemble). No temp folder | `assemble` builds in `_work/<version>/_assembling/` and renames it into place; a crash leaves no version folder. A non-empty folder without `card.json` is refused. |
+
+All of it works on chunks and `done.json` files from the older generator (v1, D2): a
+test assembles a chunk in the old format beside a new one, checks it and pushes it.
+
 ### Fixed in this PR
 
 | Gap | Was | Now |

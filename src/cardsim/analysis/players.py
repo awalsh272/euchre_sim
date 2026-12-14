@@ -294,6 +294,7 @@ def grade_all(
     n_samples: int = 200,
     workers: int = 1,
     progress: Callable[[int, int], None] | None = None,
+    failures: list[dict[str, str]] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Grade hands into decision-table rows, reusing graded hands; return them by ``hand_id``.
 
@@ -312,12 +313,14 @@ def grade_all(
         Processes grading at once.
     progress : callable, optional
         Called as ``progress(done, total)`` after each newly graded hand.
+    failures : list, optional
+        Hands that fail to grade are appended here as ``{"hand_id", "error"}``.
 
     Returns
     -------
     dict
         ``hand_id`` -> :func:`grade_hand` output. Hands that fail to grade are logged
-        and left out.
+        (and added to ``failures``) and left out.
     """
     import pyarrow.parquet as pq
 
@@ -346,6 +349,8 @@ def grade_all(
         for i, (hand_id, g, err) in enumerate(results, 1):
             if g is None:
                 log.warning("hand %s not graded: %s", hand_id, err)
+                if failures is not None:
+                    failures.append({"hand_id": hand_id, "error": str(err)})
             else:
                 out[hand_id] = g
                 _prune(cache, by_id[hand_id], n_samples)
@@ -677,7 +682,8 @@ def build_players(
     -------
     dict
         :func:`player_stats` output (also in ``players.json``), with ``excluded``: how
-        many hands were left out.
+        many hands were left out, ``ungraded``: how many failed to grade (``None``
+        without grading) and ``ungraded_hands``: their ``hand_id`` and error.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -685,11 +691,14 @@ def build_players(
     skip = {str(n).casefold() for n in exclude}
     kept = [r for r in hands if str(r.get("player", "")).casefold() not in skip]
     excluded, hands = len(hands) - len(kept), kept
+    failures: list[dict[str, str]] = []
     graded = (grade_all(hands, out / "graded", n_samples=n_samples, workers=workers,
-                        progress=progress) if grade else None)  # fmt: skip
+                        progress=progress, failures=failures) if grade else None)  # fmt: skip
     data = player_stats(hands, graded, min_decisions=min_decisions, min_hands=min_hands)
     data["n_samples"] = n_samples if grade else None
     data["excluded"] = excluded
+    data["ungraded"] = len(failures) if grade else None
+    data["ungraded_hands"] = failures
     (out / "players.json").write_text(json.dumps(data, indent=1))
     from cardsim.analysis.players_page import render_players_html
 

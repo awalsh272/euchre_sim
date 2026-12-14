@@ -58,6 +58,8 @@ import pyarrow.parquet as pq
 import cardsim
 from cardsim.core.config import config_to_dict
 from cardsim.data import schemas as S
+from cardsim.data.profile import profile_dataset
+from cardsim.data.provenance import code_provenance
 from cardsim.data.replay import (
     decision_context,
     game_for,
@@ -596,7 +598,8 @@ def _run_chunk(job: tuple[str, list[int], dict[str, Any], str | None]) -> dict[s
             "labelled": sum(r.ev is not None for r in decisions), "reference": len(refs),
             "reused": parent_chunk,
             "wall_s": time.perf_counter() - t0, "cpu_s": time.process_time() - cpu0,
-            **{f"{k}_s": v for k, v in secs.items()}}  # fmt: skip
+            **{f"{k}_s": v for k, v in secs.items()},
+            "provenance": code_provenance()}  # fmt: skip
     tmp = out / "done.json.tmp"  # the marker appears whole or not at all
     tmp.write_text(json.dumps(done), encoding="utf-8")
     tmp.replace(out / "done.json")
@@ -788,23 +791,63 @@ def assemble(folder: str | Path, *, gate_size: int = 2000, parent: str | None = 
     Returns
     -------
     Path
-        The folder, now with ``card.json`` (the chunks stay in ``_work/<version>/``).
+        The folder, now with ``card.json`` and ``profile.json`` (the chunks stay in
+        ``_work/<version>/``).
 
     Raises
     ------
     ValueError
-        If it is already assembled, has no finished chunk, has a chunk whose
+        If it is already assembled, the folder exists and is not empty (a partial
+        build by older code: remove it), has no finished chunk, has a chunk whose
         ``done.json`` cannot be read, or has chunks whose seeds overlap (runs with
         different seed lists cut the seeds into different chunks).
     RuntimeError
         If another process is generating or assembling this version.
+
+    Notes
+    -----
+    Everything is written into ``_work/<version>/_assembling/`` and renamed to the
+    version folder at the end, so a crash leaves no half-built version (rerun to start
+    the build over). Chunks written by older code (no ``raw_sha256`` column, no
+    ``provenance`` in ``done.json``) assemble as they are: missing optional columns
+    are filled with nulls.
     """
     folder = Path(folder)
     if (folder / "card.json").exists():
         raise ValueError(f"{folder} is already assembled (versions are immutable)")
+    if folder.exists() and any(folder.iterdir()):
+        raise ValueError(f"{folder} holds files but no card.json (a partial build by older "
+                         "code?): remove it, then assemble again")  # fmt: skip
     work = _work_dir(folder)
     with _locked(work):
-        return _assemble(folder, work, gate_size=gate_size, parent=parent)
+        tmp = work / "_assembling"
+        if tmp.exists():  # a crashed build; we hold the lock, so nobody else is using it
+            shutil.rmtree(tmp)
+        tmp.mkdir(parents=True)
+        try:
+            _assemble(tmp, work, gate_size=gate_size, parent=parent)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        if folder.exists():
+            folder.rmdir()  # empty (checked above)
+        folder.parent.mkdir(parents=True, exist_ok=True)
+        tmp.rename(folder)
+        return folder
+
+
+def _conform(table: pa.Table, schema: pa.Schema) -> pa.Table:
+    """Return a chunk's table with the current schema: optional columns it lacks as nulls.
+
+    Chunks written before a column was added (``raw_sha256``) lack it; the rolling
+    writers need one schema per partition.
+    """
+    for name in schema.names:
+        if name not in table.column_names:
+            table = table.append_column(
+                schema.field(name), pa.nulls(table.num_rows, schema.field(name).type)
+            )
+    return table.select(schema.names).cast(schema)
 
 
 def _assemble(folder: Path, work: Path, *, gate_size: int, parent: str | None) -> Path:
@@ -829,11 +872,14 @@ def _assemble(folder: Path, work: Path, *, gate_size: int, parent: str | None) -
     test_ids: list[str] = []
     se_sum, se_n, exhaustive, labelled, labelled_bids, n_ref = 0.0, 0, 0, 0, 0, 0
     rules = None
+    row_shas: set[str] = set()
     try:
         for c in chunks:
-            deals = pq.read_table(c / "deals.parquet")
-            decs = pq.read_table(c / "decisions.parquet")
-            refs = pq.read_table(c / "reference.parquet")
+            deals = _conform(pq.read_table(c / "deals.parquet"), S.DEALS_SCHEMA)
+            decs = _conform(pq.read_table(c / "decisions.parquet"),
+                            S.decisions_schema("two_handed"))  # fmt: skip
+            refs = _conform(pq.read_table(c / "reference.parquet"), S.REFERENCE_SCHEMA)
+            row_shas.update(x for x in pc.unique(deals["git_sha"]).to_pylist() if x)
             if rules is None and deals.num_rows:
                 rules = json.loads(deals.column("rules")[0].as_py())
             for split in S.SPLITS:
@@ -901,14 +947,28 @@ def _assemble(folder: Path, work: Path, *, gate_size: int, parent: str | None) -
                             f"{os.cpu_count()} cores"},
         known_biases=KNOWN_BIASES + (BID_BIASES if cfg.bid_n_worlds else [NO_BIDS]),
         parent=parent, files=files,
+        provenance={"assemble": code_provenance(),
+                    "generate": _distinct(d.get("provenance") for d in done),
+                    "row_git_sha": sorted(row_shas)},
     )  # fmt: skip
     (folder / "card.json").write_text(card.model_dump_json(indent=2), encoding="utf-8")
+    profile = profile_dataset(folder, gate=gate)
+    (folder / "profile.json").write_text(json.dumps(profile, indent=1), encoding="utf-8")
     (folder / "README.md").write_text(render_card(card), encoding="utf-8")
     lines = [f"{_sha(p)}  {p.relative_to(folder).as_posix()}"
              for p in sorted(folder.rglob("*"))
              if p.is_file() and p.name != "MANIFEST.sha256"]  # fmt: skip
     (folder / "MANIFEST.sha256").write_text("\n".join(lines) + "\n", encoding="utf-8")
     return folder
+
+
+def _distinct(items: Iterable[dict[str, Any] | None]) -> list[dict[str, Any]]:
+    """Return the distinct dicts, in first-seen order (``None`` skipped)."""
+    out: list[dict[str, Any]] = []
+    for x in items:
+        if x is not None and x not in out:
+            out.append(x)
+    return out
 
 
 def seeds_from_chunks(done: Sequence[dict[str, Any]]) -> list[tuple[int, int]]:
@@ -933,6 +993,18 @@ def _bid_sentence(bid: dict[str, Any] | None) -> str:
     return (f"Unforced bids are labelled by `evaluate_bid` ({bid['n_worlds']} uniform worlds, "
             f"a pass valued with a `{bid['pass_mode']}` dealer, suit rule "
             f"`{bid['suit_rule']}`).")  # fmt: skip
+
+
+def _code_line(prov: dict[str, Any] | None) -> str:
+    if not prov:
+        return "- **Code:** not recorded."
+    a = prov.get("assemble") or {}
+    pk = ", ".join(f"{k} {v}" for k, v in (a.get("packages") or {}).items() if v)
+    gen = [g.get("git_describe") or "?" for g in prov.get("generate") or []]
+    return (f"- **Code:** assembled by `{a.get('git_describe')}` (Python {a.get('python')}, "
+            f"{pk}; uv.lock `{(a.get('uv_lock_sha256') or '')[:12]}`); chunks played by "
+            f"{', '.join(f'`{g}`' for g in gen) or 'code that did not record it'}; rows "
+            f"name {len(prov.get('row_git_sha') or [])} commit(s).")  # fmt: skip
 
 
 def render_card(card: S.DatasetCard) -> str:
@@ -973,6 +1045,7 @@ def render_card(card: S.DatasetCard) -> str:
         f"{t.get('bid_label_s', 0) / 3600:.1f} bid labels, {t.get('reference_s', 0) / 3600:.1f} "
         f"reference) on {t.get('machine')}.",
         f"- **Parent:** {card.parent or 'none'}.",
+        _code_line(card.provenance),
         "",
         "## Known biases",
         "",
