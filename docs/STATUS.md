@@ -1091,9 +1091,9 @@ human rows and `cardsim players` on the decision table (parity with today's
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
 400-world reference labels on test; built, `feature/decision-datasets`) and v1, 1M
 plays (~55k deals);
-D2 ≥ 2M plays, then bids. Open questions for the owner: ship coach traces too; names or
-salted hashes in `derived/`; ship local `development` logs; bids in v1 or later
-(v1 has none). Play labels use `worlds="bid"`, the plan's default. Four-handed has an
+D2 ≥ 2M plays with bids labelled (the owner, 2026-12-13). Decided: coach traces are
+not shipped for now; names stay in `derived/` as in `raw/`; v1 has no bid labels.
+Still open: ship local `development` logs. Play labels use `worlds="bid"`, the plan's default. Four-handed has an
 infoset layout (human rows); a four-handed generator would use it.
 
 ## Key numbers

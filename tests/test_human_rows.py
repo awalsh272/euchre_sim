@@ -65,7 +65,7 @@ def test_rows_cover_every_line(hands: dict[str, dict], variant: str) -> None:
         tuple(a) for a in rec["actions"]
     ]
     lines = [r.line for r in rows]
-    assert {"final", "first"} <= set(lines), lines
+    assert {"final", "first", "undone"} <= set(lines), lines  # every kind of line
     for i, r in enumerate(rows):
         assert r.source == "human" and r.actor == "Dad" and r.seat == rec["seat"]
         assert r.ev is not None and r.label_version == "review-2"
@@ -149,3 +149,24 @@ def test_players_push_mirrors_rows_and_stats(
     assert check_paths([bucket / "derived" / "human"]).ok
     main(args)  # a rerun: the rows are unchanged, only the stats' timestamp
     assert "derived/human/: 0 file(s)" in capsys.readouterr().out
+
+
+def test_players_push_refuses_rows_that_fail_the_check(
+    logs: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("boto3")
+    import cardsim.data.check as C
+    from cardsim.cli import main
+
+    class Bad:
+        ok = False
+
+        def summary(self) -> str:
+            return "1 problem(s)"
+
+    monkeypatch.setattr(C, "check_paths", lambda paths: Bad())
+    bucket = tmp_path / "bucket"
+    with pytest.raises(SystemExit, match="not pushed"):
+        main(["players", str(logs), "--out", str(tmp_path / "out"), "--samples", "10",
+              "--push", "--to", str(bucket)])  # fmt: skip
+    assert not bucket.exists() or not any(bucket.rglob("*.parquet"))
