@@ -166,11 +166,24 @@ On `develop`, not released yet (for the next release after 0.10.1):
   `done.json` is written atomically and an unreadable one replays its chunk;
   `assemble` refuses chunks whose seeds overlap. 15 new tests for failure paths,
   including the two IAM policies enforced on moto. **Left open, in order:**
-  - alerting when the shipper fails;
+  - ~~alerting when the shipper fails~~ done in `feature/backup-alert` (below);
   - `assemble` and `data check` measured at full scale on a copy of v1;
   - `forget` covering the volume's coach traces and Fly volume snapshots;
   - statistical checks and drift between versions;
   - gating `data push` on `data check`.
+- `feature/backup-alert` (audit gap 1): backups can no longer stop silently. The
+  shipper writes a heartbeat after every pass, `raw/_status/env=<env>.json` (last ok,
+  last error, errors, last sealed day, newest local hand); writing it never raises.
+  Failures log at `ERROR`; a missing store prints `BACKUPS DISABLED` and logs `ERROR`.
+  `/healthz?deep=1` reports the shipper (503 when in error or disabled; plain
+  `/healthz` unchanged). `cardsim data status` checks the heartbeat (exit 1 on a
+  problem), and the scheduled workflow `.github/workflows/backup-alert.yml` runs it daily
+  with a read-only key, so a failure emails the owner. `scripts/aws_storage.py` makes
+  that key (`cardsim-monitor`: list `raw/`, read `raw/_status/`) and stores it in the
+  repository's Actions secrets with `--github-repo`; `data pull` skips the heartbeat.
+  **Owner to do, after the next deploy:** re-run the script with `--github-repo`, set the
+  variables `CARDSIM_APP_URL` and `CARDSIM_BACKUP_ALERT=on`, and run the workflow once
+  ([docs/deploy.md](deploy.md), "Backup alert"). Until then the daily run is off.
 - `feature/exclude-test-player`: `cardsim players` leaves Claude's test player
   `overlord_claudius` out of grading and the stats by default (`TEST_PLAYERS`;
   `--keep-test-players`, `--exclude NAME`), at the owner's request. Its graded rows

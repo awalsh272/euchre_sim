@@ -547,11 +547,29 @@ def _hand_log(args: argparse.Namespace) -> Any:
     return HandLog(folder, salt=load_salt(args.state_dir), names=names)
 
 
+def _shipping_off(args: argparse.Namespace, reason: str, *, loud: bool) -> None:
+    """Note why ``--ship-logs`` is not shipping: printed, kept for ``/healthz?deep=1``.
+
+    ``loud``: shipping was asked for and could not start, so backups are off; logged at
+    ``ERROR`` as well.
+    """
+    args.ship_logs_off = reason
+    if loud:
+        import logging
+
+        logging.getLogger("cardsim.web.log_shipper").error(
+            "log shipper: DISABLED, hand logs are not backed up (%s)", reason)  # fmt: skip
+        print(f"ship logs: off -- BACKUPS DISABLED ({reason})", flush=True)
+    else:
+        print(f"ship logs: off ({reason})", flush=True)
+
+
 def _log_shipper(args: argparse.Namespace, hand_log: Any) -> Any:
     """Start the ``--ship-logs`` uploader for the hand log, or return ``None``.
 
     Off unless asked for. Without the ``storage`` extra, a store or credentials it says
-    why and the server runs without shipping: shipping must never stop the game.
+    why, loudly (``ERROR``, and ``/healthz?deep=1`` reports ``disabled``), and the server
+    runs without shipping: shipping must never stop the game.
     ``production`` logs ship only on Fly (``FLY_APP_NAME`` set), so a local server with
     ``LANGFUSE_TRACING_ENVIRONMENT=production`` cannot write to the production prefix;
     any other environment ships only files whose every record carries it.
@@ -559,12 +577,13 @@ def _log_shipper(args: argparse.Namespace, hand_log: Any) -> Any:
     if not args.ship_logs:
         return None
     if hand_log is None:
-        print("ship logs: off (no hand log)", flush=True)
+        _shipping_off(args, "no hand log", loud=True)
         return None
     env = hand_log.environment
     if env == "production" and not os.environ.get("FLY_APP_NAME"):
-        print("ship logs: off (production logs ship only from the hosted app, where "
-              "FLY_APP_NAME is set; local play is 'development')", flush=True)  # fmt: skip
+        _shipping_off(args, "production logs ship only from the hosted app, where "
+                            "FLY_APP_NAME is set; local play is 'development'",
+                      loud=False)  # fmt: skip
         return None
     try:
         from cardsim.storage import open_store
@@ -573,7 +592,7 @@ def _log_shipper(args: argparse.Namespace, hand_log: Any) -> Any:
         store = open_store(args.ship_to)
         shipper = LogShipper(store, hand_log.folder, env, require_env=env != "production")
     except Exception as exc:
-        print(f"ship logs: off ({type(exc).__name__}: {exc})", flush=True)
+        _shipping_off(args, f"{type(exc).__name__}: {exc}", loud=True)
         return None
     hand_log.on_write = shipper.notify
     shipper.start()
@@ -581,9 +600,102 @@ def _log_shipper(args: argparse.Namespace, hand_log: Any) -> Any:
     return shipper
 
 
+def _shipping_health(args: argparse.Namespace, shipper: Any) -> Any:
+    """Return the ``/healthz?deep=1`` reporter for the shipper (or for its absence).
+
+    Returns
+    -------
+    callable
+        No arguments; returns the shipper's public :meth:`~LogShipper.status`, or
+        ``{"state": "off"}`` (not asked for) or ``{"state": "disabled", "reason"}``
+        (asked for, could not start; the reason is the error's kind only, since anyone
+        can read ``/healthz``).
+    """
+    if shipper is not None:
+        return lambda: shipper.status(public=True)
+    if not args.ship_logs:
+        out = {"state": "off", "reason": "not asked for (--ship-logs)"}
+    else:
+        reason = getattr(args, "ship_logs_off", "unknown")
+        out = {"state": "disabled", "reason": reason.split(":", 1)[0]}
+    return lambda: dict(out)
+
+
 def _close_shipper(shipper: Any) -> None:
     if shipper is not None:
         shipper.close()
+
+
+def _app_health(url: str) -> dict[str, Any]:
+    """Fetch ``<url>/healthz?deep=1`` and return its ``shipper`` part (``data status --url``)."""
+    import urllib.error
+    import urllib.request
+
+    target = url.rstrip("/") + "/healthz?deep=1"
+    req = urllib.request.Request(target, headers={"User-Agent": "cardsim-data-status"})
+    try:
+        with urllib.request.urlopen(req, timeout=60) as resp:
+            body = resp.read()
+    except urllib.error.HTTPError as exc:  # 503 still carries the JSON
+        body = exc.read()
+    shipper = json.loads(body).get("shipper")
+    if not isinstance(shipper, dict):
+        raise ValueError(f"{target}: no shipper state in the reply")
+    return shipper
+
+
+def cmd_data_status(args: argparse.Namespace) -> None:
+    """Run ``data status``: check the hand-log shipper's heartbeat; exit 1 on a problem.
+
+    Reads ``raw/_status/env=<env>.json`` and lists the environment's hand-log objects
+    (a key that may only list ``raw/`` and read ``raw/_status/`` is enough), optionally
+    asks the app (``--url``), and applies
+    :func:`~cardsim.web.log_shipper.heartbeat_problems`. A scheduled GitHub Action runs
+    it daily, so a failure emails the owner.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    from cardsim.storage import SEALED_PREFIX, SNAPSHOT_PREFIX, STATUS_PREFIX, open_store
+    from cardsim.storage import status_key as key_for
+    from cardsim.web.log_shipper import heartbeat_problems
+
+    store = open_store(args.source)
+    key = key_for(args.env)
+    heartbeat = None
+    if any(info.key == key for info in store.list(f"{STATUS_PREFIX}/")):
+        heartbeat = json.loads(store.get(key))
+    newest = None
+    for prefix in (SEALED_PREFIX, SNAPSHOT_PREFIX):
+        for info in store.list(f"{prefix}/env={args.env}/"):
+            if info.modified is not None and (newest is None or info.modified > newest):
+                newest = info.modified
+    app = None
+    problems: list[str] = []
+    if args.url:
+        try:
+            app = _app_health(args.url)
+        except Exception as exc:
+            problems.append(f"could not ask the app ({type(exc).__name__}: {exc})")
+    problems += heartbeat_problems(heartbeat, newest_log=newest, app=app,
+                                   slack=60 * args.slack_minutes)  # fmt: skip
+    print(f"heartbeat {key} in {store!r}:")
+    if heartbeat is None:
+        print("  (none)")
+    else:
+        for name in ("state", "updated", "last_ok", "last_error", "last_error_message", "errors",
+                     "heartbeat_errors", "last_sealed_day", "last_hand", "version"):  # fmt: skip
+            print(f"  {name}: {heartbeat.get(name)}")
+    print(f"newest hand log in the bucket: {newest.isoformat() if newest else 'none'}")
+    if app is not None:
+        print(f"app: shipping {app.get('state')}, last hand {app.get('last_hand')}")
+    if problems:
+        print("PROBLEMS:")
+        print("\n".join(f"  - {p}" for p in problems))
+        raise SystemExit(1)
+    print("ok")
 
 
 def cmd_data_pull(args: argparse.Namespace) -> None:
@@ -634,7 +746,7 @@ def cmd_data_ship_dev(args: argparse.Namespace) -> None:
         raise SystemExit(f"not shipped: records not in environment {env!r} (a production "
                          f"copy in this folder?) in\n{lines}")  # fmt: skip
     store = open_store(args.to)
-    shipper = LogShipper(store, folder, env, require_env=True)
+    shipper = LogShipper(store, folder, env, require_env=True, heartbeat=False)
     print(f"ship-dev: {folder} -> {store!r} (env={env})")
     if args.dry_run:
         print("\n".join(shipper.plan()))
@@ -957,7 +1069,7 @@ def cmd_play_web(args: argparse.Namespace) -> None:
         games = new_game()
         try:
             serve(games, args.host, args.port, open_browser=not args.no_browser,
-                  players_dir=players_dir)  # fmt: skip
+                  players_dir=players_dir, health=_shipping_health(args, shipper))  # fmt: skip
         finally:
             games.close_hand_log()
             _close_shipper(shipper)
@@ -1007,7 +1119,8 @@ def cmd_play_web(args: argparse.Namespace) -> None:
     try:
         serve(store, args.host, args.port, open_browser=False, hosting=hosting,
               results_dir=args.results_dir,
-              players_dir=players_dir if args.players_public else None)  # fmt: skip
+              players_dir=players_dir if args.players_public else None,
+              health=_shipping_health(args, shipper))  # fmt: skip
     finally:
         store.close()
         _close_shipper(shipper)
@@ -1448,6 +1561,19 @@ def build_parser() -> argparse.ArgumentParser:
                                  "else s3://$BUCKET_NAME)")  # fmt: skip
     dp.add_argument("--dry-run", action="store_true", help="say what would go up; upload nothing")
     dp.set_defaults(func=cmd_data_ship_dev)
+    dp = data_sub.add_parser("status", help="check the hand-log shipper's heartbeat; exit 1 "
+                                            "if shipping is failing or stale")  # fmt: skip
+    dp.add_argument("--from", dest="source",
+                    help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "
+                         "s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument("--env", default="production", help="environment (default production)")
+    dp.add_argument("--url", default=os.environ.get("CARDSIM_APP_URL") or None,
+                    help="also ask the app (its /healthz?deep=1) whether it ships and when "
+                         "its last hand was; wakes a suspended machine (default "
+                         "$CARDSIM_APP_URL)")  # fmt: skip
+    dp.add_argument("--slack-minutes", type=float, default=30.0,
+                    help="leeway for clocks and pass times (default 30)")  # fmt: skip
+    dp.set_defaults(func=cmd_data_status)
     dp = data_sub.add_parser("restore", help="rebuild a hand-log folder from the bucket or a "
                                              "pulled mirror")  # fmt: skip
     dp.add_argument("--from", dest="source",

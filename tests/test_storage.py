@@ -23,6 +23,7 @@ from cardsim.storage import (
     sealed_key,
     sha256,
     snapshot_key,
+    status_key,
     sync_folder,
 )
 from cardsim.web.hand_log import HandLog
@@ -200,7 +201,8 @@ def test_sealing_is_idempotent_and_never_overwrites(tmp_path: Path) -> None:
     n = len(store.puts)
     fresh = _shipper(store, folder)  # a restarted server: nothing new to upload
     fresh.ship_once(force=True)
-    assert len(store.puts) == n + 1  # only today's snapshot (a new process re-sends it)
+    # Only today's snapshot (a new process re-sends it), and the heartbeat.
+    assert sorted(store.puts[n:]) == [status_key("production"), snapshot_key("production", TODAY)]
     key = sealed_key("production", "2026-12-12")
     original = store.get(key)
     (folder / "2026-12-12.jsonl").write_bytes(DAYS["2026-12-12"] + b'{"late":1}\n')
@@ -500,7 +502,8 @@ def test_require_env_refuses_a_mixed_file_but_ships_the_rest(tmp_path: Path) -> 
     sh.ship_once(force=True)
     assert sh.errors == 1
     assert store.puts == [sealed_key("development", "2026-12-11"),
-                          snapshot_key("development", TODAY)]  # fmt: skip
+                          snapshot_key("development", TODAY),
+                          status_key("development")]  # fmt: skip
 
 
 def test_local_play_web_never_ships_as_production(
@@ -530,15 +533,21 @@ def _aws_script() -> Any:
 
 def test_aws_policies_never_allow_delete() -> None:
     aws = _aws_script()
-    for policy in (aws.shipper_policy("b"), aws.laptop_policy("b")):
+    for policy in (aws.shipper_policy("b"), aws.laptop_policy("b"), aws.monitor_policy("b")):
         actions = [a for st in policy["Statement"] for a in
                    ([st["Action"]] if isinstance(st["Action"], str) else st["Action"])]  # fmt: skip
         assert not [a for a in actions if "Delete" in a or a.endswith("*")]
     laptop = [r for st in aws.laptop_policy("b")["Statement"] if "PutObject" in st["Action"]
               for r in st["Resource"]]  # fmt: skip
     assert sorted(r for r in laptop if "/raw/" in r) == [
+        "arn:aws:s3:::b/raw/_status/env=development.json",
         "arn:aws:s3:::b/raw/hand_logs/env=development/*",
         "arn:aws:s3:::b/raw/hand_logs_today/env=development/*",
+    ]
+    monitor = aws.monitor_policy("b")["Statement"]
+    assert {st["Action"] for st in monitor} == {"s3:ListBucket", "s3:GetObject"}
+    assert [st["Resource"] for st in monitor if st["Action"] == "s3:GetObject"] == [
+        "arn:aws:s3:::b/raw/_status/*"
     ]
     shipper = aws.shipper_policy("b")["Statement"]
     assert {r for st in shipper for r in [st["Resource"]]} == {
@@ -548,7 +557,7 @@ def test_aws_policies_never_allow_delete() -> None:
 
 
 def test_aws_policies_hold_on_a_mocked_account(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The two keys' policies, enforced by moto's IAM: what each key can and cannot do."""
+    """The three keys' policies, enforced by moto's IAM: what each key can and cannot do."""
     moto = pytest.importorskip("moto")
     from moto.core import set_initial_no_auth_action_count
 
@@ -567,23 +576,25 @@ def test_aws_policies_hold_on_a_mocked_account(monkeypatch: pytest.MonkeyPatch) 
             return str(exc.response["Error"]["Code"])
         return "ok"
 
-    # The first 8 calls (the setup, as the admin) are not checked; every later one is.
+    # The first 11 calls (the setup, as the admin) are not checked; every later one is.
     @moto.mock_aws
-    @set_initial_no_auth_action_count(8)
+    @set_initial_no_auth_action_count(11)
     def run() -> dict[str, str]:
         s3, iam = boto3.client("s3"), boto3.client("iam")
         s3.create_bucket(Bucket=bucket)
         s3.put_bucket_versioning(Bucket=bucket, VersioningConfiguration={"Status": "Enabled"})
         keys = {}
         for user, policy in (("shipper", aws.shipper_policy(bucket)),
-                             ("laptop", aws.laptop_policy(bucket))):  # fmt: skip
+                             ("laptop", aws.laptop_policy(bucket)),
+                             ("monitor", aws.monitor_policy(bucket))):  # fmt: skip
             iam.create_user(UserName=user)
             iam.put_user_policy(UserName=user, PolicyName="p", PolicyDocument=json.dumps(policy))
             k = iam.create_access_key(UserName=user)["AccessKey"]
             keys[user] = boto3.client("s3", aws_access_key_id=k["AccessKeyId"],
                                       aws_secret_access_key=k["SecretAccessKey"])  # fmt: skip
-        ship, lap = keys["shipper"], keys["laptop"]
+        ship, lap, mon = keys["shipper"], keys["laptop"], keys["monitor"]
         vid = ship.put_object(Bucket=bucket, Key="raw/a", Body=b"1")["VersionId"]
+        ship.put_object(Bucket=bucket, Key="raw/_status/env=production.json", Body=b"{}")
         lap.put_object(Bucket=bucket, Key="derived/a", Body=b"1")
         return {
             "ship get raw": code(ship.get_object, Key="raw/a"),
@@ -599,10 +610,23 @@ def test_aws_policies_hold_on_a_mocked_account(monkeypatch: pytest.MonkeyPatch) 
             "lap put admin": code(lap.put_object, Key="admin/deletions.jsonl", Body=b"1"),
             "lap delete": code(lap.delete_object, Key="derived/a"),
             "lap delete version": code(lap.delete_object, Key="raw/a", VersionId=vid),
-        }
+            "lap put dev status": code(lap.put_object, Key="raw/_status/env=development.json",
+                                       Body=b"1"),
+            "lap put prod status": code(lap.put_object, Key="raw/_status/env=production.json",
+                                        Body=b"1"),
+            "mon list raw": code(mon.list_objects_v2, Prefix="raw/"),
+            "mon get status": code(mon.get_object, Key="raw/_status/env=production.json"),
+            # Not here: listing outside raw/ (moto ignores the s3:prefix condition;
+            # scripts/aws_storage.py --check tests it on AWS).
+            "mon get raw": code(mon.get_object, Key="raw/a"),
+            "mon put status": code(mon.put_object, Key="raw/_status/env=production.json",
+                                   Body=b"1"),
+            "mon delete": code(mon.delete_object, Key="raw/_status/env=production.json"),
+        }  # fmt: skip
 
     got = run()
-    allowed = {"ship get raw", "lap put generated", "lap get raw", "lap get version"}
+    allowed = {"ship get raw", "lap put generated", "lap get raw", "lap get version",
+               "lap put dev status", "mon list raw", "mon get status"}  # fmt: skip
     assert {k for k, v in got.items() if v == "ok"} == allowed, got
     assert all(v == "AccessDenied" for k, v in got.items() if k not in allowed), got
 

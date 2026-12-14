@@ -24,6 +24,7 @@ Layout
     raw/hand_logs/env=<env>/<yyyy>/<yyyy-mm-dd>.jsonl.gz   a sealed (closed) day, written once
     raw/hand_logs/env=<env>/<yyyy>/<day>.jsonl.gz.conflict-<n>   a sealed day that changed later
     raw/hand_logs_today/env=<env>/<yyyy-mm-dd>.jsonl       today's file so far, overwritten
+    raw/_status/env=<env>.json                             the shipper's heartbeat, overwritten
 
 Sealed days are gzip'd with a fixed header (no time or name), so the same file always
 gives the same bytes; ``raw_sha256`` in their metadata is the uncompressed file's hash.
@@ -37,7 +38,8 @@ import io
 import os
 import re
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -54,11 +56,13 @@ __all__ = [
     "sealed_key",
     "sha256",
     "snapshot_key",
+    "status_key",
     "sync_folder",
 ]
 
 SEALED_PREFIX = "raw/hand_logs"
 SNAPSHOT_PREFIX = "raw/hand_logs_today"
+STATUS_PREFIX = "raw/_status"
 _DAY = re.compile(r"(\d{4}-\d{2}-\d{2})\.jsonl")
 
 
@@ -122,6 +126,22 @@ def snapshot_key(environment: str, day: str) -> str:
     return f"{SNAPSHOT_PREFIX}/env={environment}/{day}.jsonl"
 
 
+def status_key(environment: str) -> str:
+    """Return the key of the shipper's heartbeat for one environment.
+
+    Parameters
+    ----------
+    environment : str
+        ``production`` or ``development``.
+
+    Returns
+    -------
+    str
+        ``raw/_status/env=<env>.json``.
+    """
+    return f"{STATUS_PREFIX}/env={environment}.json"
+
+
 @dataclass(frozen=True)
 class ObjectInfo:
     """What a store knows about one object.
@@ -134,11 +154,14 @@ class ObjectInfo:
         Bytes.
     meta : dict
         User metadata (``sha256``, and ``raw_sha256`` for sealed days).
+    modified : datetime or None
+        When it was last written (UTC), if the store says; not compared.
     """
 
     key: str
     size: int
     meta: dict[str, str]
+    modified: datetime | None = field(default=None, compare=False)
 
 
 class ObjectStore(Protocol):
@@ -208,7 +231,8 @@ class LocalStore:
         meta = {}
         if side.is_file():
             meta = dict(line.split("=", 1) for line in side.read_text().splitlines() if "=" in line)
-        return ObjectInfo(key, p.stat().st_size, meta)
+        st = p.stat()
+        return ObjectInfo(key, st.st_size, meta, datetime.fromtimestamp(st.st_mtime, UTC))
 
     def versions(self, prefix: str) -> Iterator[tuple[str, str | None, bool]]:
         """Yield ``(key, version_id, is_latest)`` under ``prefix`` (a folder keeps one)."""
@@ -302,7 +326,8 @@ class S3Store:
             if exc.response.get("Error", {}).get("Code") in ("404", "NoSuchKey", "NotFound"):
                 return None
             raise
-        return ObjectInfo(key, int(out["ContentLength"]), dict(out.get("Metadata", {})))
+        return ObjectInfo(key, int(out["ContentLength"]), dict(out.get("Metadata", {})),
+                          out.get("LastModified"))  # fmt: skip
 
     def list(self, prefix: str) -> Iterator[ObjectInfo]:
         """Yield every object whose key starts with ``prefix``, in key order.
@@ -313,7 +338,8 @@ class S3Store:
         while True:
             out = self.client.list_objects_v2(**kwargs)
             for obj in out.get("Contents", []):
-                yield ObjectInfo(self._unkey(obj["Key"]), int(obj["Size"]), {})
+                yield ObjectInfo(self._unkey(obj["Key"]), int(obj["Size"]), {},
+                                 obj.get("LastModified"))  # fmt: skip
             if not out.get("IsTruncated"):
                 return
             kwargs["ContinuationToken"] = out["NextContinuationToken"]
@@ -504,6 +530,7 @@ def pull(store: ObjectStore, to: str | Path, prefix: str = "raw/") -> list[str]:
     """Mirror a store's objects under ``prefix`` into a local folder (a :class:`LocalStore`).
 
     Objects already there with the same SHA-256 are skipped, so repeated pulls are cheap.
+    The shipper's heartbeat (``raw/_status/``) is not data and is not mirrored.
 
     Parameters
     ----------
@@ -522,6 +549,8 @@ def pull(store: ObjectStore, to: str | Path, prefix: str = "raw/") -> list[str]:
     mirror = LocalStore(to)
     copied = []
     for info in store.list(prefix):
+        if info.key.startswith(f"{STATUS_PREFIX}/"):
+            continue
         mine = mirror.head(info.key)
         theirs = store.head(info.key)
         if theirs is None:
