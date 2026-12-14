@@ -294,8 +294,16 @@ extra (boto3, in the image).
   the server starts or a hand ends. At most about 15 minutes of play exist only on the
   volume.
 - **It cannot hurt the game:** uploads run in one background thread; a down or hanging
-  bucket is logged (`log shipper: ...` in `fly logs`) and retried at the next hand, and
-  shutdown waits at most 10 s for it. Local files are never changed or deleted.
+  bucket is logged at `ERROR` (`log shipper: ... failed` in `fly logs`) and retried at
+  the next hand, and shutdown waits at most 10 s for it. Local files are never changed
+  or deleted.
+- **It tells on itself:** after every pass the shipper overwrites a heartbeat,
+  `raw/_status/env=production.json` (last success, last error and its message, error
+  count, last sealed day, newest local hand). `https://cardsim-euchre.fly.dev/healthz?deep=1`
+  shows the same from inside the app (without the error message; HTTP 503 when
+  shipping is in error or disabled). Plain `/healthz`, Fly's health check, is
+  unchanged. A daily GitHub Action reads the heartbeat and fails, so GitHub emails you,
+  when backups stop: see [Backup alert](#backup-alert).
 
 ### Turning it on (the owner, once)
 
@@ -326,7 +334,8 @@ extra (boto3, in the image).
    | User | Can | Key goes to |
    |---|---|---|
    | `cardsim-shipper` | list; read and write `raw/` only | the app's Fly secrets, staged (live at the next deploy, nothing restarts now) |
-   | `cardsim-laptop` | read everything, old versions too; write `derived/`, `generated/` and the `env=development` hand logs in `raw/` (never `env=production`) | `.env` (gitignored, mode 600) |
+   | `cardsim-laptop` | read everything, old versions too; write `derived/`, `generated/` and the `env=development` hand logs (and their heartbeat) in `raw/` (never `env=production`) | `.env` (gitignored, mode 600) |
+   | `cardsim-monitor` | list `raw/`; read `raw/_status/` only (no hand log, no write) | the repository's Actions secrets, with `--github-repo` (see [Backup alert](#backup-alert)) |
 
    The variables are `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION`,
    `BUCKET_NAME`. Secrets are never printed. `--check` tries each new key against what it
@@ -337,8 +346,9 @@ extra (boto3, in the image).
    pasting the code works.) **Done 2026-12-13:** the bucket `cardsim-euchre-data` and both
    users exist, `--check` passed, and the app's key is staged on Fly.
 3. **Shipping is on** in `fly.toml` (`CARDSIM_SHIP_LOGS = '1'` under `[env]`) from the
-   release that brought it. Without the secrets the server prints `ship logs: off (...)`
-   and plays on. After the deploy, `fly logs` shows
+   release that brought it. Without the secrets the server prints
+   `ship logs: off -- BACKUPS DISABLED (...)`, logs it at `ERROR`, reports
+   `"state": "disabled"` on `/healthz?deep=1`, and plays on. After the deploy, `fly logs` shows
    `ship logs: /data/hand_logs -> S3Store(...)` at start and `log shipper: sealed ...` for
    each closed day.
 4. **The laptop's copy**, now and then:
@@ -348,6 +358,74 @@ extra (boto3, in the image).
    set -a; source .env; set +a
    uv run cardsim data pull --to data/mirror
    ```
+
+### Backup alert
+
+`.github/workflows/backup-alert.yml` runs `cardsim data status` once a day (13:17 UTC)
+and can be run by hand (Actions tab, "Backup alert", "Run workflow"). The command reads
+the heartbeat with a read-only key and exits 1, which fails the run and makes GitHub
+email you, when:
+
+- there is no heartbeat (shipping never ran with this version, or cannot write);
+- the heartbeat's last error is newer than its last success (sealing or the snapshot is
+  failing now; the message is in the output);
+- a hand written on the server had not shipped by the last success;
+- the newest hand log in the bucket is newer than the heartbeat (heartbeats are not
+  being written);
+- with `CARDSIM_APP_URL` set, the app says shipping is off, disabled or in error, or
+  its last hand is newer than the heartbeat's last success. This is the check that
+  catches a server running with no store at all, since such a server writes nothing to
+  the bucket. It wakes the suspended machine once a day (seconds of compute).
+
+A quiet spell with no play is not an alert: a healthy shipper only passes when hands are
+written. Why it matters: `raw/hand_logs_today/` expires after 30 days, so sealing that
+fails unnoticed for a month loses the only off-volume copy of those days.
+
+Run the same check from the laptop (the laptop key can do it too):
+
+```bash
+set -a; source .env; set +a
+uv run --extra storage cardsim data status --url https://cardsim-euchre.fly.dev
+```
+
+**Setting it up (the owner, once, after the release with the heartbeat is deployed):**
+
+1. Re-run the setup script (signed in with `aws login`, `.env` not sourced, `gh` logged
+   in). It is idempotent: it adds the `cardsim-monitor` user, gives the laptop key the
+   development heartbeat, adds a lifecycle rule that expires the heartbeat's old
+   versions after 7 days, and stores the monitor key as the repository's Actions
+   secrets `CARDSIM_MONITOR_AWS_ACCESS_KEY_ID` and
+   `CARDSIM_MONITOR_AWS_SECRET_ACCESS_KEY`, plus the variable `CARDSIM_BUCKET`. The other
+   keys are left alone (they exist; no `--rotate`):
+
+   ```bash
+   uv run --extra storage --with "botocore[crt]" python scripts/aws_storage.py \
+       --bucket cardsim-euchre-data --github-repo awalsh272/euchre_sim --check
+   ```
+
+   By hand instead: create the IAM user `cardsim-monitor` with the inline policy that
+   `--dry-run` prints, make an access key, and add the two secrets and the variable
+   under Settings -> Secrets and variables -> Actions.
+2. Add the repository variables `CARDSIM_APP_URL` = `https://cardsim-euchre.fly.dev`
+   (optional, recommended) and `CARDSIM_BACKUP_ALERT` = `on` (turns the daily run on;
+   until then only "Run workflow" runs it):
+
+   ```bash
+   gh variable set CARDSIM_APP_URL --body https://cardsim-euchre.fly.dev
+   gh variable set CARDSIM_BACKUP_ALERT --body on
+   ```
+
+3. Run it once by hand and check it is green. Make sure GitHub emails you about failed
+   runs: Settings (your account) -> Notifications -> Actions.
+
+GitHub turns scheduled workflows off after 60 days without a commit to the repository
+(it emails first); re-enable it on the Actions tab.
+
+**When it fires:** read the run's output (it lists each problem), then `fly logs` for
+`log shipper:` lines at `ERROR`, and `/healthz?deep=1`. Common causes: the Fly secrets
+missing or the key rotated (`BACKUPS DISABLED` at start), a bucket policy change
+(`AccessDenied`), or AWS down (it retries at the next hand; the alert clears by itself
+after a pass succeeds).
 
 ### Restoring
 

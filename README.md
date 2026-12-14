@@ -245,7 +245,7 @@ With `--public`:
 - Every page carries a nonce-based Content-Security-Policy, `X-Frame-Options: DENY`,
   `nosniff` and `Referrer-Policy: no-referrer` (so an invite link never leaks in a
   referrer). Cookies are `Secure` except on `localhost`, so serve it behind HTTPS.
-- `/healthz` answers `ok` without an invite, for a host's health check.
+- `/healthz` answers `ok` without an invite, for a host's health check; `/healthz?deep=1` adds the hand-log shipper's state (see docs/deploy.md, "Backup alert").
 
 - **Capped coach.** A daily dollar budget for everyone (`--coach-daily-budget`, $0.30),
   `--coach-per-friend` questions per friend per day (30) and 4 a minute (the coach's

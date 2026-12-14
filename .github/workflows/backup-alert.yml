@@ -1,0 +1,70 @@
+# Backup alert: once a day, check that the hosted app is still backing up its hand logs
+# to the S3 bucket, and fail if it is not. A failed scheduled run makes GitHub email the
+# owner (Settings -> Notifications -> Actions: "Send notifications for failed workflows
+# only" must be on, which is the default).
+#
+# All the logic is in `cardsim data status` (src/cardsim/cli.py, tested in
+# tests/test_backup_alert.py); this file only calls it. It reads the shipper's heartbeat,
+# raw/_status/env=production.json, with a read-only key that can list raw/ and read
+# raw/_status/ and nothing else, and fails when
+#   - there is no heartbeat;
+#   - the heartbeat's last error is newer than its last success;
+#   - a hand written on the server had not shipped by the last success;
+#   - the newest hand log in the bucket is newer than the heartbeat; or
+#   - (with the CARDSIM_APP_URL variable) the app says shipping is off, disabled or in
+#     error, or its last hand is newer than the last success.
+#
+# Setup (docs/deploy.md, "Backup alert"): the secrets CARDSIM_MONITOR_AWS_ACCESS_KEY_ID
+# and CARDSIM_MONITOR_AWS_SECRET_ACCESS_KEY, the variable CARDSIM_BUCKET, optionally
+# CARDSIM_APP_URL, and the variable CARDSIM_BACKUP_ALERT=on to turn the daily run on.
+# "Run workflow" on the Actions tab runs it by hand at any time.
+#
+# Scheduled workflows run on the default branch (develop) only, and GitHub turns them
+# off after 60 days without a commit to the repository; it emails before it does.
+
+name: Backup alert
+
+on:
+  schedule:
+    - cron: "17 13 * * *" # daily, 13:17 UTC (a quiet minute; GitHub delays :00 runs)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: backup-alert
+  cancel-in-progress: false
+
+jobs:
+  status:
+    # The daily run waits until the owner has set it up; a run by hand always goes.
+    if: github.event_name == 'workflow_dispatch' || vars.CARDSIM_BACKUP_ALERT == 'on'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out the code
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+
+      # Only what the check needs: the package and boto3 (the storage extra).
+      - name: Install dependencies
+        run: uv sync --locked --extra storage
+
+      - name: Check the hand-log backups
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.CARDSIM_MONITOR_AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CARDSIM_MONITOR_AWS_SECRET_ACCESS_KEY }}
+          AWS_REGION: us-east-1
+          BUCKET_NAME: ${{ vars.CARDSIM_BUCKET }}
+          CARDSIM_APP_URL: ${{ vars.CARDSIM_APP_URL }}
+        run: |
+          if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$BUCKET_NAME" ]; then
+            echo "::error::backup alert not set up: see docs/deploy.md, 'Backup alert'"
+            exit 1
+          fi
+          uv run --no-sync cardsim data status --env production

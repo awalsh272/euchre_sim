@@ -41,6 +41,9 @@ path                  method  body / result
                               the hand after each move (see :meth:`WebGame.review`)
 ``/join/<token>``     GET     open an invite link: sets the sign-in cookie
 ``/healthz``          GET     ``ok`` (for a host's health check; never gated)
+``/healthz?deep=1``   GET     ``{"status", "version", "shipper"}``: the hand-log
+                              shipper's state (no error messages or names); 503
+                              when it is in error or disabled; never gated
 ====================  ======  ==============================================
 
 The model key, if any, stays in the server process; the page never sees it.
@@ -60,6 +63,7 @@ import logging
 import re
 import secrets
 import threading
+from collections.abc import Callable
 from http import HTTPStatus
 from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -283,6 +287,7 @@ def make_server(
     hosting: HostConfig | None = None,
     results_dir: str | None = None,
     players_dir: str | None = None,
+    health: Callable[[], dict[str, Any]] | None = None,
 ) -> ThreadingHTTPServer:
     """Build (but do not start) the HTTP server.
 
@@ -303,6 +308,9 @@ def make_server(
     players_dir : str, optional
         Serve the Player stats page (``/players``, linked in the nav) from
         ``players.json`` in this folder (``cardsim players --out``). Default: no page.
+    health : callable, optional
+        Returns the hand-log shipper's public state for ``/healthz?deep=1`` (see
+        :meth:`~cardsim.web.log_shipper.LogShipper.status`). Default: ``{"state": "off"}``.
 
     Returns
     -------
@@ -411,6 +419,17 @@ def make_server(
             self._send(HTTPStatus.SEE_OTHER, b"", "text/plain",
                        (("Location", "/"), ("Set-Cookie", cookie)))  # fmt: skip
 
+        def _deep_health(self) -> None:
+            try:
+                shipper = health() if health is not None else {"state": "off"}
+            except Exception as exc:  # a broken reporter must not look healthy
+                log.exception("deep health check failed")
+                shipper = {"state": "unknown", "reason": type(exc).__name__}
+            bad = shipper.get("state") in ("error", "disabled", "unknown")
+            body = {"status": "degraded" if bad else "ok", "version": __version__,
+                    "shipper": shipper}  # fmt: skip
+            self._json(body, HTTPStatus.SERVICE_UNAVAILABLE if bad else HTTPStatus.OK)
+
         def _fail(self, exc: Exception, what: str) -> None:
             log.exception("%s failed", what)
             detail = f"{type(exc).__name__}: {exc}" if hosting.detailed_errors else (
@@ -422,7 +441,10 @@ def make_server(
             self._extra: list[tuple[str, str]] = []
             path = self.path.split("?")[0]
             if path == "/healthz":
-                self._send(200, b"ok", "text/plain")
+                if parse_qs(urlsplit(self.path).query).get("deep") == ["1"]:
+                    self._deep_health()
+                else:
+                    self._send(200, b"ok", "text/plain")
                 return
             if path.startswith("/join/"):
                 self._join(path[len("/join/") :])
@@ -604,6 +626,7 @@ def serve(
     hosting: HostConfig | None = None,
     results_dir: str | None = None,
     players_dir: str | None = None,
+    health: Callable[[], dict[str, Any]] | None = None,
 ) -> None:
     """Serve the app until interrupted.
 
@@ -623,9 +646,11 @@ def serve(
         See :func:`make_server`.
     players_dir : str, optional
         See :func:`make_server`.
+    health : callable, optional
+        See :func:`make_server`.
     """
     server = make_server(game, host, port, hosting=hosting, results_dir=results_dir,
-                         players_dir=players_dir)  # fmt: skip
+                         players_dir=players_dir, health=health)  # fmt: skip
     url = f"http://{host}:{server.server_address[1]}/"
     gated = hosting is not None and hosting.invites is not None
     print(

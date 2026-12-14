@@ -14,8 +14,12 @@ differs. It creates or updates
   delete. Its key goes to the Fly app's secrets (``--fly-app``);
 - ``cardsim-laptop``, the owner's laptop: read everything (old versions too), write
   ``derived/``, ``generated/`` and the ``env=development`` hand logs under ``raw/``
-  (``cardsim data ship-dev``; never ``env=production``), no delete. Its key goes in a gitignored ``.env``
-  (``--env-file``).
+  (``cardsim data ship-dev``; never ``env=production``) and their heartbeat, no
+  delete. Its key goes in a gitignored ``.env`` (``--env-file``);
+- ``cardsim-monitor``, the GitHub Action that checks the shipper's heartbeat
+  (``cardsim data status``, ``.github/workflows/backup-alert.yml``): list ``raw/`` and
+  read ``raw/_status/`` only; it cannot read a hand log or write anything. Its key goes
+  to the repository's Actions secrets (``--github-repo``, through ``gh``).
 
 Deletes (``cardsim data forget``, later) run under the owner's ``aws login`` session, so
 no stored key can delete anything. A key is created only for a user that has none, and is
@@ -26,7 +30,8 @@ Usage::
 
     aws login
     uv run --extra storage --with "botocore[crt]" python scripts/aws_storage.py --bucket NAME \
-        [--fly-app cardsim-euchre] [--env-file ../../.env] [--check] [--rotate] [--dry-run]
+        [--fly-app cardsim-euchre] [--env-file ../../.env] [--github-repo OWNER/REPO] \
+        [--check] [--rotate] [--dry-run]
 
 Do not source ``.env`` first: its laptop key would win over the ``aws login`` session.
 """
@@ -46,6 +51,7 @@ from typing import Any
 REGION = "us-east-1"
 SHIPPER = "cardsim-shipper"
 LAPTOP = "cardsim-laptop"
+MONITOR = "cardsim-monitor"
 IAM_PATH = "/cardsim/"
 TAGS = [{"Key": "project", "Value": "cardsim"}]
 ENV_KEYS = ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_REGION", "BUCKET_NAME")
@@ -155,7 +161,34 @@ def laptop_policy(bucket: str) -> dict[str, Any]:
                 "Action": "s3:PutObject",
                 "Resource": [
                     f"arn:aws:s3:::{bucket}/{p}/env=development/*" for p in DEV_LOG_PREFIXES
-                ],
+                ]
+                + [f"arn:aws:s3:::{bucket}/raw/_status/env=development.json"],
+            },
+        ],
+    }
+
+
+def monitor_policy(bucket: str) -> dict[str, Any]:
+    """The backup alert (a GitHub Action): list ``raw/``, read ``raw/_status/``; nothing else.
+
+    Listing shows key names, sizes and times (no names of players are in keys); the
+    hand logs themselves stay unreadable.
+    """
+    return {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "ListRaw",
+                "Effect": "Allow",
+                "Action": "s3:ListBucket",
+                "Resource": f"arn:aws:s3:::{bucket}",
+                "Condition": {"StringLike": {"s3:prefix": ["raw/*"]}},
+            },
+            {
+                "Sid": "ReadStatus",
+                "Effect": "Allow",
+                "Action": "s3:GetObject",
+                "Resource": f"arn:aws:s3:::{bucket}/raw/_status/*",
             },
         ],
     }
@@ -168,6 +201,12 @@ LIFECYCLE = {
             "Status": "Enabled",
             "Filter": {"Prefix": "raw/hand_logs_today/"},
             "Expiration": {"Days": 30},
+            "NoncurrentVersionExpiration": {"NoncurrentDays": 7},
+        },
+        {
+            "ID": "heartbeat-old-versions",
+            "Status": "Enabled",
+            "Filter": {"Prefix": "raw/_status/"},
             "NoncurrentVersionExpiration": {"NoncurrentDays": 7},
         },
         {
@@ -309,6 +348,30 @@ def set_fly_secrets(app: str, values: dict[str, str]) -> None:
     print(f"fly app {app}: {', '.join(values)} staged (live at the next deploy)")
 
 
+MONITOR_SECRETS = ("CARDSIM_MONITOR_AWS_ACCESS_KEY_ID", "CARDSIM_MONITOR_AWS_SECRET_ACCESS_KEY")
+"""tuple: The Actions secrets the backup alert reads (key id, secret)."""
+
+
+def set_github_secrets(repo: str, values: dict[str, str]) -> None:
+    """Store the monitor key as the repository's Actions secrets, and the bucket as a variable.
+
+    The values go to ``gh`` on stdin, never on its command line.
+    """
+    secrets = {MONITOR_SECRETS[0]: values["AWS_ACCESS_KEY_ID"],
+               MONITOR_SECRETS[1]: values["AWS_SECRET_ACCESS_KEY"]}  # fmt: skip
+    for name, value in secrets.items():
+        run = subprocess.run(["gh", "secret", "set", name, "--repo", repo], input=value,
+                             text=True, capture_output=True, check=False)  # fmt: skip
+        if run.returncode:
+            raise RuntimeError(f"gh secret set {name} failed: {run.stderr.strip()[-300:]}")
+    run = subprocess.run(["gh", "variable", "set", "CARDSIM_BUCKET", "--repo", repo,
+                          "--body", values["BUCKET_NAME"]],
+                         text=True, capture_output=True, check=False)  # fmt: skip
+    if run.returncode:
+        raise RuntimeError(f"gh variable set CARDSIM_BUCKET failed: {run.stderr.strip()[-300:]}")
+    print(f"github {repo}: {', '.join(secrets)} and the variable CARDSIM_BUCKET set")
+
+
 # ---------------------------------------------------------------------------- the check
 def _allowed(call: Any) -> bool:
     from botocore.exceptions import ClientError
@@ -328,7 +391,7 @@ def _wait_for_key(client: Any, bucket: str) -> None:
 
     for _ in range(30):
         try:
-            client.list_objects_v2(Bucket=bucket, MaxKeys=1)
+            client.list_objects_v2(Bucket=bucket, Prefix="raw/", MaxKeys=1)
             return
         except ClientError as exc:
             if exc.response["Error"]["Code"] not in (
@@ -348,9 +411,11 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
     dev = f"raw/hand_logs_today/env=development/_setup_check-{int(time.time())}.txt"
     prod = f"raw/hand_logs_today/env=production/_setup_check-{int(time.time())}.txt"
     derived = f"derived/_setup_check/{int(time.time())}.txt"
+    status = f"raw/_status/_setup_check-{int(time.time())}.json"
     sealed = f"raw/hand_logs/_setup_check/{int(time.time())}.txt"
     released = f"generated/_setup_check/{int(time.time())}.txt"
     admin_s3.put_object(Bucket=bucket, Key=derived, Body=b"probe")
+    admin_s3.put_object(Bucket=bucket, Key=status, Body=b"{}")
     ok = True
     expect = {
         SHIPPER: [
@@ -402,6 +467,18 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
                 lambda c: c.put_object(Bucket=bucket, Key=released, Body=b"h"),
             ),
         ],
+        MONITOR: [
+            ("list raw/", True, lambda c: c.list_objects_v2(Bucket=bucket, Prefix="raw/")),
+            ("read raw/_status/", True, lambda c: c.get_object(Bucket=bucket, Key=status)),
+            ("list derived/", False, lambda c: c.list_objects_v2(Bucket=bucket, Prefix="derived/")),
+            ("read derived/", False, lambda c: c.get_object(Bucket=bucket, Key=derived)),
+            (
+                "put raw/_status/",
+                False,
+                lambda c: c.put_object(Bucket=bucket, Key=status, Body=b"x"),
+            ),
+            ("delete raw/_status/", False, lambda c: c.delete_object(Bucket=bucket, Key=status)),
+        ],
     }
     for user, key in keys.items():
         client = boto3.client("s3", region_name=REGION, aws_access_key_id=key["id"],
@@ -414,6 +491,7 @@ def check(admin_s3: Any, bucket: str, keys: dict[str, dict[str, str]]) -> bool:
             print(f"  [{mark}] {user}: {what}: {'allowed' if got else 'denied'}")
     for prefix in (
         "raw/_setup_check/",
+        "raw/_status/_setup_check",
         "raw/hand_logs/_setup_check/",
         "generated/_setup_check/",
         "derived/_setup_check/",
@@ -432,6 +510,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--bucket", required=True, help="bucket name (globally unique)")
     ap.add_argument("--fly-app", help="stage the shipper key as this Fly app's secrets")
     ap.add_argument("--env-file", type=Path, help="write the laptop key to this .env")
+    ap.add_argument("--github-repo",
+                    help="store the monitor key as this repository's Actions secrets (gh)")  # fmt: skip
     ap.add_argument("--rotate", action="store_true", help="replace existing keys")
     ap.add_argument("--check", action="store_true", help="test the new keys' permissions")
     ap.add_argument("--dry-run", action="store_true", help="print the policies; change nothing")
@@ -442,6 +522,7 @@ def main(argv: list[str] | None = None) -> int:
             ("bucket", bucket_policy(args.bucket)),
             (SHIPPER, shipper_policy(args.bucket)),
             (LAPTOP, laptop_policy(args.bucket)),
+            (MONITOR, monitor_policy(args.bucket)),
             ("lifecycle", LIFECYCLE),
         ):
             print(f"# {name}\n{json.dumps(doc, indent=2)}")
@@ -461,11 +542,13 @@ def main(argv: list[str] | None = None) -> int:
     ensure_bucket(s3, args.bucket)
     ensure_user(iam, SHIPPER, shipper_policy(args.bucket))
     ensure_user(iam, LAPTOP, laptop_policy(args.bucket))
+    ensure_user(iam, MONITOR, monitor_policy(args.bucket))
 
     made: dict[str, dict[str, str]] = {}
     plans = (
         (SHIPPER, args.fly_app, lambda v: set_fly_secrets(args.fly_app, v)),
         (LAPTOP, args.env_file, lambda v: write_env_file(args.env_file, v)),
+        (MONITOR, args.github_repo, lambda v: set_github_secrets(args.github_repo, v)),
     )
     for user, dest, deliver in plans:
         if not dest:
