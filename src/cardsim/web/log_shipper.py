@@ -7,7 +7,9 @@ With ``play-web --ship-logs`` (off by default; ``CARDSIM_SHIP_LOGS=1`` turns it 
 * **Sealing.** A closed day (any ``YYYY-MM-DD.jsonl`` before today, UTC) is uploaded
   once, gzip'd, to ``raw/hand_logs/env=<env>/<yyyy>/<day>.jsonl.gz`` and read back to
   check it. A sealed key is never overwritten: if the local file later differs, the new
-  version goes beside it as ``.conflict-<n>`` and a warning is logged.
+  version goes beside it as ``.conflict-<n>`` and a warning is logged. Sealed keys and
+  conflict copies are written with ``If-None-Match: *``, so the bucket refuses an
+  overwrite too (and its policy refuses any unconditional write there).
 * **Today's snapshot.** Today's file is uploaded to
   ``raw/hand_logs_today/env=<env>/<day>.jsonl`` (overwritten), at most every
   ``snapshot_every`` seconds, after a hand is written. The gap is wall-clock time, not
@@ -404,7 +406,7 @@ class LogShipper:
                 continue
             self._seal(day, data, raw)
 
-    def _seal(self, day: str, data: bytes, raw: str) -> None:
+    def _seal(self, day: str, data: bytes, raw: str, *, again: bool = True) -> None:
         key = sealed_key(self.environment, day)
         there = self.store.head(key)
         if there is not None:
@@ -424,7 +426,16 @@ class LogShipper:
             log.warning("log shipper: %s changed after it was sealed; uploading %s", day, key)
         self._check(day, data)
         body = gzip_bytes(data)
-        self.store.put(key, body, {"raw_sha256": raw, "raw_size": str(len(data))})
+        try:  # If-None-Match: the bucket itself refuses to replace a sealed key
+            self.store.put(key, body, {"raw_sha256": raw, "raw_size": str(len(data))},
+                           if_none_match=True)  # fmt: skip
+        except FileExistsError:
+            if not again:
+                raise
+            # Written since the head above (another shipper?): decide again, which
+            # finds it identical or picks the next conflict copy.
+            self._seal(day, data, raw, again=False)
+            return
         check = self.store.head(key)
         if check is None or check.size != len(body) or check.meta.get("raw_sha256") != raw:
             raise OSError(f"{key}: the upload does not read back as written")

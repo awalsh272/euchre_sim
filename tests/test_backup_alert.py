@@ -48,19 +48,19 @@ class LogsDownStore(LocalStore):
 
     down = True
 
-    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None, **kw: Any) -> None:
         if self.down and not key.startswith("raw/_status/"):
             raise OSError("bucket down")
-        super().put(key, data, meta)
+        super().put(key, data, meta, **kw)
 
 
 class HeartbeatDownStore(LocalStore):
     """Everything works except writing the heartbeat."""
 
-    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None, **kw: Any) -> None:
         if key.startswith("raw/_status/"):
             raise PermissionError("AccessDenied")
-        super().put(key, data, meta)
+        super().put(key, data, meta, **kw)
 
 
 def _status(store_root: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> tuple[int, str]:

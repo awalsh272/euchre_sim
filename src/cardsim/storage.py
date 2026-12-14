@@ -28,6 +28,20 @@ Layout
 
 Sealed days are gzip'd with a fixed header (no time or name), so the same file always
 gives the same bytes; ``raw_sha256`` in their metadata is the uncompressed file's hash.
+
+Immutability
+------------
+Sealed days (and their conflict copies) and released dataset versions (``generated/``)
+are written with ``put(..., if_none_match=True)``: an S3 conditional write
+(``If-None-Match: *``), so the bucket itself refuses to replace an object that exists
+(``412``, raised here as :class:`FileExistsError`). The bucket policy
+(``scripts/aws_storage.py``) denies the app's and laptop's keys any ``PutObject`` under
+``raw/hand_logs/`` and ``generated/`` that is not conditional, so a bug cannot overwrite
+one either.
+
+Rebuildable folders (``derived/``) are replaced in place by :func:`sync_folder` with a
+manifest written last; :func:`pull_verified` reads them safely during a push by checking
+every file against that manifest.
 """
 
 from __future__ import annotations
@@ -44,6 +58,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 __all__ = [
+    "DrillResult",
     "LocalStore",
     "ObjectInfo",
     "ObjectStore",
@@ -51,11 +66,14 @@ __all__ = [
     "gzip_bytes",
     "open_store",
     "pull",
+    "pull_verified",
     "push_folder",
     "restore",
+    "restore_drill",
     "sealed_key",
     "sha256",
     "snapshot_key",
+    "source_hashes",
     "status_key",
     "sync_folder",
 ]
@@ -64,6 +82,7 @@ SEALED_PREFIX = "raw/hand_logs"
 SNAPSHOT_PREFIX = "raw/hand_logs_today"
 STATUS_PREFIX = "raw/_status"
 _DAY = re.compile(r"(\d{4}-\d{2}-\d{2})\.jsonl")
+_CONFLICT = re.compile(r"\.conflict-(\d+)$")
 
 
 def sha256(data: bytes) -> str:
@@ -167,8 +186,13 @@ class ObjectInfo:
 class ObjectStore(Protocol):
     """The operations the shipper, pull and restore use (no delete)."""
 
-    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
-        """Write an object (replacing one of the same key)."""
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None, *,
+            if_none_match: bool = False) -> None:  # fmt: skip
+        """Write an object (replacing one of the same key, unless ``if_none_match``).
+
+        With ``if_none_match`` the write is refused with :class:`FileExistsError` if
+        the key exists.
+        """
         ...
 
     def get(self, key: str) -> bytes:
@@ -204,13 +228,39 @@ class LocalStore:
             raise ValueError(f"bad key {key!r}")
         return self.root / key
 
-    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
-        """Write an object (replacing one of the same key)."""
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None, *,
+            if_none_match: bool = False) -> None:  # fmt: skip
+        """Write an object (replacing one of the same key, unless ``if_none_match``).
+
+        Parameters
+        ----------
+        key : str
+            The object's key.
+        data : bytes
+            The content.
+        meta : dict, optional
+            User metadata (``sha256`` is added).
+        if_none_match : bool, default False
+            Refuse to replace an existing object, as S3's ``If-None-Match: *`` does.
+
+        Raises
+        ------
+        FileExistsError
+            With ``if_none_match``, if the key exists.
+        """
         p = self._path(key)
         p.parent.mkdir(parents=True, exist_ok=True)
         tmp = p.with_name(p.name + ".part")
         tmp.write_bytes(data)
-        tmp.replace(p)
+        if if_none_match:
+            try:
+                os.link(tmp, p)  # atomic, and fails if the key exists
+            except FileExistsError:
+                raise FileExistsError(f"{key} exists (if_none_match)") from None
+            finally:
+                tmp.unlink(missing_ok=True)
+        else:
+            tmp.replace(p)
         side = p.with_name(p.name + ".meta")
         meta = {**(meta or {}), "sha256": sha256(data)}
         side.write_text("".join(f"{k}={v}\n" for k, v in sorted(meta.items())))
@@ -300,13 +350,50 @@ class S3Store:
     def _unkey(self, key: str) -> str:
         return key[len(self.prefix) + 1 :] if self.prefix else key
 
-    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None) -> None:
-        """Write an object (replacing one of the same key); the body's MD5 is checked."""
+    def put(self, key: str, data: bytes, meta: dict[str, str] | None = None, *,
+            if_none_match: bool = False) -> None:  # fmt: skip
+        """Write an object (replacing one of the same key, unless ``if_none_match``).
+
+        The body's MD5 is checked by S3.
+
+        Parameters
+        ----------
+        key : str
+            The object's key.
+        data : bytes
+            The content.
+        meta : dict, optional
+            User metadata (``sha256`` is added).
+        if_none_match : bool, default False
+            Send ``If-None-Match: *`` (an S3 conditional write): the bucket refuses to
+            replace an existing object. The bucket policy requires it under
+            ``raw/hand_logs/`` and ``generated/``.
+
+        Raises
+        ------
+        FileExistsError
+            With ``if_none_match``, if the key exists (``412 PreconditionFailed``) or
+            another conditional write to it is in flight (``409``).
+        """
         import base64
 
+        from botocore.exceptions import ClientError
+
         md5 = base64.b64encode(hashlib.md5(data).digest()).decode()
-        self.client.put_object(Bucket=self.bucket, Key=self._key(key), Body=data, ContentMD5=md5,
-                               Metadata={**(meta or {}), "sha256": sha256(data)})  # fmt: skip
+        kwargs: dict[str, Any] = {"Bucket": self.bucket, "Key": self._key(key), "Body": data,
+                                  "ContentMD5": md5,
+                                  "Metadata": {**(meta or {}), "sha256": sha256(data)}}  # fmt: skip
+        if if_none_match:
+            kwargs["IfNoneMatch"] = "*"
+        try:
+            self.client.put_object(**kwargs)
+        except ClientError as exc:
+            code = exc.response.get("Error", {}).get("Code")
+            status = exc.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
+            if if_none_match and (code in ("PreconditionFailed", "ConditionalRequestConflict")
+                                  or status in (409, 412)):  # fmt: skip
+                raise FileExistsError(f"{key} exists (If-None-Match)") from None
+            raise
 
     def get(self, key: str) -> bytes:
         """Read an object (``KeyError`` if missing)."""
@@ -452,12 +539,17 @@ def push_folder(
         key = f"{prefix.strip('/')}/{rel}"
         data = (folder / rel).read_bytes()
         info = store.head(key)
-        if info is not None:
-            if info.meta.get("sha256") == sha256(data):
+        if info is None:
+            try:
+                store.put(key, data, if_none_match=True)
+            except FileExistsError:  # written since the head (the bucket said 412)
+                info = store.head(key)
+            else:
+                uploaded.append(key)
                 continue
-            raise FileExistsError(f"{key} exists with other content; versions are immutable")
-        store.put(key, data)
-        uploaded.append(key)
+        if info is not None and info.meta.get("sha256") == sha256(data):
+            continue
+        raise FileExistsError(f"{key} exists with other content; versions are immutable")
     return uploaded
 
 
@@ -565,14 +657,127 @@ def pull(store: ObjectStore, to: str | Path, prefix: str = "raw/") -> list[str]:
     return copied
 
 
+def _manifest(body: bytes) -> dict[str, str]:
+    """Parse ``"<sha256>  <path>"`` lines into ``{path: sha256}``."""
+    out = {}
+    for line in body.decode().splitlines():
+        digest, sep, rel = line.partition("  ")
+        if sep and rel:
+            out[rel] = digest
+    return out
+
+
+def pull_verified(
+    store: ObjectStore,
+    prefix: str,
+    to: str | Path,
+    *,
+    manifest: str = "MANIFEST.sha256",
+    attempts: int = 3,
+    wait: float = 5.0,
+) -> list[str]:
+    """Copy a manifest-listed folder (``derived/...``), checking every file against it.
+
+    :func:`sync_folder` replaces files one by one and writes the manifest last, so a
+    reader during a push can see a new file under the old manifest. This reads the
+    manifest first, then each file it lists, and checks the file's SHA-256 against the
+    manifest. A mismatch means a push is running: the whole copy starts again after
+    ``wait`` seconds (with the new manifest), up to ``attempts`` times. Only the files
+    the manifest lists are copied, so leftovers ``sync_folder`` could not delete are
+    ignored. Files are written to a temporary name and renamed, and the manifest is
+    written last, so the local copy is complete whenever its manifest is there.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        The bucket.
+    prefix : str
+        The folder's key prefix, e.g. ``"derived/human"``.
+    to : str or Path
+        The local folder (its files mirror the keys under ``prefix``).
+    manifest : str, default "MANIFEST.sha256"
+        The manifest's name under ``prefix``.
+    attempts : int, default 3
+        How many times to try.
+    wait : float, default 5.0
+        Seconds between attempts.
+
+    Returns
+    -------
+    list of str
+        Paths (relative to ``to``) written; files already there with the right hash are
+        skipped.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the manifest is missing, or a file it lists is still missing after
+        ``attempts`` tries.
+    ValueError
+        If the files still disagree with the manifest after ``attempts`` tries.
+    """
+    import time
+
+    prefix, out = prefix.strip("/"), Path(to)
+    problem, missing = "", False
+    for attempt in range(attempts):
+        if attempt:
+            time.sleep(wait)
+        try:
+            body = store.get(f"{prefix}/{manifest}")
+        except KeyError:
+            raise FileNotFoundError(f"{prefix}/{manifest} is missing; nothing to verify "
+                                    "against (was the folder pushed?)") from None  # fmt: skip
+        written: list[str] = []
+        problem, missing = "", False
+        for rel, digest in sorted(_manifest(body).items()):
+            path = out / rel
+            if path.is_file() and sha256(path.read_bytes()) == digest:
+                continue
+            try:
+                data = store.get(f"{prefix}/{rel}")
+            except KeyError:
+                problem, missing = f"{prefix}/{rel} is listed in {manifest} but missing", True
+                break
+            if sha256(data) != digest:
+                problem = f"{prefix}/{rel} does not match {manifest} (a push in progress?)"
+                break
+            _write_atomic(path, data)
+            written.append(rel)
+        if not problem:
+            _write_atomic(out / manifest, body)
+            return written
+    raise (FileNotFoundError if missing else ValueError)(f"{problem}, after {attempts} attempt(s)")
+
+
+def _write_atomic(path: Path, data: bytes) -> None:
+    """Write ``data`` to ``path`` through a temporary file and a rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        tmp.write_bytes(data)
+        tmp.replace(path)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _restore_order(item: tuple[int, str]) -> tuple[int, int, str]:
+    """Sealed file, then conflict copies by number (``-2`` before ``-10``), then snapshot."""
+    rank, key = item
+    m = _CONFLICT.search(key)
+    return rank, int(m.group(1)) if m else 0, key
+
+
 def restore(store: ObjectStore, to: str | Path, *, environment: str = "production",
             day: str | None = None) -> list[Path]:  # fmt: skip
     """Rebuild a hand-log folder (``YYYY-MM-DD.jsonl`` files) from a store.
 
     Each day is its sealed file, plus any lines that only its conflict copies or a
     snapshot hold (a hand written to a day after it was sealed), deduplicated line by
-    line in that order; a day never sealed comes from its snapshot. A day with only a
-    sealed file comes back byte for byte.
+    line in that order (conflict copies by number); a day never sealed comes from its
+    snapshot. A day with only a sealed file comes back byte for byte. Each file is
+    written to a temporary name and renamed, so an interrupted restore never leaves a
+    half-written day.
 
     Parameters
     ----------
@@ -605,7 +810,7 @@ def restore(store: ObjectStore, to: str | Path, *, environment: str = "productio
     for d, keys in sorted(parts.items()):
         seen: set[bytes] = set()
         lines: list[bytes] = []
-        for _, key in sorted(keys):
+        for _, key in sorted(keys, key=_restore_order):
             data = store.get(key)
             if key.endswith(".gz") or ".gz.conflict-" in key:
                 data = gzip.decompress(data)
@@ -615,6 +820,109 @@ def restore(store: ObjectStore, to: str | Path, *, environment: str = "productio
                     seen.add(body)
                     lines.append(line if line.endswith(b"\n") else line + b"\n")
         path = out / f"{d}.jsonl"
-        path.write_bytes(b"".join(lines))
+        _write_atomic(path, b"".join(lines))
         written.append(path)
     return written
+
+
+@dataclass(frozen=True)
+class DrillResult:
+    """One day of a restore drill.
+
+    Attributes
+    ----------
+    day : str
+        ``YYYY-MM-DD``.
+    status : str
+        ``match``; ``behind`` (the newest source day only: the backup has an older copy
+        or none yet, as expected within the snapshot interval); ``differs``; ``missing`` (in the
+        source, not in the backup); ``extra`` (in the backup, not in the source).
+    backup : str or None
+        SHA-256 of the restored day.
+    source : str or None
+        SHA-256 of the source's day.
+    """
+
+    day: str
+    status: str
+    backup: str | None
+    source: str | None
+
+    @property
+    def ok(self) -> bool:
+        """Whether this day passes (``match`` or ``behind``)."""
+        return self.status in ("match", "behind")
+
+
+def source_hashes(source: str | Path) -> dict[str, str]:
+    """Read each day's SHA-256 from a hand-log folder or a ``sha256sum`` listing.
+
+    Parameters
+    ----------
+    source : str or Path
+        A folder of ``YYYY-MM-DD.jsonl`` files (e.g. copied from the volume), or a text
+        file in ``sha256sum`` format (``"<sha256>  <path>"`` lines, e.g. from
+        ``fly ssh console -C "sh -c 'sha256sum /data/hand_logs/*.jsonl'"``).
+
+    Returns
+    -------
+    dict
+        ``{day: sha256}``.
+    """
+    source = Path(source)
+    out = {}
+    if source.is_dir():
+        for p in sorted(source.glob("????-??-??.jsonl")):
+            out[p.stem] = sha256(p.read_bytes())
+        return out
+    for line in source.read_text().splitlines():
+        digest, _, name = line.strip().partition(" ")
+        m = _DAY.search(name.strip().lstrip("*").rsplit("/", 1)[-1])
+        if m and re.fullmatch(r"[0-9a-f]{64}", digest):
+            out[m.group(1)] = digest
+    return out
+
+
+def restore_drill(store: ObjectStore, source: str | Path, *,
+                  environment: str = "production") -> list[DrillResult]:  # fmt: skip
+    """Restore every day to a temporary folder and compare each with a source of truth.
+
+    Parameters
+    ----------
+    store : ObjectStore
+        The bucket (or a pulled mirror).
+    source : str or Path
+        What the backup should hold: a hand-log folder or a ``sha256sum`` listing (see
+        :func:`source_hashes`), normally of the Fly volume's ``/data/hand_logs``.
+    environment : str, default "production"
+        Whose logs.
+
+    Returns
+    -------
+    list of DrillResult
+        One per day in either, in day order. The newest source day may be ``behind``
+        (its snapshot lags the volume by up to the snapshot interval); every other day
+        must ``match``.
+    """
+    import tempfile
+
+    want = source_hashes(source)
+    newest = max(want, default="")
+    with tempfile.TemporaryDirectory(prefix="cardsim-restore-drill-") as tmp:
+        got = {p.stem: sha256(p.read_bytes())
+               for p in restore(store, tmp, environment=environment)}  # fmt: skip
+    results = []
+    for day in sorted(set(want) | set(got)):
+        b, s = got.get(day), want.get(day)
+        if b == s:
+            status = "match"
+        elif day == newest:  # its snapshot may lag the volume, or not exist yet
+            status = "behind"
+        elif b is None:
+            status = "missing"
+        elif s is None:
+            status = "extra"
+        else:
+            status = "differs"
+        results.append(DrillResult(day, status, b, s))
+    return results
