@@ -226,8 +226,19 @@ sampled deals of the hidden cards, weighted by the opponent's bid (`worlds="bid"
 Hint panel, coach and grader), each solved double-dummy; positions with few enough
 consistent worlds are enumerated exactly (`world_mode="exhaustive"`). The PIMC seat plays
 its own label's best card, so one solve serves both. Labelled test plays also get a
-`reference` label at 400 worlds from another seed stream. Bids and forced moves are kept
-unlabelled in v1. Everything is seeded (deal, matchup and exploration, each label by
+`reference` label at 400 worlds from another seed stream. Forced moves stay unlabelled;
+bids are unlabelled in v1.
+
+From v2, `--bid-worlds N` labels every bid with a choice by `evaluate_bid`, as the Hint
+panel values bids: `N` uniform worlds (nothing is known of the opponent's hand yet), a
+pass valued by what a model dealer then does (`pass_mode`, `heuristic` by default, and
+`suit_rule`, both on the row), with the same label columns as plays (`tricks` are the
+bidder's: after a pass the dealer is the caller). The bids themselves are still made by
+each seat's policy, so the labels change no trajectory. Test bids get a reference label
+too. `--reuse v1` takes the parent version's finished chunks for the same seeds and only
+labels their bids (`relabel_bids`): deals and play labels are kept, renamed into the new
+version. The parent's play config must be the same, and a reused chunk's rows equal
+what generating it afresh would give. Everything is seeded (deal, matchup and exploration, each label by
 `label_seed(deal_seed, at, stream)`), so a version rebuilds from its card.
 
 Deals run in chunks of consecutive seeds (`--chunk`, 200) on worker processes; a chunk

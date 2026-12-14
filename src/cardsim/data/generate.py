@@ -56,7 +56,13 @@ import pyarrow.parquet as pq
 import cardsim
 from cardsim.core.config import config_to_dict
 from cardsim.data import schemas as S
-from cardsim.data.replay import decision_context, game_for, infoset_from_state, legal_moves
+from cardsim.data.replay import (
+    decision_context,
+    game_for,
+    infoset_from_state,
+    legal_moves,
+    replay_deal,
+)
 from cardsim.data.rows import write_table
 from cardsim.web.hand_log import git_sha
 
@@ -93,7 +99,14 @@ KNOWN_BIASES = [
     "positions (world_mode exhaustive) are exact for that world model",
     "trajectories come from bots (PIMC, heuristic, guide rules) plus epsilon-random card "
     "plays; human-style positions are under-represented",
-    "bids are unlabelled in this version",
+]
+"""list of str: Biases every version carries (the card adds those of its config)."""
+
+NO_BIDS = "bids are unlabelled in this version"
+BID_BIASES = [
+    "bid labels value a pass with a model dealer (pass_mode, suit_rule), not a best reply; "
+    "bids are made by each seat's policy (PIMC bids as the heuristic), not by the labels",
+    "bid labels sample uniform worlds (nothing is known of the opponent's hand yet)",
 ]
 
 
@@ -117,6 +130,12 @@ class GenConfig:
         Chance of each matchup in :data:`MIXES` (sums to 1).
     chunk : int, default 200
         Deals per chunk (the unit of work and of resuming).
+    bid_n_worlds : int, default 0
+        Worlds per bid label (``evaluate_bid``); 0 leaves bids unlabelled.
+    bid_pass_mode : str, default "heuristic"
+        How a bid label values a pass (the dealer model of ``evaluate_bid``).
+    bid_suit_rule : str, default "linear"
+        The model dealer's suit rule.
     """
 
     dataset: str
@@ -127,6 +146,14 @@ class GenConfig:
     epsilon: float = 0.1
     mix: dict[str, float] = field(default_factory=lambda: dict.fromkeys(MIXES, 1 / 3))
     chunk: int = 200
+    bid_n_worlds: int = 0
+    bid_pass_mode: str = "heuristic"
+    bid_suit_rule: str = "linear"
+
+    @classmethod
+    def from_dict(cls, d: dict[str, Any]) -> GenConfig:
+        """Return a config from its saved dict (fields added since take their defaults)."""
+        return cls(**d)
 
     def policy_name(self, policy: str) -> str:
         """Return the name rows carry for a policy, e.g. ``"pimc-100-bid"``."""
@@ -194,6 +221,80 @@ def label_play(game: Any, state: Any, *, n_worlds: int, worlds: str, seed: int) 
         legal, key=lambda a: (by_card[a]["ev"].mean, sign * by_card[a]["caller_tricks"].mean, -a)
     )
     return out
+
+
+def label_bid(game: Any, state: Any, *, n_worlds: int, pass_mode: str, suit_rule: str,
+              seed: int) -> dict[str, Any]:  # fmt: skip
+    """Label every legal bid with ``evaluate_bid`` (as the Hint panel values bids).
+
+    Parameters
+    ----------
+    game : TwoHandedEuchre
+        The game.
+    state : TwoHandedState
+        A bidding state with more than one legal bid.
+    n_worlds : int
+        Worlds to sample (uniform: nothing is known of the opponent's hand yet).
+    pass_mode, suit_rule : str
+        How a pass is valued: the model dealer's choice of trump.
+    seed : int
+        Seed of the worlds.
+
+    Returns
+    -------
+    dict
+        As :func:`label_play`: ``legal``, ``ev``, ``ev_se``, ``ev_std``, ``tricks`` (the
+        decider's: a pass makes the dealer the caller), ``p_make`` (the caller's),
+        ``world_mode``, ``n_worlds`` and ``pimc_action`` (best ``ev``, then lowest id).
+    """
+    from cardsim.analysis.two_handed.bidding import evaluate_bid
+    from cardsim.games.euchre.two_handed.game import PASS
+
+    ev = evaluate_bid(game, state, pass_mode=pass_mode, suit_rule=suit_rule, n_samples=n_worlds,
+                      seed=seed)  # fmt: skip
+    by = {a.action: a.metrics for a in ev.result.actions}
+    legal = sorted(by)
+    total = float(game.config.total_tricks)
+
+    def mine(a: int) -> float:
+        ct = by[a]["caller_tricks"].mean
+        return min(max(total - ct if a == PASS else ct, 0.0), total)
+
+    return {
+        "legal": legal,
+        "ev": [by[a]["ev"].mean for a in legal],
+        "ev_se": [by[a]["ev"].std_err for a in legal],
+        "ev_std": [by[a]["ev"].std for a in legal],
+        "tricks": [mine(a) for a in legal],
+        "p_make": [min(max(by[a]["make"].mean, 0.0), 1.0) for a in legal],
+        "world_mode": ev.result.mode,
+        "n_worlds": ev.result.n_worlds,
+        "pimc_action": max(legal, key=lambda a: (by[a]["ev"].mean, -a)),
+    }
+
+
+def _label_fields(lab: dict[str, Any], action: int, legal: list[int], *, worlds: str,
+                  seed: int, sha: str | None, extra: dict[str, Any]) -> dict[str, Any]:  # fmt: skip
+    """Return a decision row's label columns for the move made."""
+    i, b = legal.index(action), legal.index(lab["pimc_action"])
+    best = max(lab["ev"])
+    lost = best - lab["ev"][i]
+    close = lost < 2 * lab["ev_se"][b]
+    out = {k: lab[k] for k in ("ev", "ev_se", "ev_std", "tricks", "p_make", "world_mode",
+                               "n_worlds", "pimc_action")}  # fmt: skip
+    return out | {"label_engine": "pimc", "worlds": worlds, "label_seed": seed,
+                  "label_git_sha": sha, "label_version": LABEL_VERSION, "value": best,
+                  "ev_lost": lost, "grade": _grade(lost, close), "close_call": bool(close),
+                  **extra}  # fmt: skip
+
+
+def _bid_label(game: Any, state: Any, cfg: GenConfig, seed: int) -> dict[str, Any]:
+    return label_bid(game, state, n_worlds=cfg.bid_n_worlds, pass_mode=cfg.bid_pass_mode,
+                     suit_rule=cfg.bid_suit_rule, seed=seed)  # fmt: skip
+
+
+def _bid_provenance(cfg: GenConfig) -> dict[str, Any]:
+    return {"pass_mode": cfg.bid_pass_mode, "suit_rule": cfg.bid_suit_rule}
 
 
 def _grade(ev_lost: float, close: bool) -> str:
@@ -266,7 +367,7 @@ def generate_deal(
               "created_at": now}  # fmt: skip
     rows: list[S.DecisionRow] = []
     refs: list[S.ReferenceRow] = []
-    secs = {"label": 0.0, "reference": 0.0}
+    secs = {"label": 0.0, "bid_label": 0.0, "reference": 0.0}
     while not game.is_terminal(state):
         seat, at = int(state.to_act), len(state.history)
         legal, legal_names = legal_moves(game, state)
@@ -278,27 +379,24 @@ def generate_deal(
             lab = label_play(game, state, n_worlds=cfg.n_worlds, worlds=cfg.worlds,
                              seed=label_seed(deal_seed, at))  # fmt: skip
             secs["label"] += time.perf_counter() - t0
+        elif ctx["kind"] == "bid" and not forced and cfg.bid_n_worlds:
+            t0 = time.perf_counter()
+            lab = _bid_label(game, state, cfg, label_seed(deal_seed, at))
+            secs["bid_label"] += time.perf_counter() - t0
             if lab["legal"] != legal:
                 raise RuntimeError(f"{deal_id} at {at}: labels do not cover the legal moves")
         if ctx["kind"] == "play" and not forced and rng.random() < cfg.epsilon:
             action = int(legal[int(rng.integers(len(legal)))])
-        elif seats[seat] == PIMC and lab is not None:
-            action = int(lab["pimc_action"])
+        elif seats[seat] == PIMC and lab is not None and ctx["kind"] == "play":
+            action = int(lab["pimc_action"])  # PIMC plays its label; it bids as the heuristic
         else:
             action = int(agents[seats[seat]].act(game, state, rng))
         extra: dict[str, Any] = {}
         if lab is not None:
-            i = legal.index(action)
-            best = max(lab["ev"])
-            b = legal.index(lab["pimc_action"])
-            lost = best - lab["ev"][i]
-            close = lost < 2 * lab["ev_se"][b]
-            extra = {k: lab[k] for k in ("ev", "ev_se", "ev_std", "tricks", "p_make",
-                                          "world_mode", "n_worlds", "pimc_action")}  # fmt: skip
-            extra |= {"label_engine": "pimc", "worlds": cfg.worlds,
-                      "label_seed": label_seed(deal_seed, at), "label_git_sha": sha,
-                      "label_version": LABEL_VERSION, "value": best, "ev_lost": lost,
-                      "grade": _grade(lost, close), "close_call": bool(close)}  # fmt: skip
+            bid = ctx["kind"] == "bid"
+            extra = _label_fields(lab, action, legal, worlds="uniform" if bid else cfg.worlds,
+                                  seed=label_seed(deal_seed, at), sha=sha,
+                                  extra=_bid_provenance(cfg) if bid else {})  # fmt: skip
         if ctx["kind"] == "play":
             extra["play_type"] = _play_type(game, state, action)
         infoset = infoset_from_state(variant, game, state, seat)
@@ -313,15 +411,9 @@ def generate_deal(
         rows.append(row)
         if lab is not None and split == "test" and cfg.ref_n_worlds:
             t0 = time.perf_counter()
-            ref = label_play(game, state, n_worlds=cfg.ref_n_worlds, worlds=cfg.worlds,
-                             seed=label_seed(deal_seed, at, 1))  # fmt: skip
+            refs.append(_reference(game, state, cfg, ctx["kind"], row.decision_id, deal_seed,
+                                   at, sha, now))  # fmt: skip
             secs["reference"] += time.perf_counter() - t0
-            refs.append(S.ReferenceRow(
-                decision_id=row.decision_id, ref_ev=ref["ev"], ref_ev_se=ref["ev_se"],
-                ref_n_worlds=ref["n_worlds"], ref_worlds=cfg.worlds,
-                ref_seed=label_seed(deal_seed, at, 1), label_git_sha=sha,
-                label_version=LABEL_VERSION, created_at=now,
-            ))  # fmt: skip
         state = game.apply(state, action)
     deal_row = S.DealRow(
         deal_id=deal_id, variant=variant, source="solver", rules=rules,
@@ -331,6 +423,87 @@ def generate_deal(
         split=split, **common,
     )  # fmt: skip
     return deal_row, rows, refs, secs
+
+
+def _reference(game: Any, state: Any, cfg: GenConfig, kind: str, decision_id: str,
+               deal_seed: int, at: int, sha: str | None, now: str) -> S.ReferenceRow:  # fmt: skip
+    """Return an independent label of a test decision (``ref_n_worlds``, stream 1)."""
+    seed = label_seed(deal_seed, at, 1)
+    if kind == "bid":
+        ref = label_bid(game, state, n_worlds=cfg.ref_n_worlds, pass_mode=cfg.bid_pass_mode,
+                        suit_rule=cfg.bid_suit_rule, seed=seed)  # fmt: skip
+        worlds = "uniform"
+    else:
+        ref = label_play(game, state, n_worlds=cfg.ref_n_worlds, worlds=cfg.worlds, seed=seed)
+        worlds = cfg.worlds
+    return S.ReferenceRow(
+        decision_id=decision_id, ref_ev=ref["ev"], ref_ev_se=ref["ev_se"],
+        ref_n_worlds=ref["n_worlds"], ref_worlds=worlds, ref_seed=seed, label_git_sha=sha,
+        label_version=LABEL_VERSION, created_at=now,
+    )  # fmt: skip
+
+
+def relabel_bids(
+    parent_chunk: Path, cfg: GenConfig
+) -> tuple[list[S.DealRow], list[S.DecisionRow], list[S.ReferenceRow], dict[str, float]]:
+    """Take a parent version's chunk and add bid labels; everything else is kept.
+
+    The deals are the parent's (the same seeds play the same way: bid labels draw no
+    policy randomness), renamed into this version (``deal_id`` and so ``decision_id``);
+    play rows keep their labels and provenance; each unforced bid is labelled on the
+    replayed position, and test bids get a reference label.
+
+    Parameters
+    ----------
+    parent_chunk : Path
+        A finished chunk folder of the parent version.
+    cfg : GenConfig
+        This version's config (``bid_n_worlds`` > 0).
+
+    Returns
+    -------
+    tuple
+        As :func:`generate_deal`, for the whole chunk.
+    """
+    deals = [S.from_arrow_row("deals", r)
+             for r in pq.read_table(parent_chunk / "deals.parquet").to_pylist()]  # fmt: skip
+    decs = [S.from_arrow_row("decisions", r)
+            for r in pq.read_table(parent_chunk / "decisions.parquet").to_pylist()]  # fmt: skip
+    old_refs = [S.from_arrow_row("reference", r)
+                for r in pq.read_table(parent_chunk / "reference.parquet").to_pylist()]  # fmt: skip
+    by_deal: dict[str, list[S.DecisionRow]] = {}
+    for r in decs:
+        by_deal.setdefault(r.deal_id, []).append(r)
+    sha, now = git_sha(), datetime.now(UTC).isoformat(timespec="seconds")
+    new_id: dict[str, str] = {}
+    out_deals, out_rows, refs = [], [], []
+    secs = {"bid_label": 0.0, "reference": 0.0}
+    for d in deals:
+        assert d.deal_seed is not None
+        deal_id = f"{cfg.dataset}/{cfg.version}:{d.deal_seed}"
+        game, states = replay_deal(d.variant, d.rules, d.deal, d.actions)
+        out_deals.append(d.model_copy(update={"deal_id": deal_id}))
+        for r in by_deal.get(d.deal_id, []):
+            did = S.make_decision_id(deal_id, r.line, r.line_no, r.at)
+            new_id[r.decision_id] = did
+            upd: dict[str, Any] = {"deal_id": deal_id, "decision_id": did}
+            if r.kind == "bid" and not r.forced:
+                t0 = time.perf_counter()
+                lab = _bid_label(game, states[r.at], cfg, label_seed(d.deal_seed, r.at))
+                secs["bid_label"] += time.perf_counter() - t0
+                if lab["legal"] != r.legal:
+                    raise RuntimeError(f"{deal_id} at {r.at}: labels do not cover the legal bids")
+                upd |= _label_fields(lab, r.action, r.legal, worlds="uniform",
+                                     seed=label_seed(d.deal_seed, r.at), sha=sha,
+                                     extra=_bid_provenance(cfg))  # fmt: skip
+                if r.split == "test" and cfg.ref_n_worlds:
+                    t0 = time.perf_counter()
+                    refs.append(_reference(game, states[r.at], cfg, "bid", did, d.deal_seed,
+                                           r.at, sha, now))  # fmt: skip
+                    secs["reference"] += time.perf_counter() - t0
+            out_rows.append(S.DecisionRow.model_validate(r.model_dump() | upd))
+    refs = [x.model_copy(update={"decision_id": new_id[x.decision_id]}) for x in old_refs] + refs
+    return out_deals, out_rows, refs, secs
 
 
 # ---------------------------------------------------------------------------- chunks
@@ -343,15 +516,21 @@ def _chunk_dir(work: Path, seeds: Sequence[int]) -> Path:
     return work / f"{seeds[0]:09d}-{seeds[-1]:09d}"
 
 
-def _run_chunk(job: tuple[str, list[int], dict[str, Any]]) -> dict[str, Any]:
-    folder, seeds, cfg_d = job
+def _run_chunk(job: tuple[str, list[int], dict[str, Any], str | None]) -> dict[str, Any]:
+    folder, seeds, cfg_d, parent_chunk = job
     out = Path(folder)
-    cfg = GenConfig(**cfg_d)
+    cfg = GenConfig.from_dict(cfg_d)
     agents = _agents()
     t0, cpu0 = time.perf_counter(), time.process_time()
     deals, decisions, refs = [], [], []
     secs: Counter[str] = Counter()
-    for seed in seeds:
+    if parent_chunk is not None:
+        try:
+            deals, decisions, refs, s = relabel_bids(Path(parent_chunk), cfg)
+        except Exception as exc:
+            raise RuntimeError(f"reusing {parent_chunk}: {type(exc).__name__}: {exc}") from None
+        secs.update(s)
+    for seed in seeds if parent_chunk is None else ():
         try:
             d, rows, rr, s = generate_deal(seed, cfg, agents=agents)
         except Exception as exc:
@@ -367,15 +546,36 @@ def _run_chunk(job: tuple[str, list[int], dict[str, Any]]) -> dict[str, Any]:
     write_table("reference", refs, out / "reference.parquet")
     done = {"seeds": [seeds[0], seeds[-1]], "deals": len(deals), "decisions": len(decisions),
             "labelled": sum(r.ev is not None for r in decisions), "reference": len(refs),
+            "reused": parent_chunk,
             "wall_s": time.perf_counter() - t0, "cpu_s": time.process_time() - cpu0,
             **{f"{k}_s": v for k, v in secs.items()}}  # fmt: skip
     (out / "done.json").write_text(json.dumps(done), encoding="utf-8")
     return done
 
 
+PLAY_FIELDS = ("n_worlds", "worlds", "ref_n_worlds", "epsilon", "mix", "chunk")
+"""tuple of str: Config fields that decide how deals play and plays are labelled."""
+
+
+def _reusable(cfg: GenConfig, parent_work: Path) -> None:
+    """Raise unless a parent version's chunks can be reused (bids labelled on top)."""
+    path = parent_work / "config.json"
+    if not path.exists():
+        raise ValueError(f"no generation config in {parent_work}")
+    pcfg = GenConfig.from_dict(json.loads(path.read_text()))
+    diff = [f for f in PLAY_FIELDS if getattr(pcfg, f) != getattr(cfg, f)]
+    if diff:
+        raise ValueError(f"the parent was generated differently ({', '.join(diff)}); "
+                         "its chunks cannot be reused")  # fmt: skip
+    if pcfg.dataset != cfg.dataset:
+        raise ValueError("the parent is another dataset")
+    if pcfg.bid_n_worlds or not cfg.bid_n_worlds:
+        raise ValueError("reuse adds bid labels: the parent has none and this config does")
+
+
 def generate(
     root: str | Path, cfg: GenConfig, seeds: Iterable[int], *, workers: int = 1,
-    progress: bool = True,
+    progress: bool = True, reuse: str | None = None,
 ) -> Path:  # fmt: skip
     """Play and label deals in chunks; resumable (done chunks are skipped).
 
@@ -391,6 +591,10 @@ def generate(
         Worker processes.
     progress : bool, default True
         Print a line per finished chunk.
+    reuse : str, optional
+        A parent version of the same dataset (e.g. ``"v1"``) whose finished chunks are
+        reused where the seeds match: their deals and play labels are kept and only the
+        bids are labelled (:func:`relabel_bids`). Its play config must equal this one's.
 
     Returns
     -------
@@ -400,7 +604,8 @@ def generate(
     Raises
     ------
     ValueError
-        If a seed is reserved, or the folder holds a run with another config.
+        If a seed is reserved, the folder holds a run with another config, or the
+        parent cannot be reused.
     """
     seeds = sorted(set(seeds))
     bad = [s for s in seeds if any(a <= s <= b for a, b in S.FORBIDDEN_SEEDS)]
@@ -412,7 +617,7 @@ def generate(
     work.mkdir(parents=True, exist_ok=True)
     cfg_path = work / "config.json"
     if cfg_path.exists():
-        if json.loads(cfg_path.read_text()) != asdict(cfg):
+        if asdict(GenConfig.from_dict(json.loads(cfg_path.read_text()))) != asdict(cfg):
             raise ValueError(f"{folder} was generated with another config: {cfg_path}")
     elif (folder / "card.json").exists():
         raise ValueError(f"{folder} is an assembled version; versions are immutable")
@@ -420,10 +625,22 @@ def generate(
         cfg_path.write_text(json.dumps(asdict(cfg), indent=2), encoding="utf-8")
     chunks = [seeds[i : i + cfg.chunk] for i in range(0, len(seeds), cfg.chunk)]
     todo = [c for c in chunks if not (_chunk_dir(work, c) / "done.json").exists()]
+    parent_work = _work_dir(folder.parent / reuse) if reuse else None
+    if parent_work is not None:
+        _reusable(cfg, parent_work)
+
+    def source(c: list[int]) -> str | None:
+        if parent_work is None:
+            return None
+        done = _chunk_dir(parent_work, c) / "done.json"
+        return str(done.parent) if done.exists() else None
+
+    jobs = [(str(_chunk_dir(work, c)), list(c), asdict(cfg), source(c)) for c in todo]
     if progress:
+        n_reuse = sum(j[3] is not None for j in jobs)
         print(f"{len(chunks) - len(todo)} chunks done, {len(todo)} to run "
-              f"({sum(map(len, todo))} deals, {workers} workers)", flush=True)  # fmt: skip
-    jobs = [(str(_chunk_dir(work, c)), list(c), asdict(cfg)) for c in todo]
+              f"({sum(map(len, todo))} deals, {n_reuse} chunks reused from {reuse}, "
+              f"{workers} workers)", flush=True)  # fmt: skip
     t0 = time.perf_counter()
     failed: list[str] = []
     if workers <= 1:
@@ -446,7 +663,7 @@ def generate(
     return folder
 
 
-def _failure(job: tuple[str, list[int], dict[str, Any]], exc: BaseException,
+def _failure(job: tuple[str, list[int], dict[str, Any], str | None], exc: BaseException,
              progress: bool) -> str:  # fmt: skip
     msg = f"chunk {job[1][0]}-{job[1][-1]}: {str(exc).splitlines()[0][:300]}"
     if progress:
@@ -524,7 +741,7 @@ def assemble(folder: str | Path, *, gate_size: int = 2000, parent: str | None = 
     if (folder / "card.json").exists():
         raise ValueError(f"{folder} is already assembled (versions are immutable)")
     work = _work_dir(folder)
-    cfg = GenConfig(**json.loads((work / "config.json").read_text()))
+    cfg = GenConfig.from_dict(json.loads((work / "config.json").read_text()))
     chunks = sorted(p.parent for p in work.glob("*/done.json"))
     if not chunks:
         raise ValueError(f"{folder}: no finished chunks")
@@ -532,7 +749,7 @@ def assemble(folder: str | Path, *, gate_size: int = 2000, parent: str | None = 
     writers = _Writers(folder)
     counts: dict[str, Any] = {"deals": Counter(), "decisions": {}, "unforced": {}}
     test_ids: list[str] = []
-    se_sum, se_n, exhaustive, labelled, n_ref = 0.0, 0, 0, 0, 0
+    se_sum, se_n, exhaustive, labelled, labelled_bids, n_ref = 0.0, 0, 0, 0, 0, 0
     rules = None
     try:
         for c in chunks:
@@ -558,6 +775,7 @@ def assemble(folder: str | Path, *, gate_size: int = 2000, parent: str | None = 
             n_ref += refs.num_rows
             lab = decs.filter(pc.is_valid(decs["value"]))
             labelled += lab.num_rows
+            labelled_bids += pc.sum(pc.equal(lab["kind"], "bid")).as_py() or 0
             exhaustive += pc.sum(pc.equal(lab["world_mode"], "exhaustive")).as_py() or 0
             se = pc.list_flatten(lab["ev_se"])
             se_sum += pc.sum(se).as_py() or 0.0
@@ -578,7 +796,11 @@ def assemble(folder: str | Path, *, gate_size: int = 2000, parent: str | None = 
         labels={"play": {"engine": "pimc", "n_worlds": cfg.n_worlds, "worlds": cfg.worlds,
                          "label_version": LABEL_VERSION,
                          "seed": "label_seed(deal_seed, at, 0)"},
-                "bid": None},
+                "bid": ({"engine": "evaluate_bid", "n_worlds": cfg.bid_n_worlds,
+                         "worlds": "uniform", "pass_mode": cfg.bid_pass_mode,
+                         "suit_rule": cfg.bid_suit_rule, "label_version": LABEL_VERSION,
+                         "seed": "label_seed(deal_seed, at, 0)"}
+                        if cfg.bid_n_worlds else None)},
         reference={"n_worlds": cfg.ref_n_worlds, "worlds": cfg.worlds,
                    "seed": "label_seed(deal_seed, at, 1)", "split": "test"},
         policy_mix=cfg.mix, epsilon=cfg.epsilon,
@@ -588,16 +810,19 @@ def assemble(folder: str | Path, *, gate_size: int = 2000, parent: str | None = 
                 "decisions": {s: dict(k) for s, k in counts["decisions"].items()},
                 "unforced": {s: dict(k) for s, k in counts["unforced"].items()},
                 "reference": n_ref},
-        label_stats={"labelled_plays": labelled,
+        label_stats={"labelled_plays": labelled - labelled_bids, "labelled_bids": labelled_bids,
                      "mean_ev_se": se_sum / se_n if se_n else None,
                      "exhaustive_share": exhaustive / labelled if labelled else None},
         timings={"chunks": len(done), "chunk_wall_s": wall,
                  "cpu_s": sum(d["cpu_s"] for d in done),
                  "label_s": sum(d.get("label_s", 0.0) for d in done),
+                 "bid_label_s": sum(d.get("bid_label_s", 0.0) for d in done),
                  "reference_s": sum(d.get("reference_s", 0.0) for d in done),
+                 "reused_chunks": sum(bool(d.get("reused")) for d in done),
                  "machine": f"{platform.machine()} {platform.system()} "
                             f"{os.cpu_count()} cores"},
-        known_biases=KNOWN_BIASES, parent=parent, files=files,
+        known_biases=KNOWN_BIASES + (BID_BIASES if cfg.bid_n_worlds else [NO_BIDS]),
+        parent=parent, files=files,
     )  # fmt: skip
     (folder / "card.json").write_text(card.model_dump_json(indent=2), encoding="utf-8")
     (folder / "README.md").write_text(render_card(card), encoding="utf-8")
@@ -624,6 +849,14 @@ def _ranges(spans: Sequence[tuple[int, int]]) -> list[tuple[int, int]]:
     return [(a, b) for a, b in out]
 
 
+def _bid_sentence(bid: dict[str, Any] | None) -> str:
+    if not bid:
+        return "Bids are unlabelled."
+    return (f"Unforced bids are labelled by `evaluate_bid` ({bid['n_worlds']} uniform worlds, "
+            f"a pass valued with a `{bid['pass_mode']}` dealer, suit rule "
+            f"`{bid['suit_rule']}`).")  # fmt: skip
+
+
 def render_card(card: S.DatasetCard) -> str:
     """Render a dataset card as Markdown (the version's ``README.md``)."""
     c = card.counts
@@ -632,7 +865,8 @@ def render_card(card: S.DatasetCard) -> str:
         dec = c.decisions.get(split, {})
         unf = c.unforced.get(split, {})
         rows.append(f"| {split} | {c.deals.get(split, 0):,} | {dec.get('play', 0):,} | "
-                    f"{unf.get('play', 0):,} | {dec.get('bid', 0):,} |")  # fmt: skip
+                    f"{unf.get('play', 0):,} | {dec.get('bid', 0):,} | "
+                    f"{unf.get('bid', 0):,} |")  # fmt: skip
     t = card.timings
     lines = [
         f"# {card.dataset} {card.version}",
@@ -640,10 +874,11 @@ def render_card(card: S.DatasetCard) -> str:
         f"Two-handed euchre decisions from self-play, labelled by PIMC "
         f"({card.labels['play']['n_worlds']} worlds, `worlds={card.labels['play']['worlds']}`). "
         f"Schema {card.schema_version}, infoset {card.infoset_version}, cardsim "
-        f"{card.cardsim_version} (`{(card.git_sha or '')[:10]}`), created {card.created}.",
+        f"{card.cardsim_version} (`{(card.git_sha or '')[:10]}`), created {card.created}. "
+        + _bid_sentence(card.labels.get("bid")),
         "",
-        "| split | deals | plays | unforced plays (labelled) | bids |",
-        "|---|---|---|---|---|",
+        "| split | deals | plays | unforced plays (labelled) | bids | unforced bids |",
+        "|---|---|---|---|---|---|",
         *rows,
         "",
         f"- **Policy mix:** {', '.join(f'{k} {v:.2f}' for k, v in card.policy_mix.items())}; "
@@ -656,7 +891,8 @@ def render_card(card: S.DatasetCard) -> str:
         f"- **Label stats:** mean ev_se {card.label_stats.get('mean_ev_se') or 0:.4f}, "
         f"enumerated share {card.label_stats.get('exhaustive_share') or 0:.3f}.",
         f"- **Compute:** {t.get('cpu_s', 0) / 3600:.1f} core-hours "
-        f"({t.get('label_s', 0) / 3600:.1f} labels, {t.get('reference_s', 0) / 3600:.1f} "
+        f"({t.get('label_s', 0) / 3600:.1f} play labels, "
+        f"{t.get('bid_label_s', 0) / 3600:.1f} bid labels, {t.get('reference_s', 0) / 3600:.1f} "
         f"reference) on {t.get('machine')}.",
         f"- **Parent:** {card.parent or 'none'}.",
         "",

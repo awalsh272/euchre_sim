@@ -106,3 +106,59 @@ def test_a_failing_chunk_does_not_stop_the_others(
     monkeypatch.setattr(G, "generate_deal", real)
     generate(tmp_path, cfg, range(SEED, SEED + 6), progress=False)  # a rerun retries it
     assert len(list(work.glob("*/done.json"))) == 3
+
+
+BIDS = {"bid_n_worlds": 16}
+LABELS = ("action", "legal", "ev", "ev_se", "tricks", "p_make", "pimc_action", "value",
+          "ev_lost", "grade", "label_seed", "worlds", "pass_mode", "suit_rule")  # fmt: skip
+
+
+def test_bids_are_labelled_without_changing_the_play() -> None:
+    plain = generate_deal(SEED, _cfg())
+    a = generate_deal(SEED, _cfg(**BIDS))
+    assert a[0].actions == plain[0].actions, "bid labels draw no policy randomness"
+    bids = [r for r in a[1] if r.kind == "bid" and not r.forced]
+    assert bids
+    for r in a[1]:
+        assert (r.ev is not None) == (not r.forced)
+    for r in bids:
+        assert r.worlds == "uniform" and r.pass_mode == "heuristic" and r.n_worlds == 16
+        assert r.label_seed == label_seed(SEED, r.at)
+        assert all(0 <= t <= 12 for t in r.tricks) and all(0 <= p <= 1 for p in r.p_make)
+        assert r.value == max(r.ev) and r.ev_lost >= 0
+    plays = [(r.at, r.ev) for r in plain[1] if r.ev is not None]
+    assert plays == [(r.at, r.ev) for r in a[1] if r.kind == "play" and r.ev is not None]
+
+
+def test_reusing_a_version_labels_only_its_bids(tmp_path: Path) -> None:
+    v1 = generate(tmp_path, _cfg(chunk=3), range(SEED, SEED + 6), progress=False)
+    with pytest.raises(ValueError, match="differently"):
+        generate(tmp_path, GenConfig("2h-test", "bad", **{**FAST, **BIDS, "chunk": 3,
+                                                          "epsilon": 0.2}),
+                 range(SEED, SEED + 6), progress=False, reuse="v1")  # fmt: skip
+    cfg = GenConfig("2h-test", "v2", **{**FAST, **BIDS, "chunk": 3})  # type: ignore[arg-type]
+    v2 = generate(tmp_path, cfg, range(SEED, SEED + 9), progress=False, reuse="v1")
+    done = [json.loads(p.read_text()) for p in sorted((tmp_path / "2h-test/_work/v2").glob(
+        "*/done.json"))]  # fmt: skip
+    assert [bool(d["reused"]) for d in done] == [True, True, False]
+    import pyarrow.parquet as pq
+
+    work = tmp_path / "2h-test/_work/v2"
+    rows = [S.from_arrow_row("decisions", r) for c in sorted(work.glob("0*"))
+            for r in pq.read_table(c / "decisions.parquet").to_pylist()]  # fmt: skip
+    for seed in (SEED + 1, SEED + 7):  # reused and fresh: the same rows either way
+        _, fresh, _, _ = generate_deal(seed, cfg)
+        got = [r for r in rows if r.deal_seed == seed]
+        assert [r.decision_id for r in got] == [r.decision_id for r in fresh]
+        for x, y in zip(got, fresh, strict=True):
+            assert {k: getattr(x, k) for k in LABELS} == {k: getattr(y, k) for k in LABELS}
+
+    assemble(v2, parent="2h-test/v1")
+    report = check_paths([v2])
+    assert report.ok, report.summary()
+    card = S.DatasetCard.model_validate_json((v2 / "card.json").read_text())
+    assert card.labels["bid"]["n_worlds"] == 16 and card.timings["reused_chunks"] == 2
+    assert card.label_stats["labelled_bids"] > 0
+    assert not any("unlabelled" in b for b in card.known_biases)
+    assert "Unforced bids are labelled" in (v2 / "README.md").read_text()
+    assert len(list((v1.parent / "_work" / "v1").glob("*/done.json"))) == 2  # untouched
