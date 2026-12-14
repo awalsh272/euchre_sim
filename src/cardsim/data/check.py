@@ -19,7 +19,13 @@
   (:class:`~cardsim.data.schemas.DatasetCard`), its file hashes and
   ``MANIFEST.sha256``, its counts against the rows, its gate (unforced test decisions),
   reference rows (test decisions, aligned with ``legal``) and no human rows at all. The
-  overlap of ``infoset_key`` between splits is reported, not failed.
+  overlap of ``infoset_key`` between splits is reported, not failed. A ``profile.json``
+  (:mod:`cardsim.data.profile`) must equal the profile computed from the tables; it
+  may be missing from ``MANIFEST.sha256`` (``data profile`` adds it to versions
+  assembled before profiles existed), as may ``push.json`` (the record ``data push``
+  writes).
+* **Drift** (:func:`check_against`, ``data check VERSION --against OTHER``): the
+  version's profile against another's, within :data:`cardsim.data.profile.TOLERANCES`.
 
 Problems are collected, not raised, so one run lists them all.
 """
@@ -42,10 +48,23 @@ from pydantic import ValidationError
 from cardsim.data import schemas as S
 from cardsim.data.replay import decision_context, infoset_from_state, legal_moves, replay_deal
 
-__all__ = ["CheckReport", "Issue", "check_dataset", "check_paths", "check_raw", "check_tables"]
+__all__ = [
+    "UNLISTED_OK",
+    "CheckReport",
+    "Issue",
+    "check_against",
+    "check_dataset",
+    "check_paths",
+    "check_raw",
+    "check_tables",
+]
 
 MAX_ISSUES_PER_FILE = 200
 """int: Stop listing problems in one file after this many (the count goes on)."""
+
+UNLISTED_OK = ("profile.json", "push.json")
+"""tuple of str: Files a version folder may hold without ``MANIFEST.sha256`` listing
+them: the profile (checked against the tables instead) and the push record."""
 
 
 @dataclass
@@ -437,8 +456,9 @@ def check_dataset(root: Path, report: CheckReport | None = None) -> CheckReport:
                     report.add(manifest, f"line {n}", f"{name.strip()}: SHA-256 differs")
         for p in sorted(root.rglob("*")):
             name = p.relative_to(root).as_posix()
-            if p.is_file() and p != manifest and name not in listed:
+            if p.is_file() and p != manifest and name not in listed and name not in UNLISTED_OK:
                 report.add(manifest, "", f"{name} is not listed")
+    _check_profile(root, card, report)
     if card is None:
         return report
     if card.variant not in S.N_ACTIONS:
@@ -478,6 +498,69 @@ def check_dataset(root: Path, report: CheckReport | None = None) -> CheckReport:
         if dec is None or dec[0] != "test" or dec[2]:
             report.add(card_path, "gate", f"{did[:12]} is not an unforced test decision")
             break
+    return report
+
+
+def _check_profile(root: Path, card: S.DatasetCard | None, report: CheckReport) -> None:
+    """Check that a version's ``profile.json`` is the profile of its tables."""
+    from cardsim.data.profile import PROFILE_VERSION, profile_dataset
+
+    path = root / "profile.json"
+    if not path.exists():
+        report.notes.append(f"{root} has no profile.json (cardsim data profile {root})")
+        return
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        report.add(path, "", f"not JSON ({exc})")
+        return
+    if not isinstance(saved, dict) or saved.get("profile_version") != PROFILE_VERSION:
+        report.notes.append(f"{path}: profile version {saved.get('profile_version')!r} is not "
+                            f"{PROFILE_VERSION!r}, not verified")  # fmt: skip
+        return
+    try:
+        fresh = profile_dataset(root, gate=card.gate if card is not None else [])
+    except Exception as exc:  # unreadable tables are reported by the table checks
+        report.add(path, "", f"cannot recompute the profile: {exc}")
+        return
+    if json.loads(json.dumps(fresh)) != saved:
+        report.add(path, "", "is not the profile of the tables (recompute it: data profile)")
+
+
+def check_against(root: str | Path, other: str | Path, report: CheckReport | None = None,
+                  tolerances: dict[str, float] | None = None) -> CheckReport:  # fmt: skip
+    """Compare a version's profile with another version's (drift).
+
+    Parameters
+    ----------
+    root : str or Path
+        The version checked (its ``profile.json``, else computed from its tables).
+    other : str or Path
+        The version compared with: a folder or a ``profile.json`` file.
+    report : CheckReport, optional
+        Add to this report.
+    tolerances : dict, optional
+        Overrides of :data:`cardsim.data.profile.TOLERANCES`.
+
+    Returns
+    -------
+    CheckReport
+        The report: one issue per statistic beyond its tolerance.
+    """
+    from cardsim.data.profile import compare_profiles, load_profile
+
+    report = report or CheckReport()
+    root, other = Path(root), Path(other)
+    try:
+        new, old = load_profile(root), load_profile(other)
+    except Exception as exc:
+        report.add(root, "against", f"cannot profile ({type(exc).__name__}: {exc})")
+        return report
+    breaches, notes = compare_profiles(new, old, tolerances)
+    report.counts["drift_checks"] += 1
+    for where, msg in breaches:
+        report.add(root / "profile.json", where, f"drift against {other}: {msg}")
+    report.notes += [f"against {other}: {n}" for n in notes]
     return report
 
 

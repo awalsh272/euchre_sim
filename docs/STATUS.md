@@ -189,8 +189,23 @@ On `develop`, not released yet (for the next release after 0.10.1):
     writers and the redact share a folder `flock`, so an append during a redact is
     kept; `docs/deploy.md` says to wait out Fly's 5-day snapshots and what to tell the
     person; needs a release after 0.10.1 on the volume);
-  - statistical checks and drift between versions;
-  - gating `data push` on `data check`.
+  - ~~statistical checks and drift between versions~~ (done, below);
+  - ~~gating `data push` on `data check`~~ (done, below).
+- `feature/data-quality` (audit gaps 4, 5, 9, 10, 11 and 12's assemble part):
+  `assemble` writes `profile.json` (split shares, labels per deal, per `play` and
+  `bid/<pass_mode>` group the value and `ev_lost` distributions, grade mix, `ev_lost`
+  per policy, exhaustive share, gate agreement and regret; streamed), `cardsim data
+  profile VERSION` adds it to an older version, `data check` verifies it, and
+  `data check VERSION --against OTHER` fails beyond the tolerances in
+  [datasets.md](datasets.md#profile-and-drift). `data push` runs `data check` first
+  (`--skip-check` overrides; `push.json` records which). The card gains `provenance`
+  (`git describe --dirty`, Python and package versions, `uv.lock` and label-code
+  hashes, per chunk too). Human deal rows gain `raw_sha256` (optional column). `cardsim
+  players` counts ungraded hands (`--fail-on-ungraded`). `tests/test_label_code.py`
+  fails CI if the label code changes without a `LABEL_VERSION` bump. `assemble` builds
+  in a temp folder and renames it into place. All additive: chunks and `done.json` from
+  the older generator (v1, D2) assemble, check and push (tested). **For v1 and D2:**
+  assemble with this code, then `data check v2 --against v1` before pushing v2.
 - `feature/exclude-test-player`: `cardsim players` leaves Claude's test player
   `overlord_claudius` out of grading and the stats by default (`TEST_PLAYERS`;
   `--keep-test-players`, `--exclude NAME`), at the owner's request. Its graded rows
