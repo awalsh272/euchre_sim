@@ -162,11 +162,14 @@ def _messages(report: Any) -> str:
 
 # ---------------------------------------------------------------------- schemas
 def test_models_and_arrow_schemas_agree() -> None:
+    extra = [n for n, _ in S.VARIANT_COLUMNS["four_handed"]]
     for name, (model, schema) in S.TABLES.items():
-        assert list(model.model_fields) == schema.names, name
-    struct = S.INFOSET_TYPES["two_handed"]
-    assert [f.name for f in struct] == list(S.Infoset2H.model_fields)
-    assert S.decisions_schema("two_handed") == S.DECISIONS_SCHEMA
+        fields = [f for f in model.model_fields if name != "decisions" or f not in extra]
+        assert fields == schema.names, name
+    for variant, infoset in S.INFOSETS.items():
+        assert [f.name for f in S.INFOSET_TYPES[variant]] == list(infoset.model_fields)
+    assert S.decisions_schema("two_handed") == S.DECISIONS_SCHEMA  # unchanged by four-handed
+    assert S.decisions_schema("four_handed").names == list(S.DecisionRow.model_fields)
 
 
 def test_split_is_stable_and_roughly_90_5_5() -> None:

@@ -176,8 +176,10 @@ hosted `/data/hand_logs`, see [docs/deploy.md](docs/deploy.md)), grades every de
 offline with the same review as the Review game button (first choices before an undo
 and final moves; `--samples` worlds per decision, default 200; `--workers N` processes)
 and writes `players.json` and `players.html` to `--out` (default `results/players`).
-Graded hands are cached in `<out>/graded/`, so a rerun only grades new hands;
-`--no-grade` gives the base stats in seconds. Per player and variant: hands, matches
+Graded hands are kept in `<out>/graded/` as decision-table rows (one Parquet file per
+hand; see [docs/datasets.md](docs/datasets.md#human-rows-cardsim-players)), so a rerun only
+grades new hands; grading needs `uv sync --extra data`. `--no-grade` gives the base
+stats in seconds. Per player and variant: hands, matches
 won, points for and against per hand, call / order-up / alone rates, made as maker,
 euchres suffered and inflicted, marches; then points given up per decision (bids,
 discards and card play apart), agreement with the analysis' best move, the grade mix,

@@ -67,10 +67,12 @@ __all__ = [
     "SCHEMA_VERSION",
     "SPLITS",
     "TABLES",
+    "VARIANT_COLUMNS",
     "DatasetCard",
     "DealRow",
     "DecisionRow",
     "Infoset2H",
+    "Infoset4H",
     "RawHandRecord",
     "ReferenceRow",
     "canonical_json",
@@ -98,11 +100,13 @@ SPLITS: tuple[str, ...] = ("train", "val", "test")
 N_SEATS = {"two_handed": 2, "four_handed": 4}
 """dict: Seats per variant."""
 
-N_ACTIONS = {"two_handed": 29}
+N_ACTIONS = {"two_handed": 29, "four_handed": 35}
 """dict: Size of each variant's action space: two-handed 0-23 play a card, 24-27 call
-clubs/diamonds/hearts/spades, 28 pass. A variant missing here has no decisions table yet."""
+clubs/diamonds/hearts/spades, 28 pass; four-handed 0-23 play or discard a card, 24 order
+up, 25 order up alone, 26-29 call a suit, 30-33 call it alone, 34 pass. A variant missing
+here has no decisions table yet."""
 
-INFOSET_VERSION = {"two_handed": "1"}
+INFOSET_VERSION = {"two_handed": "1", "four_handed": "1"}
 """dict: Version of each variant's ``infoset`` layout (bump on any change to it)."""
 
 EV_BOUND = {"two_handed": 2.0, "four_handed": 4.0}
@@ -412,7 +416,73 @@ class Infoset2H(_Row):
         return self
 
 
-INFOSETS: dict[str, type[_Row]] = {"two_handed": Infoset2H}
+class Infoset4H(_Row):
+    """What the decider sees in four-handed euchre, seats relative to the decider.
+
+    Built by :func:`cardsim.data.replay.infoset_from_state`. Relative seats: 0 the
+    decider, 1 the left opponent, 2 the partner, 3 the right opponent; sides: 0 the
+    decider's, 1 the other.
+
+    Attributes
+    ----------
+    dealer : int
+        The dealer (relative seat).
+    phase : int
+        0 bidding round 1, 1 the dealer's discard, 2 bidding round 2, 3 play.
+    upcard : int
+        The turned-up card.
+    picked_up : bool
+        The dealer picked it up.
+    trump : int
+        Trump suit (0-3) or -1.
+    maker : int
+        Maker (relative seat) or -1.
+    alone : bool
+        The maker goes alone.
+    out : int
+        The seat sitting out (relative) or -1.
+    hand : int
+        Bitmask of the decider's hand.
+    discard : int
+        The decider's own discard when they dealt and picked up, else -1.
+    hand_sizes : list of int
+        Cards in each seat's hand (relative seats).
+    trick : list of int
+        Cards played to the current trick, in order.
+    leader : int
+        Who leads the current trick (relative; -1 before play).
+    tricks_won : list of int
+        [the decider's side, the other side].
+    played : int
+        Bitmask of every card played so far.
+    shown_out : list of int
+        4-bit masks of effective suits each seat failed to follow (relative seats).
+    hist_seat, hist_action : list of int
+        Every public action so far, who (relative) and the action id; another seat's
+        discard is -1.
+    """
+
+    dealer: int = Field(ge=0, le=3)
+    phase: int = Field(ge=0, le=3)
+    upcard: int = Field(ge=0, le=23)
+    picked_up: bool
+    trump: int = Field(ge=-1, le=3)
+    maker: int = Field(ge=-1, le=3)
+    alone: bool
+    out: int = Field(ge=-1, le=3)
+    hand: int = Field(ge=0, lt=1 << 24)
+    discard: int = Field(ge=-1, le=23)
+    hand_sizes: list[int] = Field(min_length=4, max_length=4)
+    trick: list[int] = Field(max_length=3)
+    leader: int = Field(ge=-1, le=3)
+    tricks_won: list[int] = Field(min_length=2, max_length=2)
+    played: int = Field(ge=0, lt=1 << 24)
+    shown_out: list[int] = Field(min_length=4, max_length=4)
+    hist_seat: list[int]
+    hist_action: list[int]
+
+
+INFOSETS: dict[str, type[_Row]] = {"two_handed": Infoset2H, "four_handed": Infoset4H}
 """dict: Variant -> its ``infoset`` model."""
 
 
@@ -491,6 +561,12 @@ label_git_sha, label_version
         Plays: the kind of play (lead, follow, trump in...), as the player stats.
     cardsim_version, git_sha, environment, created_at : str
         What wrote the row and when.
+    advice_action : int or None
+        Four-handed only: the move the advice recommends when another policy picks it
+        (the CFR bidder's most likely bid), which can differ from ``pimc_action``.
+    advice_p : list of float or None
+        Four-handed only: that policy's probability of each legal move, aligned with
+        ``legal`` (rounded to 4 places by the bidder).
     """
 
     decision_id: str
@@ -542,6 +618,8 @@ label_git_sha, label_version
     git_sha: str | None
     environment: str | None
     created_at: str
+    advice_action: int | None = None
+    advice_p: list[float] | None = None
 
     @model_validator(mode="after")
     def _check(self) -> DecisionRow:
@@ -556,6 +634,7 @@ label_git_sha, label_version
             raise ValueError("infoset_key does not match infoset")
         self._check_keys()
         self._check_moves()
+        self._check_advice()
         if self.ev is None:
             labels = ("ev_se", "ev_std", "tricks", "p_make", "pimc_action", "value", "ev_lost",
                       "label_engine", "n_worlds")  # fmt: skip
@@ -602,6 +681,20 @@ label_git_sha, label_version
             raise ValueError("action_name is not the action's name in legal_names")
         if self.forced != (len(self.legal) == 1):
             raise ValueError("forced must mean exactly one legal move")
+
+    def _check_advice(self) -> None:
+        if self.advice_action is None and self.advice_p is None:
+            return
+        if self.variant != "four_handed":
+            raise ValueError("advice_action and advice_p are four-handed columns")
+        if self.advice_action is not None and self.advice_action not in self.legal:
+            raise ValueError("advice_action is not legal")
+        if self.advice_p is not None:
+            if len(self.advice_p) != len(self.legal):
+                raise ValueError("advice_p is not aligned with legal")
+            _finite("advice_p", self.advice_p)
+            if any(not 0 <= x <= 1 + _TOL for x in self.advice_p):
+                raise ValueError("advice_p is outside [0, 1]")
 
     def _check_labels(self) -> None:
         assert self.ev is not None
@@ -894,6 +987,14 @@ INFOSET_TYPES: dict[str, pa.DataType] = {
         ("tricks_won", pa.list_(_I8, 2)), ("played", _I32), ("shown_out", pa.list_(_I8, 2)),
         ("hist_seat", pa.list_(_I8)), ("hist_action", pa.list_(_I8)),
     ]),
+    "four_handed": pa.struct([
+        ("dealer", _I8), ("phase", _I8), ("upcard", _I8), ("picked_up", pa.bool_()),
+        ("trump", _I8), ("maker", _I8), ("alone", pa.bool_()), ("out", _I8), ("hand", _I32),
+        ("discard", _I8), ("hand_sizes", pa.list_(_I8, 4)), ("trick", pa.list_(_I8)),
+        ("leader", _I8), ("tricks_won", pa.list_(_I8, 2)), ("played", _I32),
+        ("shown_out", pa.list_(_I8, 4)), ("hist_seat", pa.list_(_I8)),
+        ("hist_action", pa.list_(_I8)),
+    ]),
 }  # fmt: skip
 """dict: Variant -> Arrow type of its ``infoset`` column (fixed-size lists where the
 shape is fixed, so a batch converts to a dense array)."""
@@ -910,10 +1011,20 @@ def decisions_schema(variant: str) -> pa.Schema:
     Returns
     -------
     pyarrow.Schema
-        :data:`DECISIONS_SCHEMA` with that variant's ``infoset`` struct.
+        :data:`DECISIONS_SCHEMA` with that variant's ``infoset`` struct and its own
+        columns (:data:`VARIANT_COLUMNS`) at the end.
     """
     i = DECISIONS_SCHEMA.get_field_index("infoset")
-    return DECISIONS_SCHEMA.set(i, pa.field("infoset", INFOSET_TYPES[variant]))
+    schema = DECISIONS_SCHEMA.set(i, pa.field("infoset", INFOSET_TYPES[variant]))
+    for name, typ in VARIANT_COLUMNS.get(variant, ()):
+        schema = schema.append(pa.field(name, typ))
+    return schema
+
+
+VARIANT_COLUMNS: dict[str, tuple[tuple[str, pa.DataType], ...]] = {
+    "four_handed": (("advice_action", pa.int16()), ("advice_p", _FLOATS)),
+}
+"""dict: Variant -> extra ``decisions`` columns only it has (two-handed has none)."""
 
 
 DECISIONS_SCHEMA = pa.schema([

@@ -59,6 +59,21 @@ On `develop`, not released yet (for the next release after 0.10.1):
   `96d3cf3`, the rest the fix's) and lets the other chunks finish when one fails,
   listing the failures for a rerun. Then `cardsim data assemble`, `data check`,
   `data push`.
+- `feature/decision-table` (ML data step S3, first part): `cardsim players` grades into
+  the decision table. `cardsim.data.human.human_rows` turns a hand log into a deal row
+  and labelled decision rows (`source="human"`, `actor` the player; `final`, `first`
+  and `undone` lines, so undone play is kept), graded as the Review game button does;
+  `grade_all` keeps one Parquet file per hand under `graded/` instead of the JSON cache
+  (`GRADE_VERSION` 2: the old JSON files are ignored, so the first run regrades every
+  hand once), and `player_stats` reads positions rebuilt from the rows. Four-handed now
+  has decision rows: its own infoset layout (`Infoset4H`) and two four-handed-only
+  columns for the CFR bidder (`advice_action`, `advice_p`); the two-handed schema is
+  unchanged, so v1 is unaffected. **Parity:** on synthetic hand logs (36 hands, both
+  variants, 8 with undos), `players.json` and `players.html` built from the rows are
+  identical to the old code's (apart from the timestamp), from fresh grading and from
+  the cache, and `data check` replays all 321 graded decisions. Grading now needs the
+  `data` extra (`--no-grade` does not). Left in S3: pushing the rows to `derived/` in
+  the bucket, and `docs/results_schema.md`.
 
 Released and deployed **0.10.1** (tag `v0.10.1`, deployed 2026-12-13, run 49163207265):
 the log shipper's snapshot gap in wall-clock time (PR #90), and a deterministic
@@ -1052,13 +1067,14 @@ shipping with `play-web --ship-logs`, pull and restore (done), S2b the bucket on
 instead of Tigris, set up by `scripts/aws_storage.py` with scoped IAM users (done; live
 since 0.10.0); S3
 human rows and `cardsim players` on the decision table (parity with today's
-`players.json`); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
+`players.json`; rows and parity done, `feature/decision-table`; `derived/` push left); S4 `cardsim data forget`; D1 the two-handed generator (`2h-mix`: PIMC
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
 400-world reference labels on test; built, `feature/decision-datasets`) and v1, 1M
 plays (~55k deals);
 D2 ≥ 2M plays, then bids. Open questions for the owner: ship coach traces too; names or
 salted hashes in `derived/`; ship local `development` logs; bids in v1 or later
-(v1 has none). Play labels use `worlds="bid"`, the plan's default. Four-handed needs its own infoset layout before it has decision rows.
+(v1 has none). Play labels use `worlds="bid"`, the plan's default. Four-handed has an
+infoset layout (human rows); a four-handed generator would use it.
 
 ## Key numbers
 

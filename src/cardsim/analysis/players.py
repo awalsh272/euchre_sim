@@ -9,9 +9,10 @@ Two layers, both offline (``cardsim players``):
   the variant's ``review_hand`` exactly as the Review game button grades it, on what
   they could see then. Every line of play is graded, including lines later undone, and
   each position counts once: its **first choice** (the move made before any undo,
-  where the real mistakes are) and its **final** move. Graded hands are cached, one
-  JSON file per hand and setting, so reruns only grade new hands
-  (:func:`grade_all`).
+  where the real mistakes are) and its **final** move. Graded hands are kept as
+  decision-table rows (:mod:`cardsim.data.human`; one Parquet file per hand and
+  setting), so reruns only grade new hands (:func:`grade_all`). Grading needs the
+  ``data`` extra.
 
 :func:`player_stats` combines them per player and variant: points given up per decision
 (bidding, discards and card play apart), the grade mix, agreement with the analysis'
@@ -26,7 +27,6 @@ points for the hand, as in the review.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import logging
 import math
@@ -37,7 +37,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from cardsim.analysis.hand_logs import help_events, lines, load_hands, rebuild, review_record
+from cardsim.analysis.hand_logs import help_events, load_hands, rebuild
 from cardsim.games.euchre.rules import EUCHRE_SPEC, trump_tables
 from cardsim.games.euchre.two_handed.tracker import parse_card
 
@@ -54,8 +54,8 @@ __all__ = [
 
 log = logging.getLogger(__name__)
 
-GRADE_VERSION = 1
-"""int: Version of a graded hand's layout and features (bump to regrade the cache)."""
+GRADE_VERSION = 2
+"""int: Version of a graded hand's positions (2: built from decision-table rows)."""
 
 MIN_DECISIONS = 30
 """int: Fewer decisions than this and a per-decision figure is flagged ``few``."""
@@ -202,16 +202,11 @@ def _category(variant: str, kind: str, f: dict[str, Any]) -> str:
     return f"play: {f['play_type']}" + (" (trick 1)" if f.get("trick") == 1 else "")
 
 
-def _graded(d: dict[str, Any]) -> dict[str, Any]:
-    out = {k: d[k] for k in ("move", "best", "ev_move", "ev_best", "ev_lost", "grade", "forced",
-                              "close_call")}  # fmt: skip
-    if "cfr_probs" in d:
-        out["cfr_call_p"] = round(1.0 - float(d["cfr_probs"].get("pass", 0.0)), 4)
-    return out
-
-
 def grade_hand(record: dict[str, Any], *, n_samples: int = 200) -> dict[str, Any]:
     """Grade every decision of a logged hand, first choices and final moves.
+
+    The grading is :func:`cardsim.data.human.human_rows` (the decision table's rows);
+    this returns the positions those rows describe.
 
     Parameters
     ----------
@@ -223,63 +218,65 @@ def grade_hand(record: dict[str, Any], *, n_samples: int = 200) -> dict[str, Any
     Returns
     -------
     dict
-        ``hand_id``, ``seq``, ``n_samples``, ``grade_version`` and ``positions``: one per
-        position the human decided at (in play order), with ``at`` (event index),
-        ``kind`` (``bid``, ``discard`` or ``play``), the features (bids: ``round``,
-        ``seat_role``, ``count``, ``alone``; plays: ``trick``, ``play_type``),
+        ``hand_id``, ``seq``, ``n_samples``, ``grade_version`` and ``positions``
+        (:func:`cardsim.data.human.positions_from_rows`): one per position the human
+        decided at (in play order), with ``at`` (action index), ``kind``, the features,
         ``category``, ``first`` (the first move made there, graded: ``move``, ``best``,
         ``ev_move``, ``ev_best``, ``ev_lost``, ``grade``, ``forced``, ``close_call``,
         ``cfr_call_p`` for four-handed bids) and ``final`` (the same for the move the
         hand kept, or ``None`` if an undo went back past this position).
     """
-    variant = record["variant"]
-    positions: dict[str, dict[str, Any]] = {}
-    for line in lines(record):
-        seen: list[tuple[dict[str, Any], Any]] = []
-        try:
-            review_record(record, events=line["events"], n_samples=n_samples, timeline=False,
-                          on_decision=lambda d, b, a, seen=seen: seen.append((d, b)))  # fmt: skip
-        except ValueError:  # no decision in this line
-            continue
-        for d, before in seen:
-            at = len(before.events)
-            key = hashlib.sha256(
-                json.dumps(line["events"][:at], sort_keys=True).encode()
-            ).hexdigest()
-            p = positions.get(key)
-            if p is None:
-                kind = d["kind"]
-                f: dict[str, Any] = {}
-                if kind == "bid":
-                    f = _bid_features(variant, before, d["move"])
-                elif kind == "play":
-                    f = {"trick": d["trick"], "play_type": _play_type(before, d["move"])}
-                cat = _category(variant, kind, {**f, "trick": d.get("trick")})
-                p = positions[key] = {"at": at, "kind": kind, **f, "category": cat,
-                                      "first": _graded(d), "final": None}  # fmt: skip
-            if line["final"]:
-                p["final"] = _graded(d)
-    ordered = sorted(positions.values(), key=lambda p: p["at"])
+    from cardsim.data.human import human_rows
+
+    _, rows = human_rows(record, n_samples=n_samples)
+    return _graded_hand(record, n_samples, [r.model_dump() for r in rows])
+
+
+def _graded_hand(
+    record: dict[str, Any], n_samples: int, rows: list[dict[str, Any]]
+) -> dict[str, Any]:
+    from cardsim.data.human import positions_from_rows
+
     return {"hand_id": record["hand_id"], "seq": record.get("seq", 1), "n_samples": n_samples,
-            "grade_version": GRADE_VERSION, "positions": ordered}  # fmt: skip
+            "grade_version": GRADE_VERSION, "positions": positions_from_rows(rows)}  # fmt: skip
 
 
-def _cache_path(cache_dir: Path, record: dict[str, Any], n_samples: int) -> Path:
-    return (
-        cache_dir / f"{record['hand_id']}-{record.get('seq', 1)}-{n_samples}-v{GRADE_VERSION}.json"
-    )
+def _table_paths(cache_dir: Path, record: dict[str, Any], n_samples: int) -> tuple[Path, Path]:
+    """Return the hand's ``deals`` and ``decisions`` files in the cache."""
+    from cardsim.data.human import LABEL_VERSION
+
+    name = f"{record['hand_id']}-{record.get('seq', 1)}-w{n_samples}-{LABEL_VERSION}.parquet"
+    part = f"variant={record['variant']}"
+    return cache_dir / "deals" / part / name, cache_dir / "decisions" / part / name
 
 
 def _grade_to_cache(
     args: tuple[dict[str, Any], int, str],
 ) -> tuple[str, dict[str, Any] | None, str | None]:
-    record, n_samples, path = args
+    record, n_samples, cache = args
+    from cardsim.data.human import human_rows
+    from cardsim.data.rows import write_table
+
     try:
-        g = grade_hand(record, n_samples=n_samples)
+        deal, rows = human_rows(record, n_samples=n_samples)
+        deal_path, dec_path = _table_paths(Path(cache), record, n_samples)
+        write_table("deals", [deal], deal_path)
+        tmp = dec_path.with_name(dec_path.name + ".tmp")
+        write_table("decisions", rows, tmp, variant=record["variant"])
+        tmp.replace(dec_path)  # the decisions file marks the hand graded
     except Exception as exc:  # one bad record must not stop the batch
         return record["hand_id"], None, f"{type(exc).__name__}: {exc}"
-    Path(path).write_text(json.dumps(g))
-    return record["hand_id"], g, None
+    return record["hand_id"], _graded_hand(record, n_samples, [r.model_dump() for r in rows]), None
+
+
+def _prune(cache: Path, record: dict[str, Any], n_samples: int) -> None:
+    """Drop the hand's rows graded from an older copy of its record (another ``seq``)."""
+    for path in _table_paths(cache, record, n_samples):
+        hand, rest = record["hand_id"], path.name.split("-w", 1)
+        for old in path.parent.glob(f"{hand}-*-w{rest[-1]}"):
+            seq = old.name[len(hand) + 1 :].split("-w", 1)[0]
+            if old != path and seq.isdigit():
+                old.unlink()
 
 
 def grade_all(
@@ -290,15 +287,17 @@ def grade_all(
     workers: int = 1,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Grade hands, reusing graded hands in ``cache_dir``; return them by ``hand_id``.
+    """Grade hands into decision-table rows, reusing graded hands; return them by ``hand_id``.
 
     Parameters
     ----------
     hands : list of dict
         Hand records (:func:`~cardsim.analysis.hand_logs.load_hands`).
     cache_dir : str or Path
-        One JSON file per graded hand, keyed by hand id, ``seq``, worlds and
-        :data:`GRADE_VERSION`.
+        The graded rows: ``deals/variant=<v>/`` and ``decisions/variant=<v>/``, one
+        Parquet file per hand in each, named by hand id, ``seq``, worlds and
+        :data:`cardsim.data.human.LABEL_VERSION` (``cardsim data check`` reads them).
+        A hand counts as graded once its ``decisions`` file exists.
     n_samples : int, default 200
         Worlds per decision.
     workers : int, default 1
@@ -312,19 +311,21 @@ def grade_all(
         ``hand_id`` -> :func:`grade_hand` output. Hands that fail to grade are logged
         and left out.
     """
+    import pyarrow.parquet as pq
+
     cache = Path(cache_dir)
     cache.mkdir(parents=True, exist_ok=True)
     out: dict[str, dict[str, Any]] = {}
     todo = []
     for r in hands:
-        path = _cache_path(cache, r, n_samples)
+        path = _table_paths(cache, r, n_samples)[1]
         if path.exists():
             try:
-                out[r["hand_id"]] = json.loads(path.read_text())
+                out[r["hand_id"]] = _graded_hand(r, n_samples, pq.read_table(path).to_pylist())
                 continue
-            except ValueError:
+            except Exception:  # unreadable: grade it again
                 pass
-        todo.append((r, n_samples, str(path)))
+        todo.append((r, n_samples, str(cache)))
     results: Iterable[tuple[str, dict[str, Any] | None, str | None]]
     if workers > 1 and len(todo) > 1:
         pool = ProcessPoolExecutor(max_workers=workers)
@@ -332,12 +333,14 @@ def grade_all(
     else:
         pool = None
         results = map(_grade_to_cache, todo)
+    by_id = {r["hand_id"]: r for r, _, _ in todo}
     try:
         for i, (hand_id, g, err) in enumerate(results, 1):
             if g is None:
                 log.warning("hand %s not graded: %s", hand_id, err)
             else:
                 out[hand_id] = g
+                _prune(cache, by_id[hand_id], n_samples)
             if progress is not None:
                 progress(i, len(todo))
     finally:

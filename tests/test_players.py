@@ -82,12 +82,13 @@ def test_hand_facts_match_the_game(logs: Path) -> None:
 
 
 def test_grade_hand_first_and_final(logs: Path) -> None:
+    pytest.importorskip("pyarrow")  # grading writes decision-table rows
     rec = next(h for h in load_hands(logs) if h["undos"])
     g = grade_hand(rec, n_samples=10)
     pos = g["positions"]
     assert pos and all(p["final"] is not None for p in pos)  # undo went back one move
-    undone = next(p for p in pos if p["at"] == rec["undos"][0]["at"])
-    assert undone["first"]["move"] != undone["final"]["move"]  # the first choice is kept
+    changed = [p for p in pos if p["first"]["move"] != p["final"]["move"]]
+    assert len(changed) == 1  # the first choice is kept beside the final one
     assert all(p["category"] for p in pos)
     kinds = {p["kind"] for p in pos}
     assert "bid" in kinds and "play" in kinds
@@ -96,16 +97,24 @@ def test_grade_hand_first_and_final(logs: Path) -> None:
 
 
 def test_grade_all_caches(logs: Path, tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")  # grading writes decision-table rows
     hands = load_hands(logs)[:2]
     calls = []
     g1 = grade_all(hands, tmp_path, n_samples=10, progress=lambda d, t: calls.append((d, t)))
-    assert len(g1) == 2 and calls[-1] == (2, 2) and len(list(tmp_path.glob("*.json"))) == 2
+    assert len(g1) == 2 and calls[-1] == (2, 2)
+    assert len(list(tmp_path.glob("decisions/variant=*/*.parquet"))) == 2
+    assert len(list(tmp_path.glob("deals/variant=*/*.parquet"))) == 2
     calls.clear()
     g2 = grade_all(hands, tmp_path, n_samples=10, progress=lambda d, t: calls.append((d, t)))
-    assert g2 == g1 and calls == []  # nothing regraded
+    assert g2 == g1 and calls == []  # nothing regraded: read back from the rows
+    newer = {**hands[0], "seq": hands[0]["seq"] + 1}  # the hand logged again, later
+    grade_all([newer], tmp_path, n_samples=10)
+    names = [p.name for p in tmp_path.glob(f"*/variant=*/{newer['hand_id']}-*")]
+    assert sorted(names) == [f"{newer['hand_id']}-{newer['seq']}-w10-review-2.parquet"] * 2
 
 
 def test_player_stats_and_page(logs: Path, tmp_path: Path) -> None:
+    pytest.importorskip("pyarrow")  # grading writes decision-table rows
     data = build_players(logs, tmp_path, n_samples=10, workers=1)
     by = {(p["player"], p["variant"]): p for p in data["players"]}
     assert set(by) == {("Dad", "two_handed"), ("Dad", "four_handed"), ("Kid", "two_handed")}

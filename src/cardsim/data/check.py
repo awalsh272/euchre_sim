@@ -13,8 +13,8 @@
   ``value == max(ev)``...), every deal replays (and its outcome is the game's), every
   ``selfplay`` or ``final`` decision matches its deal replayed to ``at`` (seat, legal
   moves and names, the move made, kind, round, trick and the infoset), ids are unique,
-  each deal is in one split, Hive folders (``split=``, ``kind=``) match the rows and no
-  human row sits under a ``generated`` folder.
+  each deal is in one split, Hive folders (``split=``, ``kind=``, ``variant=``) match
+  the rows and no human row sits under a ``generated`` folder.
 * **Datasets** (a folder with ``card.json``): the tables as above, plus the card
   (:class:`~cardsim.data.schemas.DatasetCard`), its file hashes and
   ``MANIFEST.sha256``, its counts against the rows, its gate (unforced test decisions),
@@ -313,6 +313,8 @@ def check_tables(
                 continue
             if "split" in hive and hive["split"] != str(row.split):
                 report.add(path, where, f"split {row.split} is under split={hive['split']}")
+            if "variant" in hive and hive["variant"] != row.variant:
+                report.add(path, where, f"variant {row.variant} is under variant={hive['variant']}")
             if row.source == "human" and (in_dataset or "generated" in path.parts):
                 report.add(path, where, "a human deal in a generated dataset")
             t.deals[row.deal_id] = row
@@ -337,6 +339,8 @@ def check_tables(
                 report.add(path, where, f"split {row.split} is under split={hive['split']}")
             if "kind" in hive and hive["kind"] != row.kind:
                 report.add(path, where, f"kind {row.kind} is under kind={hive['kind']}")
+            if "variant" in hive and hive["variant"] != row.variant:
+                report.add(path, where, f"variant {row.variant} is under variant={hive['variant']}")
             if row.source == "human":
                 t.humans += 1
                 if in_dataset or "generated" in path.parts:

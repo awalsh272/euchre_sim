@@ -13,7 +13,7 @@ advise        Analyze your current decision in a tracked hand.
 assistant     Chat with the LLM coach about a tracked hand (needs ``--extra agent``).
 play-web      Play against the bot in the browser, with hints and the coach.
 invite        Add, list or revoke invites for ``play-web --public``.
-players       Player stats from web hand logs: grade every decision (cached), write a page.
+players       Player stats from web hand logs: grade decisions into decision rows, write a page.
 
 Every command accepts ``--json`` for machine-readable output.
 """
@@ -701,6 +701,14 @@ def cmd_players(args: argparse.Namespace) -> None:
     """
     from cardsim.analysis.players import build_players
 
+    if not args.no_grade:
+        try:
+            import pyarrow  # noqa: F401
+            import pydantic  # noqa: F401
+        except ImportError:
+            raise SystemExit("grading writes decision-table rows: uv sync --extra data "
+                             "(or --no-grade for the base stats)") from None  # fmt: skip
+
     def progress(done: int, total: int) -> None:
         if not args.json:
             print(f"\rgraded {done}/{total} new hands", end="" if done < total else "\n",
@@ -1196,8 +1204,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("players", help="player stats from web hand logs (play-web --hand-log)")
     sp.add_argument("logs", nargs="+", help="hand-log .jsonl files or folders of them")
     sp.add_argument("--out", default="results/players",
-                    help="output folder: players.json, players.html and the graded-hand "
-                         "cache graded/ (default results/players, shown by play-web)")  # fmt: skip
+                    help="output folder: players.json, players.html and graded/, the "
+                         "graded hands as decision-table rows (default results/players, "
+                         "shown by play-web)")  # fmt: skip
     sp.add_argument("--samples", type=int, default=200, help="worlds per graded decision")
     sp.add_argument("--workers", type=int, default=1, help="processes grading at once")
     sp.add_argument("--no-grade", action="store_true", help="base stats only (fast)")

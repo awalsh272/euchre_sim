@@ -107,9 +107,12 @@ Work files of a run in progress (chunks, the run's config) live beside the versi
 | `ev_lost`, `grade`, `close_call` | | the move made, graded as the review does |
 | `seat_role`, `point_count`, `alone`, `play_type` | | analytics features, as the player stats use them |
 | `cardsim_version`, `git_sha`, `environment`, `created_at` | string | provenance |
+| `advice_action`, `advice_p` | int16, list of float | four-handed tables only: the move the advice recommends when another policy picks it (the CFR bidder's most likely bid, which can differ from `pimc_action`), and that policy's probability of each legal move |
 
-`ev` is in the decider's net points for the hand (as the review's `ev`); a two-handed
-`|ev|` is at most 2. Unlabelled rows (forced moves, unlabelled sources) have null labels.
+`ev` is in the decider's net points for the hand (four-handed: the decider's side's), as
+the review's `ev`; `|ev|` is at most 2 two-handed, 4 four-handed. Unlabelled rows
+(forced moves, unlabelled sources) have null labels. The two-handed `decisions` schema
+has no four-handed columns, so a two-handed file is the same whatever four-handed adds.
 
 ### Two-handed `infoset` (version 1)
 
@@ -134,8 +137,55 @@ Seats are relative to the decider: 0 the decider, 1 the opponent.
 
 `cardsim data check` proves each stored infoset equals the one derived from its replayed
 position, and a test proves that resampling every card the decider cannot see leaves it
-unchanged. Four-handed has no infoset layout yet (its own version when four-handed data
-is generated).
+unchanged.
+
+### Four-handed `infoset` (version 1)
+
+Seats are relative to the decider: 0 the decider, 1 the left opponent, 2 the partner,
+3 the right opponent; sides: 0 the decider's, 1 the other.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `dealer` | int8 | the dealer |
+| `phase` | int8 | 0 bidding round 1, 1 the dealer's discard, 2 bidding round 2, 3 play |
+| `upcard`, `picked_up` | int8, bool | the turned-up card; the dealer picked it up |
+| `trump`, `maker`, `alone`, `out` | int8, int8, bool, int8 | trump suit (-1 none), maker (-1 none), the maker goes alone, the seat sitting out (-1 none) |
+| `hand` | int32 | bitmask of the decider's hand |
+| `discard` | int8 | the decider's own discard when they dealt and picked up, else -1 |
+| `hand_sizes` | 4 × int8 | cards in each seat's hand |
+| `trick` | list of int8 | cards played to the current trick, in order |
+| `leader` | int8 | who leads the current trick (-1 before play) |
+| `tricks_won` | 2 × int8 | [the decider's side, the other side] |
+| `played` | int32 | bitmask of every card played |
+| `shown_out` | 4 × int8 | per seat, 4-bit mask of effective suits it failed to follow |
+| `hist_seat`, `hist_action` | list of int8 | every public action so far; another seat's discard is -1 |
+
+The same check and resampling test hold four-handed.
+
+## Human rows (`cardsim players`)
+
+`cardsim players` grades every decision in the web hand logs into these tables
+(`cardsim.data.human.human_rows`): one `deals` row per hand (`deal_id` the `hand_id`,
+`source="human"`, `policy` `human` for the player's seat and the bot's name for the
+others) and one labelled `decisions` row per position the player decided at, with
+`actor` the player. Labels are the Review game button's, on what the player could see:
+`ev`, `ev_se` and `p_make` per legal move from the advice (200 worlds by default;
+two-handed plays with bid-weighted worlds, bids and four-handed uniform), `grade` and
+`close_call` as the review, `label_version` `review-2`. Every line of play counts,
+undone ones too, and each position once:
+
+- `final`: a move of the hand as it ended (`at` indexes the deal's `actions`, so the
+  check replays it);
+- `first`: the first move made at a `final` position when an undo changed it (same
+  `at`, right after its `final` row);
+- `undone`: a position only an undone line reached (`line_no` is the undo, `at`
+  indexes that line's actions).
+
+They live in `results/players/graded/deals/variant=<v>/` and `.../decisions/variant=<v>/`,
+one file per hand named `<hand_id>-<seq>-w<worlds>-<label_version>.parquet`; a hand
+counts as graded once its decisions file exists, and a later copy of a hand (higher
+`seq`) replaces the older files. The player stats are computed from these rows
+(`positions_from_rows`); `cardsim data check results/players/graded` checks them.
 
 ## `reference`
 
