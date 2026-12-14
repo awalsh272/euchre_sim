@@ -49,6 +49,7 @@ __all__ = [
     "GRADE_VERSION",
     "MIN_DECISIONS",
     "MIN_HANDS",
+    "TEST_PLAYERS",
     "build_players",
     "grade_all",
     "grade_hand",
@@ -66,6 +67,9 @@ MIN_DECISIONS = 10
 
 MIN_HANDS = 5
 """int: Default: fewer hands than this and a per-hand figure is flagged ``few``."""
+
+TEST_PLAYERS = ("overlord_claudius",)
+"""tuple of str: Test players (Claude's smoke-test invite) left out of the stats by default."""
 
 GRADES = ("best", "good", "inaccuracy", "mistake", "blunder")
 """tuple of str: Grades of unforced decisions, best first (``forced`` are left out)."""
@@ -646,6 +650,7 @@ def build_players(
     progress: Callable[[int, int], None] | None = None,
     min_decisions: int = MIN_DECISIONS,
     min_hands: int = MIN_HANDS,
+    exclude: Iterable[str] = TEST_PLAYERS,
 ) -> dict[str, Any]:
     """Load hand logs, grade them (cached) and write ``players.json`` and ``players.html``.
 
@@ -665,19 +670,26 @@ def build_players(
         ``progress(done, total)`` while grading.
     min_decisions, min_hands : int
         Sample sizes below which figures are flagged ``few`` (:func:`player_stats`).
+    exclude : iterable of str, default :data:`TEST_PLAYERS`
+        Players (any case) left out of grading and the stats.
 
     Returns
     -------
     dict
-        :func:`player_stats` output (also in ``players.json``).
+        :func:`player_stats` output (also in ``players.json``), with ``excluded``: how
+        many hands were left out.
     """
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     hands = load_hands(logs)
+    skip = {str(n).casefold() for n in exclude}
+    kept = [r for r in hands if str(r.get("player", "")).casefold() not in skip]
+    excluded, hands = len(hands) - len(kept), kept
     graded = (grade_all(hands, out / "graded", n_samples=n_samples, workers=workers,
                         progress=progress) if grade else None)  # fmt: skip
     data = player_stats(hands, graded, min_decisions=min_decisions, min_hands=min_hands)
     data["n_samples"] = n_samples if grade else None
+    data["excluded"] = excluded
     (out / "players.json").write_text(json.dumps(data, indent=1))
     from cardsim.analysis.players_page import render_players_html
 

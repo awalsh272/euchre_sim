@@ -32,7 +32,7 @@ import numpy as np
 
 from cardsim.analysis import query
 from cardsim.analysis.dashboard import write_dashboard
-from cardsim.analysis.players import MIN_DECISIONS, MIN_HANDS
+from cardsim.analysis.players import MIN_DECISIONS, MIN_HANDS, TEST_PLAYERS
 from cardsim.analysis.study import StudySpec, run_study
 from cardsim.analysis.two_handed.advice import ADVICE_WORLDS, advise, options_table
 from cardsim.analysis.two_handed.bidding import PASS_MODES, BidEvaluation, evaluate_bid
@@ -762,7 +762,9 @@ def cmd_players(args: argparse.Namespace) -> None:
     data = build_players(args.logs, args.out, n_samples=args.samples, workers=args.workers,
                          grade=not args.no_grade, progress=progress,
                          min_decisions=args.min_decisions,
-                         min_hands=args.min_hands)  # fmt: skip
+                         min_hands=args.min_hands,
+                         exclude=([] if args.keep_test_players else list(TEST_PLAYERS))
+                         + args.exclude)  # fmt: skip
     if args.json:
         print(json.dumps(data, indent=1))
         return
@@ -773,6 +775,8 @@ def cmd_players(args: argparse.Namespace) -> None:
         lost = p.get("first", {}).get("all", {}).get("ev_lost", {}).get("value")
         line += f"  gives up {lost:.3f}/decision" if lost is not None else ""
         print(line)
+    if data.get("excluded"):
+        print(f"left out {data['excluded']} hand(s) by excluded players")
     print(f"wrote {Path(args.out) / 'players.html'} and players.json")
     if args.push:
         _push_players(Path(args.out), args.to)
@@ -1289,6 +1293,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=MIN_HANDS,
         help=f"fade per-hand figures on fewer hands than this (default {MIN_HANDS})",
     )
+    sp.add_argument("--exclude", action="append", default=[], metavar="NAME",
+                    help="leave NAME's hands out (any case; repeat for more)")  # fmt: skip
+    sp.add_argument("--keep-test-players", action="store_true",
+                    help=f"keep the test players ({', '.join(TEST_PLAYERS)}), left out by "
+                         "default")  # fmt: skip
     sp.add_argument("--json", action="store_true", help="print the stats as JSON")
     sp.add_argument("--push", action="store_true",
                     help="then upload the graded rows to derived/human/ and the stats to "
