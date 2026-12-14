@@ -285,7 +285,8 @@ extra (boto3, in the image).
 
 - **What is uploaded:** each closed day once, gzip'd, to
   `raw/hand_logs/env=production/<yyyy>/<day>.jsonl.gz` (checked by reading it back; never
-  overwritten: a day that changed after sealing goes beside it as `.conflict-<n>`), and
+  overwritten, which the bucket enforces too: a day that changed after sealing goes
+  beside it as `.conflict-<n>`), and
   today's file to `raw/hand_logs_today/env=production/<day>.jsonl`, after a hand ends
   if the last upload is 15 minutes old or more (wall-clock time, so the first hand after
   an idle spell always uploads), and at every shutdown (`fly logs`: `log shipper:
@@ -316,8 +317,9 @@ extra (boto3, in the image).
        --fly-app cardsim-euchre --env-file .env --check
    ```
 
-   It creates (or updates; it is idempotent) the bucket: private, TLS only, encrypted,
-   versioned (an overwrite keeps the old version), with a lifecycle (today's snapshots
+   It creates (or updates; it is idempotent) the bucket: private, TLS only, write-once
+   under `raw/hand_logs/` and `generated/` (see "What the bucket enforces" below),
+   encrypted, versioned (an overwrite keeps the old version), with a lifecycle (today's snapshots
    expire after 30 days). And two IAM users with one inline policy each, neither able to
    delete:
 
@@ -361,19 +363,124 @@ uv run cardsim data restore --from data/mirror --to restored/hand_logs --day 202
 To put a lost volume back, restore to a folder, then copy it to the new volume's
 `/data/hand_logs` with `fly ssh sftp shell` (`put`).
 
-**Restore drill** (worth doing once after turning it on, and after changing storage
-code): restore from the bucket, copy the volume's files as in "Hand log" above, set
-today's file aside in both (it is newer on the volume), then compare the files and the
-stats built from each (`generated`, the build time, is the one field that differs):
+`restore` writes each day to a temporary file and renames it, so an interrupted restore
+never leaves a half-written day; conflict copies merge in number order (`-2` before
+`-10`).
+
+### Restore drill (quarterly)
+
+Once a quarter (January, April, July, October), and after any change to the storage
+code, prove the backup restores: `cardsim data restore-drill` restores every day from
+the bucket to a temporary folder and compares each day's SHA-256 with the volume's. The
+volume's hashes come over `fly ssh`, so no player data has to leave the machine for the
+check:
 
 ```bash
-uv run cardsim data restore --from s3://cardsim-euchre-data --to restored/hand_logs
-rm -f restored/hand_logs/$(date -u +%F).jsonl hand_logs/$(date -u +%F).jsonl
-diff -r restored/hand_logs hand_logs && echo "files identical"
-uv run cardsim players restored/hand_logs --out results/players-restored --no-grade --json > a.json
-uv run cardsim players hand_logs --out results/players-volume --no-grade --json > b.json
-uv run python -c "import json; a, b = (json.load(open(f)) for f in ('a.json', 'b.json')); a.pop('generated'); b.pop('generated'); print('stats identical' if a == b else 'STATS DIFFER')"
+fly machine start -a cardsim-euchre                  # if it is suspended
+fly ssh console -a cardsim-euchre -C "sh -c 'sha256sum /data/hand_logs/*.jsonl'" > volume.sha256
+set -a; source .env; set +a
+uv run --extra storage cardsim data restore-drill --from s3://cardsim-euchre-data --against volume.sha256
+rm volume.sha256
 ```
+
+It prints `restore drill (production): N of N day(s) match` and exits 0, or lists each
+day that is not as it should be and exits 1:
+
+| Status | Meaning |
+|---|---|
+| `match` | Restored byte for byte. |
+| `behind` | The newest day only: today's snapshot lags the volume by up to 15 minutes. Expected. |
+| `differs` | The backup's copy of a closed day is not the volume's. Look at that day's conflict copies and `fly logs` for `log shipper:` warnings. |
+| `missing` | A day on the volume was never sealed: the shipper is not running, or failing. |
+| `extra` | A day in the backup is not on the volume (the volume was replaced, or a file was removed by hand). |
+
+`--against` also takes a folder copied from the volume (as in "Hand log" above), and
+`--from` a pulled mirror (`data/mirror`) to check the laptop's copy too. `-v` lists the
+matching days. To also check the stats rebuild the same, build them from a `data
+restore` folder and from the volume copy and compare (`cardsim players ... --no-grade
+--json`, dropping the `generated` field).
+
+Write the date and the result in `docs/STATUS.md` (under the backups line) each time.
+First full run with this command: not yet (the manual drill ran 2026-12-13).
+
+### What the bucket enforces (write once)
+
+Sealed days (and their `.conflict-<n>` copies) under `raw/hand_logs/` and released
+dataset versions under `generated/` are written with S3 conditional writes
+(`If-None-Match: *`): the bucket refuses to replace an object that exists (`412`), which
+the code treats as "already there" (identical: done; different: the shipper writes the
+next conflict copy, `data push` stops). The bucket policy's `WriteOnceOnly` statement
+denies the two keys any `PutObject` there **without** that header, so not even a bug can
+overwrite one. Today's snapshots (`raw/hand_logs_today/`), `derived/` (rebuilt in
+place) and `admin/` are not affected, and neither is your own `aws login` session, so
+`cardsim data forget` can still replace a day with its redacted copy.
+
+**Applying it (the owner, once; not done yet).** The order matters: the deployed app
+must already send the header, or its sealing is denied (logged and retried, never lost,
+but noisy).
+
+1. Deploy a release with this code (the next release after it lands in `main`), and
+   wait for `log shipper: sealed ...` or a quiet `fly logs`.
+2. Check what will be applied, then apply it (idempotent; makes no new keys without
+   `--rotate`):
+
+   ```bash
+   aws login
+   uv run --extra storage --with "botocore[crt]" python scripts/aws_storage.py --bucket cardsim-euchre-data --dry-run
+   uv run --extra storage --with "botocore[crt]" python scripts/aws_storage.py --bucket cardsim-euchre-data
+   ```
+
+3. Prove it with the laptop key (one probe object; delete it after under `aws login`):
+
+   ```bash
+   set -a; source .env; set +a
+   echo probe > /tmp/probe
+   aws s3api put-object --bucket cardsim-euchre-data --key generated/_probe/x --body /tmp/probe --if-none-match '*'   # allowed
+   aws s3api put-object --bucket cardsim-euchre-data --key generated/_probe/x --body /tmp/probe                       # AccessDenied
+   ```
+
+   `--check` runs the same probes for both keys whenever `--rotate` makes new ones.
+
+Run `data push` and `ship-dev` only from code that has this change (not from an older
+worktree), or the policy refuses their writes.
+
+### Reading `derived/` safely
+
+`sync_folder` replaces `derived/` files one by one and writes `MANIFEST.sha256` last, so
+a reader during a push could see a new file beside the old manifest. Read it with
+
+```bash
+uv run --extra storage cardsim data pull --prefix derived/human --to data/mirror
+```
+
+which reads the manifest first, copies only the files it lists, checks each against it,
+and, on a mismatch (a push in progress), starts again after 5 s, three times, before
+failing with the file named. Files land through a temporary name, and the manifest is
+written last, so a local copy with a manifest is complete.
+
+Why this and not versioned run folders (`derived/human/run=<ts>/` plus a `latest.json`):
+the manifest is already written last, so checking it is a reader-only change; run
+folders would keep a full copy per push (no key can delete the old ones), and `forget`
+would have to find a person's rows in every run.
+
+### A second region (optional; not built)
+
+Everything is in one bucket, one region (us-east-1) and one account. Versioning and
+the no-delete keys cover mistakes and a leaked key; they do not cover losing the
+account or the region. Two ways to add a copy, should the data come to matter more:
+
+- **Cross-region replication** of `raw/hand_logs/` and `generated/` to a versioned
+  bucket in us-west-2 (S3 Replication, a role it assumes, and the destination's own
+  write-once policy). At list prices, a few GB costs about $0.02/GB a month to store
+  plus $0.02/GB once to transfer: under $0.25 a month for 5 GB of datasets, and under a
+  cent for the hand logs alone (kilobytes a day). Adds about 2 h (setup in
+  `aws_storage.py`, a `--check` probe, docs).
+- **A monthly Glacier Deep Archive copy** of `raw/` only (an `aws s3 sync` to a second
+  bucket by a scheduled GitHub Action with its own write-only key): about $0.001/GB a
+  month, so effectively free, with a 12-hour restore and a 180-day minimum.
+
+A second **account** guards against losing the account itself (billing, a compromised
+root user); replication can target a bucket there.
 
 ### Local development logs
 
