@@ -1,6 +1,8 @@
 """The Player stats page: :func:`~cardsim.analysis.players.player_stats` as HTML.
 
-One self-contained page (inline CSS, no script): a card per player and variant with the
+One self-contained page (inline CSS, no script). First the league for each variant
+(:mod:`cardsim.analysis.league_page`: leaderboard, ratings against the bot, following the
+math, luck against skill, AI use, grade mix), then a card per player and variant with the
 base stats as tiles, then the graded decisions (points given up per decision, agreement,
 grade mix), luck against skill, the biggest leaks, calls by point count and the trend.
 Figures resting on too few decisions or hands are faded. ``cardsim players`` writes it
@@ -12,6 +14,7 @@ from __future__ import annotations
 import html
 from typing import Any
 
+from cardsim.analysis.league_page import LEAGUE_CSS, render_league
 from cardsim.analysis.players import GRADES
 
 __all__ = ["NOTE", "render_players_html"]
@@ -58,8 +61,10 @@ th { color: var(--text-2); font-weight: 600; font-size: 12px; }
   gap: 16px; }
 """
 
-_GRADE_COLORS = {"best": "#2f855a", "good": "#68d391", "inaccuracy": "#ecc94b",
-                 "mistake": "#ed8936", "blunder": "#c53030"}  # fmt: skip
+_GRADE_COLORS = {"best": "var(--g-best)", "good": "var(--g-good)",
+                 "inaccuracy": "var(--g-mid)", "mistake": "var(--g-mistake)",
+                 "blunder": "var(--g-blunder)"}  # fmt: skip
+"""dict: Grade colours: a diverging blue (good) to red (bad) ramp, grey midpoint."""
 
 _NONE = "&ndash;"
 
@@ -248,11 +253,15 @@ def render_players_html(data: dict[str, Any], nav: str = "") -> str:
     )
     built = html.escape(str(data.get("generated", "")))
     faded = (f"Faded figures rest on fewer than {data.get('min_decisions')} decisions or "
-             f"{data.get('min_hands')} hands: too few to read.")  # fmt: skip
+             f"{data.get('min_hands')} hands: read them as rough.")  # fmt: skip
+    league = render_league(data)
+    if league:
+        cards = f'{league}<h2 style="margin-top:28px">Player by player</h2>{cards}'
+
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         '<meta name="viewport" content="width=device-width, initial-scale=1">'
-        f"<title>Player stats</title><style>{_CSS}</style></head><body>{nav}<main>"
+        f"<title>Player stats</title><style>{_CSS}{LEAGUE_CSS}</style></head><body>{nav}<main>"
         f'<h1>Player stats</h1><p class="sub">Built {built} from the hand log. {NOTE} '
         f"{faded}</p>{cards}</main></body></html>"
     )

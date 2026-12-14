@@ -32,6 +32,7 @@ import numpy as np
 
 from cardsim.analysis import query
 from cardsim.analysis.dashboard import write_dashboard
+from cardsim.analysis.players import MIN_DECISIONS, MIN_HANDS
 from cardsim.analysis.study import StudySpec, run_study
 from cardsim.analysis.two_handed.advice import ADVICE_WORLDS, advise, options_table
 from cardsim.analysis.two_handed.bidding import PASS_MODES, BidEvaluation, evaluate_bid
@@ -759,7 +760,9 @@ def cmd_players(args: argparse.Namespace) -> None:
                   flush=True)  # fmt: skip
 
     data = build_players(args.logs, args.out, n_samples=args.samples, workers=args.workers,
-                         grade=not args.no_grade, progress=progress)  # fmt: skip
+                         grade=not args.no_grade, progress=progress,
+                         min_decisions=args.min_decisions,
+                         min_hands=args.min_hands)  # fmt: skip
     if args.json:
         print(json.dumps(data, indent=1))
         return
@@ -1277,6 +1280,15 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--samples", type=int, default=200, help="worlds per graded decision")
     sp.add_argument("--workers", type=int, default=1, help="processes grading at once")
     sp.add_argument("--no-grade", action="store_true", help="base stats only (fast)")
+    sp.add_argument("--min-decisions", type=int, default=MIN_DECISIONS,
+                    help="fade per-decision figures on fewer decisions than this "
+                         f"(default {MIN_DECISIONS})")  # fmt: skip
+    sp.add_argument(
+        "--min-hands",
+        type=int,
+        default=MIN_HANDS,
+        help=f"fade per-hand figures on fewer hands than this (default {MIN_HANDS})",
+    )
     sp.add_argument("--json", action="store_true", help="print the stats as JSON")
     sp.add_argument("--push", action="store_true",
                     help="then upload the graded rows to derived/human/ and the stats to "
