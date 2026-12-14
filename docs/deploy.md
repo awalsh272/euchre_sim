@@ -375,6 +375,44 @@ uv run cardsim players hand_logs --out results/players-volume --no-grade --json 
 uv run python -c "import json; a, b = (json.load(open(f)) for f in ('a.json', 'b.json')); a.pop('generated'); b.pop('generated'); print('stats identical' if a == b else 'STATS DIFFER')"
 ```
 
+## Deleting one person's data
+
+When someone asks to be forgotten, their hands (hand-log lines whose `player` is their
+name, any case) are in the volume, the bucket's `raw/` (with old versions), `derived/`
+and local copies. Order matters: the volume first, or the shipper puts today's lines
+back in the next snapshot.
+
+1. **The volume** (needs a release with `cardsim data redact`): a dry run, then apply.
+   It drops only their lines and keeps the files' owner, so the app keeps appending.
+
+   ```bash
+   fly ssh console -C "cardsim data redact /data/hand_logs --player NAME"
+   fly ssh console -C "cardsim data redact /data/hand_logs --player NAME --apply"
+   ```
+
+2. **The bucket and the laptop**, from the main checkout, signed in with `aws login`
+   (the laptop key cannot delete; do not load `.env`). `CARDSIM_FORGET_SALT` is a secret
+   of the owner's (keep it in a password manager): the log keeps only a salted hash of
+   the name.
+
+   ```bash
+   uv run --extra storage --with "botocore[crt]" cardsim data forget NAME \
+       --from s3://cardsim-euchre-data --local results/players --local data/mirror
+   CARDSIM_FORGET_SALT=... uv run --extra storage --with "botocore[crt]" cardsim data forget NAME \
+       --from s3://cardsim-euchre-data --local results/players --local data/mirror --apply
+   ```
+
+   This rewrites the sealed days and snapshots without their lines (a sealed day's
+   `raw_sha256` then matches the redacted volume file), deletes every version that held
+   them, deletes their `derived/human/` rows and every version of `derived/players/`,
+   redacts or deletes the local copies, and appends `{name_sha256, date, counts}` to
+   `admin/deletions.jsonl`. `generated/` never holds human rows.
+
+3. **The rest:** rebuild and push the stats without them
+   (`uv run --extra data --extra storage cardsim players LOGS --push` with `.env`
+   loaded), revoke their invite (`fly ssh console -C "cardsim invite --revoke NAME"`),
+   and delete their user in Langfuse if the coach traced them.
+
 ## Pausing so nothing bills
 
 Delete the machine and the volume; the app itself (and its name) costs nothing:

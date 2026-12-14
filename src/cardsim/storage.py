@@ -210,6 +210,21 @@ class LocalStore:
             meta = dict(line.split("=", 1) for line in side.read_text().splitlines() if "=" in line)
         return ObjectInfo(key, p.stat().st_size, meta)
 
+    def versions(self, prefix: str) -> Iterator[tuple[str, str | None, bool]]:
+        """Yield ``(key, version_id, is_latest)`` under ``prefix`` (a folder keeps one)."""
+        for info in self.list(prefix):
+            yield info.key, None, True
+
+    def get_version(self, key: str, version_id: str | None) -> bytes:
+        """Read one version of an object (a folder has only the current one)."""
+        return self.get(key)
+
+    def delete(self, key: str, version_id: str | None = None) -> None:
+        """Delete an object (admin only: ``cardsim data forget``)."""
+        p = self._path(key)
+        p.unlink(missing_ok=True)
+        p.with_name(p.name + ".meta").unlink(missing_ok=True)
+
     def list(self, prefix: str) -> Iterator[ObjectInfo]:
         """Yield every object whose key starts with ``prefix``, in key order."""
         if not self.root.is_dir():
@@ -302,6 +317,39 @@ class S3Store:
             if not out.get("IsTruncated"):
                 return
             kwargs["ContinuationToken"] = out["NextContinuationToken"]
+
+    def versions(self, prefix: str) -> Iterator[tuple[str, str | None, bool]]:
+        """Yield ``(key, version_id, is_latest)`` for every version under ``prefix``.
+
+        Delete markers are left out. Needs ``s3:ListBucketVersions``.
+        """
+        kwargs: dict[str, Any] = {"Bucket": self.bucket, "Prefix": self._key(prefix)}
+        while True:
+            out = self.client.list_object_versions(**kwargs)
+            for v in out.get("Versions", []):
+                yield self._unkey(v["Key"]), v["VersionId"], bool(v["IsLatest"])
+            if not out.get("IsTruncated"):
+                return
+            kwargs["KeyMarker"] = out["NextKeyMarker"]
+            kwargs["VersionIdMarker"] = out["NextVersionIdMarker"]
+
+    def get_version(self, key: str, version_id: str | None) -> bytes:
+        """Read one version of an object."""
+        if version_id is None:
+            return self.get(key)
+        out = self.client.get_object(Bucket=self.bucket, Key=self._key(key), VersionId=version_id)
+        return out["Body"].read()  # type: ignore[no-any-return]
+
+    def delete(self, key: str, version_id: str | None = None) -> None:
+        """Delete one version for good (or, without one, add a delete marker).
+
+        Admin only (``cardsim data forget`` under the owner's ``aws login``): neither
+        IAM user can delete.
+        """
+        kwargs = {"Bucket": self.bucket, "Key": self._key(key)}
+        if version_id is not None:
+            kwargs["VersionId"] = version_id
+        self.client.delete_object(**kwargs)
 
 
 def open_store(url: str | None = None) -> ObjectStore:
