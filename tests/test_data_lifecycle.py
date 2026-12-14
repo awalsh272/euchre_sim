@@ -145,3 +145,34 @@ def test_ship_grade_push_forget_ship(s3: Any, tmp_path: Path) -> None:
     assert all(not any(line.split("  ")[1].rsplit("/", 1)[-1].startswith(f"{h}-")
                        for h in plan.hands) for line in manifest)  # fmt: skip
     assert b"alice" not in store.get("derived/players/players.json").lower()
+
+
+def test_ship_dev_restore_forget(s3: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store = S3Store(BUCKET, client=s3)
+    vol, dev = tmp_path / "volume", tmp_path / "state" / "hand_logs"
+    _play(HandLog(vol, names=True, environment="production"), "Dad", seed=1, hands=1)
+    (today,) = (p.stem for p in vol.glob("*.jsonl"))
+    _ship(store, vol, today)
+    prod = {k: b for k, b in _every_version(s3)}
+    _play(HandLog(dev, names=True, environment="development"), "Alice", seed=2, hands=1)
+    _play(HandLog(dev, names=True, environment="development"), "Dad", seed=3, hands=1)
+
+    monkeypatch.setenv("CARDSIM_STATE_DIR", str(tmp_path / "state"))
+    monkeypatch.chdir(tmp_path)  # forget's default local copies are relative
+    main(["data", "ship-dev", "--to", f"s3://{BUCKET}"])
+    dev_keys = {k for k, _ in _every_version(s3)} - set(prod)
+    assert dev_keys == {f"raw/hand_logs_today/env=development/{today}.jsonl"}
+    assert {k: b for k, b in _every_version(s3) if k in prod} == prod
+    main(["data", "restore", "--from", f"s3://{BUCKET}", "--to", "r", "--env", "development"])
+    assert (tmp_path / "r" / f"{today}.jsonl").read_bytes() == (dev / f"{today}.jsonl").read_bytes()
+
+    # forget finds her under env=development, and in the local app's logs by default.
+    main(["data", "forget", "Alice", "--from", f"s3://{BUCKET}"])  # dry run
+    assert b"Alice" in (dev / f"{today}.jsonl").read_bytes()
+    monkeypatch.setenv("CARDSIM_FORGET_SALT", "pepper")
+    main(["data", "forget", "Alice", "--from", f"s3://{BUCKET}", "--apply"])
+    assert b"alice" not in (dev / f"{today}.jsonl").read_bytes().lower()
+    assert not [k for k, b in _every_version(s3) if b"alice" in b.lower()]
+    main(["data", "ship-dev", "--to", f"s3://{BUCKET}"])  # nothing of hers comes back
+    assert not [k for k, b in _every_version(s3) if b"alice" in b.lower()]
+    assert {k: b for k, b in _every_version(s3) if k in prod} == prod

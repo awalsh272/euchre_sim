@@ -552,18 +552,26 @@ def _log_shipper(args: argparse.Namespace, hand_log: Any) -> Any:
 
     Off unless asked for. Without the ``storage`` extra, a store or credentials it says
     why and the server runs without shipping: shipping must never stop the game.
+    ``production`` logs ship only on Fly (``FLY_APP_NAME`` set), so a local server with
+    ``LANGFUSE_TRACING_ENVIRONMENT=production`` cannot write to the production prefix;
+    any other environment ships only files whose every record carries it.
     """
     if not args.ship_logs:
         return None
     if hand_log is None:
         print("ship logs: off (no hand log)", flush=True)
         return None
+    env = hand_log.environment
+    if env == "production" and not os.environ.get("FLY_APP_NAME"):
+        print("ship logs: off (production logs ship only from the hosted app, where "
+              "FLY_APP_NAME is set; local play is 'development')", flush=True)  # fmt: skip
+        return None
     try:
         from cardsim.storage import open_store
         from cardsim.web.log_shipper import LogShipper
 
         store = open_store(args.ship_to)
-        shipper = LogShipper(store, hand_log.folder, hand_log.environment)
+        shipper = LogShipper(store, hand_log.folder, env, require_env=env != "production")
     except Exception as exc:
         print(f"ship logs: off ({type(exc).__name__}: {exc})", flush=True)
         return None
@@ -590,6 +598,53 @@ def cmd_data_pull(args: argparse.Namespace) -> None:
 
     copied = pull(open_store(args.source), args.to)
     print(f"copied {len(copied)} object(s) to {args.to}")
+
+
+def _local_hand_logs() -> Path:
+    """Return the local app's hand-log folder (``$CARDSIM_STATE_DIR/hand_logs``)."""
+    return Path(os.environ.get("CARDSIM_STATE_DIR", ".cardsim-state")) / "hand_logs"
+
+
+def cmd_data_ship_dev(args: argparse.Namespace) -> None:
+    """Run ``data ship-dev``: upload local ``development`` hand logs, once, on purpose.
+
+    Closed days are sealed and today's file is snapshotted, exactly as the hosted
+    shipper does, but always under ``env=development``. Every file is checked first:
+    one with a record of another environment (or none) stops the run before anything
+    is uploaded.
+
+    Parameters
+    ----------
+    args : argparse.Namespace
+        Parsed arguments.
+    """
+    import logging
+
+    from cardsim.storage import open_store
+    from cardsim.web.log_shipper import LogShipper, wrong_environment
+
+    env = "development"
+    folder = Path(args.source) if args.source else _local_hand_logs()
+    files = sorted(folder.glob("????-??-??.jsonl")) if folder.is_dir() else []
+    if not files:
+        raise SystemExit(f"no hand logs in {folder}")
+    bad = [(p.name, n) for p in files if (n := wrong_environment(p.read_bytes(), env))]
+    if bad:
+        lines = "\n".join(f"  {name}: {n} record(s)" for name, n in bad)
+        raise SystemExit(f"not shipped: records not in environment {env!r} (a production "
+                         f"copy in this folder?) in\n{lines}")  # fmt: skip
+    store = open_store(args.to)
+    shipper = LogShipper(store, folder, env, require_env=True)
+    print(f"ship-dev: {folder} -> {store!r} (env={env})")
+    if args.dry_run:
+        print("\n".join(shipper.plan()))
+        print("dry run: nothing uploaded")
+        return
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    shipper.ship_once(force=True)
+    if shipper.errors:
+        raise SystemExit(f"ship-dev: {shipper.errors} error(s); see above")
+    print(f"done: {len(files)} day file(s) shipped or already there")
 
 
 def cmd_data_restore(args: argparse.Namespace) -> None:
@@ -679,7 +734,8 @@ def cmd_data_forget(args: argparse.Namespace) -> None:
     from cardsim.storage import open_store
 
     store = None if args.local_only else open_store(args.source)
-    local = args.local or [p for p in ("data/mirror", "results/players") if Path(p).exists()]
+    defaults = ("data/mirror", "results/players", str(_local_hand_logs()))
+    local = args.local or [p for p in defaults if Path(p).exists()]
     plan = plan_forget(store, args.name, local=local)
     print(plan.summary())
     if not plan.hands:
@@ -1361,8 +1417,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, else "
                          "s3://$BUCKET_NAME)")  # fmt: skip
     dp.add_argument("--local", action="append",
-                    help="local file or folder to redact too (repeat; default data/mirror "
-                         "and results/players where they exist)")  # fmt: skip
+                    help="local file or folder to redact too (repeat; default data/mirror, "
+                         "results/players and the local app's hand logs where they "
+                         "exist)")  # fmt: skip
     dp.add_argument("--local-only", action="store_true", help="leave the bucket alone")
     dp.add_argument("--apply", action="store_true",
                     help="do it (default: a dry run); needs a key that can delete (the "
@@ -1380,6 +1437,17 @@ def build_parser() -> argparse.ArgumentParser:
                          "s3://$BUCKET_NAME)")  # fmt: skip
     dp.add_argument("--to", default="data/mirror", help="mirror folder (default data/mirror)")
     dp.set_defaults(func=cmd_data_pull)
+    dp = data_sub.add_parser(
+        "ship-dev",
+        help="upload the local app's development hand logs to raw/.../env=development/",
+    )
+    dp.add_argument("--from", dest="source",
+                    help="hand-log folder (default $CARDSIM_STATE_DIR/hand_logs, else "
+                         ".cardsim-state/hand_logs)")  # fmt: skip
+    dp.add_argument("--to", help="s3://bucket[/prefix] or a folder (default $CARDSIM_STORE, "
+                                 "else s3://$BUCKET_NAME)")  # fmt: skip
+    dp.add_argument("--dry-run", action="store_true", help="say what would go up; upload nothing")
+    dp.set_defaults(func=cmd_data_ship_dev)
     dp = data_sub.add_parser("restore", help="rebuild a hand-log folder from the bucket or a "
                                              "pulled mirror")  # fmt: skip
     dp.add_argument("--from", dest="source",

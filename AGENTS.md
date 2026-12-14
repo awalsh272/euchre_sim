@@ -10,7 +10,7 @@ uv sync                       # install (Python >= 3.12)
 uv sync --extra agent         # + anthropic/openai SDKs for the LLM assistant
 uv sync --extra trace         # + langfuse SDK: coach traces, registry, eval upload
 uv sync --extra data          # + pydantic/pyarrow: decision datasets (cardsim data check/generate/assemble/push)
-uv sync --extra storage       # + boto3: hand-log backups to AWS S3 (play-web --ship-logs, cardsim data pull/restore)
+uv sync --extra storage       # + boto3: hand-log backups to AWS S3 (play-web --ship-logs, cardsim data pull/restore/ship-dev)
 uv run pytest                 # tests (live-model tests are skipped)
 uv run pytest -m live         # coach against a real model: every eval case once (needs --extra agent + credentials)
 CARDSIM_LIVE_COACH=4h-1.1.0 uv run pytest -m live   # the four-handed coach on evals/coach/cases_4h.toml

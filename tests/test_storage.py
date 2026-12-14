@@ -25,7 +25,7 @@ from cardsim.storage import (
     sync_folder,
 )
 from cardsim.web.hand_log import HandLog
-from cardsim.web.log_shipper import LogShipper
+from cardsim.web.log_shipper import LogShipper, wrong_environment
 from cardsim.web.two_handed import WebGame
 
 TODAY = "2026-12-13"
@@ -354,6 +354,91 @@ def test_cli_pull_and_restore(tmp_path: Path, capsys: pytest.CaptureFixture[str]
     assert (tmp_path / "r" / "2026-12-11.jsonl").read_bytes() == DAYS["2026-12-11"]
 
 
+# ---------------------------------------------------------------------- development logs
+def _dev_folder(tmp_path: Path, name: str = "dev_logs") -> Path:
+    d = tmp_path / name
+    d.mkdir()
+    for day, data in DAYS.items():
+        (d / f"{day}.jsonl").write_bytes(
+            data.replace(b'"seq"', b'"environment":"development","seq"')
+        )
+    return d
+
+
+def test_wrong_environment_counts_other_and_missing() -> None:
+    dev = b'{"environment":"development"}\n\n'
+    assert wrong_environment(dev, "development") == 0
+    assert wrong_environment(dev + b'{"environment":"production"}\n{}\nnot json\n',
+                             "development") == 3  # fmt: skip
+
+
+def test_ship_dev_goes_only_under_development(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    bucket, folder = tmp_path / "bucket", _dev_folder(tmp_path)
+    _shipper(LocalStore(bucket), _folder(tmp_path)).ship_once(force=True)  # production
+    prod_before = {o.key: o.meta for o in LocalStore(bucket).list("raw/")}
+    main(["data", "ship-dev", "--from", str(folder), "--to", str(bucket), "--dry-run"])
+    out = capsys.readouterr().out
+    assert "seal raw/hand_logs/env=development/2026/2026-12-11.jsonl.gz" in out
+    assert "dry run" in out
+    assert {o.key for o in LocalStore(bucket).list("raw/")} == set(prod_before)
+
+    monkeypatch.setenv("CARDSIM_STATE_DIR", str(tmp_path / "state"))
+    (tmp_path / "state").mkdir()
+    folder.rename(tmp_path / "state" / "hand_logs")
+    main(["data", "ship-dev", "--to", str(bucket)])  # the default folder
+    store = LocalStore(bucket)
+    new = {o.key for o in store.list("raw/")} - set(prod_before)
+    assert new and all("/env=development/" in k for k in new)
+    assert {o.key: o.meta for o in store.list("raw/") if o.key in prod_before} == prod_before
+    main(["data", "restore", "--from", str(bucket), "--to", str(tmp_path / "r"),
+          "--env", "development"])  # fmt: skip
+    for p in (tmp_path / "state" / "hand_logs").glob("*.jsonl"):
+        assert (tmp_path / "r" / p.name).read_bytes() == p.read_bytes()
+    restore(store, tmp_path / "p")  # production restores without a dev line
+    assert all(b"development" not in p.read_bytes() for p in (tmp_path / "p").glob("*"))
+    main(["data", "ship-dev", "--to", str(bucket), "--dry-run"])
+    assert "already sealed" in capsys.readouterr().out
+
+
+def test_ship_dev_refuses_a_folder_with_other_records(tmp_path: Path) -> None:
+    bucket, folder = tmp_path / "bucket", _dev_folder(tmp_path)
+    with (folder / "2026-12-12.jsonl").open("ab") as f:
+        f.write(b'{"kind":"hand","hand_id":"p","environment":"production"}\n')
+    with pytest.raises(SystemExit, match=r"2026-12-12\.jsonl: 1 record"):
+        main(["data", "ship-dev", "--from", str(folder), "--to", str(bucket)])
+    assert not bucket.exists()
+    with pytest.raises(SystemExit, match="no hand logs"):
+        main(["data", "ship-dev", "--from", str(tmp_path / "none"), "--to", str(bucket)])
+
+
+def test_require_env_refuses_a_mixed_file_but_ships_the_rest(tmp_path: Path) -> None:
+    folder = _dev_folder(tmp_path)
+    (folder / "2026-12-12.jsonl").write_bytes(DAYS["2026-12-12"])  # no environment
+    store = CountingStore(tmp_path / "bucket")
+    sh = LogShipper(store, folder, "development", today=lambda: TODAY, require_env=True)
+    assert any(line.startswith("refuse 2026-12-12.jsonl") for line in sh.plan())
+    sh.ship_once(force=True)
+    assert sh.errors == 1
+    assert store.puts == [sealed_key("development", "2026-12-11"),
+                          snapshot_key("development", TODAY)]  # fmt: skip
+
+
+def test_local_play_web_never_ships_as_production(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.delenv("FLY_APP_NAME", raising=False)
+    args = build_parser().parse_args(["play-web", "--ship-logs", "--ship-to", str(tmp_path / "b")])
+    assert _log_shipper(args, HandLog(tmp_path / "l", environment="production")) is None
+    assert "only from the hosted app" in capsys.readouterr().out
+    dev = _log_shipper(args, HandLog(tmp_path / "l", environment="development"))
+    assert dev is not None and dev.require_env and dev.close()
+    monkeypatch.setenv("FLY_APP_NAME", "cardsim-euchre")
+    prod = _log_shipper(args, HandLog(tmp_path / "l", environment="production"))
+    assert prod is not None and not prod.require_env and prod.close()
+
+
 # ------------------------------------------------------------------ AWS setup script
 def _aws_script() -> Any:
     import importlib.util
@@ -371,6 +456,12 @@ def test_aws_policies_never_allow_delete() -> None:
         actions = [a for st in policy["Statement"] for a in
                    ([st["Action"]] if isinstance(st["Action"], str) else st["Action"])]  # fmt: skip
         assert not [a for a in actions if "Delete" in a or a.endswith("*")]
+    laptop = [r for st in aws.laptop_policy("b")["Statement"] if "PutObject" in st["Action"]
+              for r in st["Resource"]]  # fmt: skip
+    assert sorted(r for r in laptop if "/raw/" in r) == [
+        "arn:aws:s3:::b/raw/hand_logs/env=development/*",
+        "arn:aws:s3:::b/raw/hand_logs_today/env=development/*",
+    ]
     shipper = aws.shipper_policy("b")["Statement"]
     assert {r for st in shipper for r in [st["Resource"]]} == {
         "arn:aws:s3:::b",
