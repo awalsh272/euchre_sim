@@ -156,7 +156,22 @@ def test_cli(logs: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> 
     assert "Dad" in out and "players.html" in out
     data = json.loads((tmp_path / "players.json").read_text())
     assert (data["min_hands"], data["min_decisions"]) == (2, 7)
+    main(["players", str(logs), "--out", str(tmp_path), "--no-grade", "--exclude", "kid"])
+    data = json.loads((tmp_path / "players.json").read_text())
+    assert {p["player"] for p in data["players"]} == {"Dad"} and data["excluded"] == 2
+    assert "left out 2 hand(s)" in capsys.readouterr().out
     assert "league" in (tmp_path / "players.html").read_text()
+
+
+def test_test_players_left_out(logs: Path, tmp_path: Path) -> None:
+    _play(logs.parent / "claude", "two_handed", "overlord_claudius", 1, seed=4)
+    both = [logs, logs.parent / "claude"]
+    data = build_players(both, tmp_path, grade=False)
+    assert "overlord_claudius" not in {p["player"] for p in data["players"]}
+    assert data["excluded"] == 1
+    assert "overlord_claudius" not in (tmp_path / "players.html").read_text()
+    kept = build_players(both, tmp_path, grade=False, exclude=())
+    assert "overlord_claudius" in {p["player"] for p in kept["players"]}
 
 
 def test_web_page(logs: Path, tmp_path: Path) -> None:

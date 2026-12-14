@@ -132,15 +132,19 @@ On `develop`, not released yet (for the next release after 0.10.1):
   (`cardsim players --min-decisions/--min-hands`); ± and n stay visible. Grade
   colours are now blue to red, not green to red.
 
-  **On the 18 production hands (2026-12-14):**
-  - Two-handed skill ratings: casey 975, Dad 951, Mom 949, `overlord_claudius` 846
-    (90% intervals about ±450, so the order is not settled). The family would win
-    about 5% of matches to 10 against the PIMC bot at this skill.
+  **On the 15 family hands (2026-12-14, `overlord_claudius` left out):**
+  - Two-handed skill ratings: casey 761, Dad 717, Mom 714 (90% intervals about ±500,
+    so the order is not settled). The family would win about 1% of matches to 10
+    against the PIMC bot at this skill.
   - They give up about 1.0 point a hand and 0.11 a decision, bids far more than
     card play.
-  - Luckiest: `overlord_claudius` (+1.04 a hand, 2 hands), then Dad (+0.11). Unluckiest:
-    Mom (−0.38).
-  - Most AI use: `overlord_claudius` (2.5 a hand) and casey (2.3); Mom none.
+  - Luckiest: Dad (+0.25 a hand). Unluckiest: Mom (−0.24).
+  - Most AI use: casey (2.3 a hand); Dad 0.5; Mom none.
+  - No four-handed league: only the test player has played it.
+- `feature/exclude-test-player`: `cardsim players` leaves Claude's test player
+  `overlord_claudius` out of grading and the stats by default (`TEST_PLAYERS`;
+  `--keep-test-players`, `--exclude NAME`), at the owner's request. Its graded rows
+  already in `graded/` (and `derived/human/`) stay; they are just not read.
 
   Caveat: luck and skill are relative to the pool, since the analysis models the bots
   as strong (see AGENTS.md gotchas).

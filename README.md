@@ -189,6 +189,9 @@ trump in, throw off), calls by point count against the analysis and (four-handed
 CFR bidder's call probability, luck after the deal against points given up, and the
 trend by month. Every figure carries its standard error and n; figures on fewer than
 10 decisions or 5 hands are faded, not hidden (`--min-decisions`, `--min-hands`).
+Test players (`TEST_PLAYERS`: `overlord_claudius`, Claude's smoke-test invite) are left
+out of grading and the stats by default (`--keep-test-players` keeps them); `--exclude
+NAME` leaves out anyone else.
 
 Above the per-player cards, a **league** per variant compares players
 (`cardsim.analysis.player_league`; methods in
