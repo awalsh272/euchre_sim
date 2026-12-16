@@ -1040,10 +1040,12 @@ def render_card(card: S.DatasetCard) -> str:
         f"- **Gate:** {len(card.gate):,} unforced test decisions (lowest id first).",
         f"- **Label stats:** mean ev_se {card.label_stats.get('mean_ev_se') or 0:.4f}, "
         f"enumerated share {card.label_stats.get('exhaustive_share') or 0:.3f}.",
-        f"- **Compute:** {t.get('cpu_s', 0) / 3600:.1f} core-hours "
-        f"({t.get('label_s', 0) / 3600:.1f} play labels, "
+        # cpu_s is process time; the per-stage times are wall clock in the workers, so on a
+        # busy or throttled machine they can add up to more than the CPU total.
+        f"- **Compute:** {t.get('cpu_s', 0) / 3600:.1f} CPU core-hours on {t.get('machine')}; "
+        f"worker wall-clock hours: {t.get('label_s', 0) / 3600:.1f} play labels, "
         f"{t.get('bid_label_s', 0) / 3600:.1f} bid labels, {t.get('reference_s', 0) / 3600:.1f} "
-        f"reference) on {t.get('machine')}.",
+        "reference.",
         f"- **Parent:** {card.parent or 'none'}.",
         _code_line(card.provenance),
         "",

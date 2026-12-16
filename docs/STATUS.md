@@ -36,6 +36,33 @@ that changes it. For commands, the architecture map and conventions see
 
 On `develop`, not released yet (for the next release after 0.10.1):
 
+- `feature/dataset-v1` (2026-12-16): **v1 is finished, assembled, checked and pushed**
+  (`generated/2h-mix/v1/`). 278 chunks, no failures: 55,600 deals, 1,416,140 decisions,
+  1,003,050 labelled plays (train 903,229 / val 50,086 / test 49,735), 49,735 reference
+  labels, no bid labels; 143.5 CPU core-hours; 26 objects, 342 MB in the bucket. The
+  card's provenance is clean (`v0.10.1-41-gfc0b9aa82a2d`); `push.json` says `-dirty`
+  because this branch's README-line edit was in the worktree when the push ran (no label
+  or table code changed). A scan of the chunks before assembly found
+  no gaps, duplicates, split leakage, misaligned or out-of-range labels; the label's best
+  card is the 400-world reference's on 91% of test plays (mean regret 0.004, p95 0.02);
+  `pimc_action` differs from the first argmax on 19% of rows, always another tied-best
+  move. **For training:** on 45% of labelled plays every legal move has the same EV and
+  only 34% have a unique best, so train on per-move EVs with a legal mask (or soft targets
+  over the tied best), not a single "correct card". At full scale `assemble` takes 24 s
+  (0.6 GB) and `data check` 156 s (1.5 GB peak) on the laptop (audit item closed). The
+  card's README line called worker wall-clock stage times core-hours, so v1's README shows
+  stages summing past the CPU total (the weekend's throttling inflated wall time); the line
+  now says which is which (v2 on). **Runs on the laptop:** started from a background shell
+  they were later moved to macOS background QoS (priority 4: efficiency cores, throttled,
+  ~24% CPU a worker, ~5× slower chunks); `taskpolicy -B -p PID` lifts it in place, and
+  `nice -n 20` keeps the owner's apps first. **D2 (v2) running:** restarted over the full
+  range, `--seeds 1000000:1111200 --reuse v1 --workers 6` in the `d2-run` worktree, at
+  nice 20; 49 chunks done, 507 to run (229 relabelled from v1, 278 new deals), about 930k
+  CPU-s, roughly 2 days. Bid labels cost about 3 s each (≈ all of a deal's play labels),
+  so new deals cost ~12 CPU-s. The owner was offered a c8g.16xlarge spot instance
+  (~4–6 h, ~$3–5) for part of the seed range; not decided. When it is done:
+  `data assemble v2 --parent 2h-mix/v1`, `data check v2 --against v1`, `data push`.
+
 - `feature/storage-integrity` (audit gaps 6, 7, 8 and the restore part of 12): sealed
   days, their conflict copies and `data push` write with S3 conditional writes
   (`put(..., if_none_match=True)`, `If-None-Match: *`; a `412` is handled like "already
@@ -183,7 +210,8 @@ On `develop`, not released yet (for the next release after 0.10.1):
   `assemble` refuses chunks whose seeds overlap. 15 new tests for failure paths,
   including the two IAM policies enforced on moto. **Left open, in order:**
   - ~~alerting when the shipper fails~~ done in `feature/backup-alert` (below);
-  - `assemble` and `data check` measured at full scale on a copy of v1;
+  - ~~`assemble` and `data check` measured at full scale on a copy of v1~~ (done on v1
+    itself, `feature/dataset-v1`: 24 s and 156 s);
   - ~~`forget` covering the volume's coach traces and Fly volume snapshots~~ (done,
     `feature/forget-copies`: `data redact`/`forget` drop coach traces too; the log
     writers and the redact share a folder `flock`, so an append during a redact is
@@ -1222,8 +1250,8 @@ human rows and `cardsim players` on the decision table (parity with today's
 `players.json`; done); S4 `cardsim data forget` (built, `feature/forget`); D1 the two-handed generator (`2h-mix`: PIMC
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
 400-world reference labels on test; built, `feature/decision-datasets`) and v1, 1M
-plays (~55k deals);
-D2 ≥ 2M plays with bids labelled (the owner, 2026-12-13). Decided: coach traces are
+plays (~55k deals; done and pushed 2026-12-16);
+D2 ≥ 2M plays with bids labelled (the owner, 2026-12-13; running). Decided: coach traces are
 not shipped for now; names stay in `derived/` as in `raw/`; v1 has no bid labels, D2
 (v2) labels them on top of v1 (`--reuse v1`).
 Local `development` logs ship with `cardsim data ship-dev` (built,

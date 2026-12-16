@@ -225,6 +225,12 @@ the README's Methodology section, or the `notes` field in results and manifests)
   `LANGFUSE_TRACING_ENVIRONMENT`, else `development`; `fly.toml` sets `production`. Eval
   uploads (`run_experiment`) are tagged `sdk-experiment` by the SDK. Filter by
   environment in Langfuse to keep live play, local testing and evals apart.
+- **Long runs on the owner's Mac get throttled:** a `data generate` (or study) started
+  from a background shell can later be moved to macOS background QoS: priority 4 in
+  `ps -o pid,pri,nice`, efficiency cores only, ~24% CPU a worker, chunks ~5× slower.
+  Check `pri` on the workers now and then; `taskpolicy -B -p PID` (each worker and the
+  parent) lifts it in place, and `renice -n 20` keeps the owner's apps first. The owner
+  wants these runs in the background: lowest priority, 6 workers of the 10 cores.
 
 ## How to add a new game
 
