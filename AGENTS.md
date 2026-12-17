@@ -230,7 +230,9 @@ the README's Methodology section, or the `notes` field in results and manifests)
   `ps -o pid,pri,nice`, efficiency cores only, ~24% CPU a worker, chunks ~5× slower.
   Check `pri` on the workers now and then; `taskpolicy -B -p PID` (each worker and the
   parent) lifts it in place, and `renice -n 20` keeps the owner's apps first. The owner
-  wants these runs in the background: lowest priority, 6 workers of the 10 cores.
+  wants these runs in the background (high nice, a few cores left free). Only one
+  session should drive a run: restarting it orphans the old pool's workers, which can
+  write the same chunk folders as the new run (this generator has no lock).
 
 ## How to add a new game
 

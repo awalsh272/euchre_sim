@@ -58,7 +58,10 @@ On `develop`, not released yet (for the next release after 0.10.1):
   `nice -n 20` keeps the owner's apps first. **D2 (v2) running:** restarted over the full
   range, `--seeds 1000000:1111200 --reuse v1 --workers 6` in the `d2-run` worktree, at
   nice 20; 49 chunks done, 507 to run (229 relabelled from v1, 278 new deals), about 930k
-  CPU-s, roughly 2 days. Bid labels cost about 3 s each (≈ all of a deal's play labels),
+  CPU-s. By 2026-12-17 18:28 it had 352 of 556 chunks (every v1 chunk relabelled); then
+  another session restarted it with `--workers 8` at nice 5 (log `v2-run-2.log` kept);
+  the 204 left are all new deals (~12 CPU-s a deal, roughly 17 h). All 352 chunks were
+  checked against their `done.json` after the handover. Bid labels cost about 3 s each (≈ all of a deal's play labels),
   so new deals cost ~12 CPU-s. The owner was offered a c8g.16xlarge spot instance
   (~4–6 h, ~$3–5) for part of the seed range; not decided. When it is done:
   `data assemble v2 --parent 2h-mix/v1`, `data check v2 --against v1`, `data push`.
