@@ -55,16 +55,18 @@ On `develop`, not released yet (for the next release after 0.10.1):
   now says which is which (v2 on). **Runs on the laptop:** started from a background shell
   they were later moved to macOS background QoS (priority 4: efficiency cores, throttled,
   ~24% CPU a worker, ~5× slower chunks); `taskpolicy -B -p PID` lifts it in place, and
-  `nice -n 20` keeps the owner's apps first. **D2 (v2) running:** restarted over the full
-  range, `--seeds 1000000:1111200 --reuse v1 --workers 6` in the `d2-run` worktree, at
-  nice 20; 49 chunks done, 507 to run (229 relabelled from v1, 278 new deals), about 930k
-  CPU-s. By 2026-12-17 18:28 it had 352 of 556 chunks (every v1 chunk relabelled); then
-  another session restarted it with `--workers 8` at nice 5 (log `v2-run-2.log` kept);
-  the 204 left are all new deals (~12 CPU-s a deal, roughly 17 h). All 352 chunks were
-  checked against their `done.json` after the handover. Bid labels cost about 3 s each (≈ all of a deal's play labels),
-  so new deals cost ~12 CPU-s. The owner was offered a c8g.16xlarge spot instance
-  (~4–6 h, ~$3–5) for part of the seed range; not decided. When it is done:
-  `data assemble v2 --parent 2h-mix/v1`, `data check v2 --against v1`, `data push`.
+  `nice -n 20` keeps the owner's apps first. **D2 (v2) done and pushed** (2026-12-18):
+  `--seeds 1000000:1111200 --reuse v1` in the `d2-run` worktree; 352 of 556 chunks at 6
+  workers and nice 20 (every v1 chunk relabelled, logs `v2-run-1.log`, `v2-run-2.log`), then,
+  at the owner's request to finish by morning without EC2, the 204 new-deal chunks on all
+  10 cores (`--workers 10`, 11.3 h, ~28 min a chunk; log `v2-run.log`), kept going by
+  `results/datasets/2h-mix/d2-watchdog.sh` (lifts background QoS, resumes a dead run).
+  Assembled with this branch's code (`--parent 2h-mix/v1`); `data check v2 --against v1`
+  OK: 111,200 deals, 2,832,245 decisions (1,803,007 unforced train plays, 147,007 train
+  bids), 109,444 reference labels; drift notes only for bid groups (v1 had none).
+  Pushed to `generated/2h-mix/v2/`: 42 objects, 700 MB. Profiling one deal: 92% of the
+  time is the numba DD solver (~0.4 ms a solve, ~24k solves a deal; a 16× larger table
+  did not help); cheaper labels (adaptive worlds, fewer bid worlds) would change them.
 
 - `feature/storage-integrity` (audit gaps 6, 7, 8 and the restore part of 12): sealed
   days, their conflict copies and `data push` write with S3 conditional writes
@@ -1254,7 +1256,7 @@ human rows and `cardsim players` on the decision table (parity with today's
 self-play and PIMC against the heuristic and rule bots, ε = 10%, 100-world play labels,
 400-world reference labels on test; built, `feature/decision-datasets`) and v1, 1M
 plays (~55k deals; done and pushed 2026-12-16);
-D2 ≥ 2M plays with bids labelled (the owner, 2026-12-13; running). Decided: coach traces are
+D2 ≥ 2M plays with bids labelled (the owner, 2026-12-13; done 2026-12-18, `generated/2h-mix/v2/`). Decided: coach traces are
 not shipped for now; names stay in `derived/` as in `raw/`; v1 has no bid labels, D2
 (v2) labels them on top of v1 (`--reuse v1`).
 Local `development` logs ship with `cardsim data ship-dev` (built,
